@@ -25,7 +25,7 @@ import { existingMcpConfigPath, existingOpencodeMcpConfigPath } from './agents/s
 import { loadSecurityPolicy } from './security/policy.js';
 import { buildScrubEnvUnsetCommand } from './security/env-scrubber.js';
 import { assertSafetyNetReady } from './security/audit.js';
-import { EventEmitter } from 'node:events';
+import { MuxBase } from './mux-base.js';
 import { collectDescendants, descendantsInPaneGroup, isSignalablePid } from './proc-tree.js';
 import {
   foreignViewSessionName,
@@ -38,9 +38,7 @@ import { execSync, exec, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
 const execAsync = promisify(exec);
-import { existsSync, readFileSync, mkdirSync, realpathSync } from 'node:fs';
-import { writeFile, rename } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import {
   dataPath,
@@ -51,7 +49,6 @@ import {
 } from './config/instance.js';
 import {
   ProcessStats,
-  PersistedRespawnConfig,
   getErrorMessage,
   DEFAULT_NICE_CONFIG,
   type PaneInfo,
@@ -184,9 +181,6 @@ const GRACEFUL_SHUTDOWN_WAIT_MS = 100;
 /** How long killSession waits for every process it signalled to be gone before it warns. */
 const KILL_VERIFY_TIMEOUT_MS = 2000;
 
-/** Default stats collection interval (2 seconds) */
-const DEFAULT_STATS_INTERVAL_MS = 2000;
-
 /**
  * How often the pane-exit watcher re-reads every pane on the socket. The
  * watcher owns this cadence: it does NOT ride `startStatsCollection()`, whose
@@ -236,9 +230,6 @@ export const CLAUDE_CODE_NOFILE_LIMIT = 2147483646;
  * - Read/write ~/.conclavehub/mux-sessions.json
  */
 const IS_TEST_MODE = !!process.env.VITEST;
-
-/** Path to persisted mux session metadata */
-const MUX_SESSIONS_FILE = dataPath('mux-sessions.json');
 
 /**
  * COD-108 kill-switch: `remoteAutoReconnect` app setting (default ON). Read at
@@ -2167,11 +2158,9 @@ function setCliConfigContent(tmuxCmd: string, muxName: string, varName: string, 
  * await manager.killSession(sessionId);
  * ```
  */
-export class TmuxManager extends EventEmitter implements TerminalMultiplexer {
+export class TmuxManager extends MuxBase implements TerminalMultiplexer {
   readonly backend = 'tmux' as const;
-  private sessions: Map<string, MuxSession> = new Map();
   private readonly tmuxSocket = resolveConfiguredTmuxSocket();
-  private statsInterval: NodeJS.Timeout | null = null;
   private mouseSyncInterval: NodeJS.Timeout | null = null;
   /** Track last-known pane count per session to avoid unnecessary tmux set-option calls */
   private lastPaneCount: Map<string, number> = new Map();
@@ -2242,11 +2231,7 @@ export class TmuxManager extends EventEmitter implements TerminalMultiplexer {
   private liveHistoryResizeSupported: boolean | null = null;
 
   constructor() {
-    super();
-    this.setMaxListeners(50);
-    if (!IS_TEST_MODE) {
-      this.loadSessions();
-    }
+    super('TmuxManager');
   }
 
   /** The dedicated tmux socket all ConclaveHub sessions live on (see {@link TerminalMultiplexer.muxSocket}). */
@@ -2276,83 +2261,6 @@ export class TmuxManager extends EventEmitter implements TerminalMultiplexer {
       this.liveHistoryResizeSupported = false;
     }
     return this.liveHistoryResizeSupported;
-  }
-
-  // Load saved sessions from disk (NEVER called in test mode)
-  private loadSessions(): void {
-    if (IS_TEST_MODE) return;
-
-    try {
-      if (existsSync(MUX_SESSIONS_FILE)) {
-        const content = readFileSync(MUX_SESSIONS_FILE, 'utf-8');
-        const data = JSON.parse(content);
-        if (Array.isArray(data)) {
-          // Dedup by muxName: one live tmux session must map to exactly one
-          // tracked entry. A per-session socket-tag mismatch could historically
-          // let the same session be tracked twice — once under its real UUID and
-          // once under a "restored-<id>" placeholder — surfacing as duplicate tabs.
-          // Single-socket unification removed that failure mode; this pass stays
-          // to clean any stale duplicates already on disk. Keep the real (UUID)
-          // entry and drop placeholder twins.
-          let dropped = 0;
-          const keptByMuxName = new Map<string, string>(); // muxName -> kept sessionId
-          for (const session of data) {
-            // Strip the obsolete per-session tmuxSocket tag (now a process-wide
-            // constant). Left in place it would be written back by saveSessions()
-            // and linger on disk as a zombie field forever.
-            delete (session as { tmuxSocket?: unknown }).tmuxSocket;
-            const muxName: string | undefined = session.muxName;
-            const priorId = muxName ? keptByMuxName.get(muxName) : undefined;
-            if (priorId) {
-              const incomingIsPlaceholder = String(session.sessionId).startsWith('restored-');
-              const priorIsPlaceholder = priorId.startsWith('restored-');
-              // Drop the incoming unless it's the real twin of a placeholder we kept.
-              if (incomingIsPlaceholder || !priorIsPlaceholder) {
-                dropped++;
-                continue;
-              }
-              this.sessions.delete(priorId);
-              dropped++;
-            }
-            this.sessions.set(session.sessionId, session);
-            if (muxName) keptByMuxName.set(muxName, session.sessionId);
-          }
-          // Persist the cleaned list so the stale duplicates don't reload.
-          if (dropped > 0) {
-            console.log(`[TmuxManager] Dropped ${dropped} duplicate mux session record(s) on load`);
-            this.saveSessions();
-          }
-        }
-      }
-    } catch (err) {
-      console.error('[TmuxManager] Failed to load sessions:', err);
-    }
-  }
-
-  /**
-   * Save sessions to disk asynchronously. (NEVER writes in test mode)
-   * Uses atomic temp+rename to prevent corruption on crash.
-   */
-  private saveSessions(): void {
-    if (IS_TEST_MODE) return;
-
-    try {
-      const dir = dirname(MUX_SESSIONS_FILE);
-      if (!existsSync(dir)) {
-        mkdirSync(dir, { recursive: true });
-      }
-      const data = Array.from(this.sessions.values());
-      const json = JSON.stringify(data, null, 2);
-
-      const tempPath = MUX_SESSIONS_FILE + '.tmp';
-      writeFile(tempPath, json, 'utf-8')
-        .then(() => rename(tempPath, MUX_SESSIONS_FILE))
-        .catch((err) => {
-          console.error('[TmuxManager] Failed to save sessions:', err);
-        });
-    } catch (err) {
-      console.error('[TmuxManager] Failed to save sessions:', err);
-    }
   }
 
   /**
@@ -3617,24 +3525,6 @@ export class TmuxManager extends EventEmitter implements TerminalMultiplexer {
     return true;
   }
 
-  getSessions(): MuxSession[] {
-    return Array.from(this.sessions.values());
-  }
-
-  getSession(sessionId: string): MuxSession | undefined {
-    return this.sessions.get(sessionId);
-  }
-
-  updateSessionName(sessionId: string, name: string): boolean {
-    const session = this.sessions.get(sessionId);
-    if (!session) {
-      return false;
-    }
-    session.name = name;
-    this.saveSessions();
-    return true;
-  }
-
   /**
    * Reconcile tracked sessions with actual running tmux sessions.
    */
@@ -4127,28 +4017,6 @@ export class TmuxManager extends EventEmitter implements TerminalMultiplexer {
     }
   }
 
-  startStatsCollection(intervalMs: number = DEFAULT_STATS_INTERVAL_MS): void {
-    if (this.statsInterval) {
-      clearInterval(this.statsInterval);
-    }
-
-    this.statsInterval = setInterval(async () => {
-      try {
-        const sessionsWithStats = await this.getSessionsWithStats();
-        this.emit('statsUpdated', sessionsWithStats);
-      } catch (err) {
-        console.error('[TmuxManager] Stats collection error:', err);
-      }
-    }, intervalMs);
-  }
-
-  stopStatsCollection(): void {
-    if (this.statsInterval) {
-      clearInterval(this.statsInterval);
-      this.statsInterval = null;
-    }
-  }
-
   /**
    * Start periodic mouse mode sync for all tracked sessions.
    * Polls pane counts every 5s and toggles mouse on/off as needed.
@@ -4396,43 +4264,6 @@ export class TmuxManager extends EventEmitter implements TerminalMultiplexer {
     this.reconnectGuard.clear();
     this.remoteAliveCache.clear();
     this.remoteAliveInFlight.clear();
-  }
-
-  registerSession(session: MuxSession): void {
-    this.sessions.set(session.sessionId, session);
-    this.saveSessions();
-  }
-
-  setAttached(sessionId: string, attached: boolean): void {
-    const session = this.sessions.get(sessionId);
-    if (session) {
-      session.attached = attached;
-      this.saveSessions();
-    }
-  }
-
-  updateRespawnConfig(sessionId: string, config: PersistedRespawnConfig | undefined): void {
-    const session = this.sessions.get(sessionId);
-    if (session) {
-      session.respawnConfig = config;
-      this.saveSessions();
-    }
-  }
-
-  clearRespawnConfig(sessionId: string): void {
-    const session = this.sessions.get(sessionId);
-    if (session && session.respawnConfig) {
-      delete session.respawnConfig;
-      this.saveSessions();
-    }
-  }
-
-  updateRalphEnabled(sessionId: string, enabled: boolean): void {
-    const session = this.sessions.get(sessionId);
-    if (session) {
-      session.ralphEnabled = enabled;
-      this.saveSessions();
-    }
   }
 
   /**
