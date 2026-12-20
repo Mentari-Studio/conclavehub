@@ -4089,10 +4089,11 @@ export function TalkModeButton() {
 }
 
 const CUSTOM_STT_SAMPLE_RATE = 16000;
-const CUSTOM_STT_SILENCE_RMS = 0.008;
-const CUSTOM_STT_PAUSE_SAMPLES = 7200; // ~450ms pause flushes current phrase
-const CUSTOM_STT_MAX_CHUNK_SAMPLES = 48000; // ~3.0s max window for live typing
-const CUSTOM_STT_MIN_FLUSH_SAMPLES = 6400; // >=400ms before flushing on pause
+const CUSTOM_STT_SILENCE_RMS = 0.005;
+const CUSTOM_STT_HOP_SAMPLES = 24000; // 1.5s fixed hop between live STT requests
+const CUSTOM_STT_WINDOW_SAMPLES = 56000; // 3.5s sliding window (2.0s overlap with previous window)
+
+import { mergeSttWindow } from './voice-stt-merge.js';
 
 function chunkRms(int16) {
   let sum = 0;
@@ -4101,17 +4102,6 @@ function chunkRms(int16) {
     sum += f * f;
   }
   return Math.sqrt(sum / Math.max(1, int16.length));
-}
-
-function mergeInt16Chunks(chunks) {
-  const total = chunks.reduce((acc, c) => acc + c.length, 0);
-  const merged = new Int16Array(total);
-  let offset = 0;
-  for (const c of chunks) {
-    merged.set(c, offset);
-    offset += c.length;
-  }
-  return merged;
 }
 
 export function VoiceDictationButton({ onTranscript }) {
@@ -4185,68 +4175,68 @@ export function VoiceDictationButton({ onTranscript }) {
       const proc = ctx.createScriptProcessor(4096, 1, 1);
 
       if (isCustomStt) {
-        let chunks = [];
-        let bufferedSamples = 0;
-        let silentSamples = 0;
-        let hasSpeech = false;
+        let windowPcm = new Int16Array(0);
+        let samplesSinceSend = 0;
+        let hopHasSpeech = false;
+        let committedWords = [];
         let inFlight = false;
         let stopped = false;
 
-        const flushBuffer = async (force = false) => {
-          if (inFlight || !hasSpeech || chunks.length === 0) return;
-          if (!force && bufferedSamples < CUSTOM_STT_MIN_FLUSH_SAMPLES) return;
-          const merged = mergeInt16Chunks(chunks);
-          chunks = [];
-          bufferedSamples = 0;
-          silentSamples = 0;
-          hasSpeech = false;
+        const sendWindow = async (isFinal) => {
+          if (inFlight || windowPcm.length === 0) return;
+          if (!isFinal && !hopHasSpeech) {
+            samplesSinceSend = 0;
+            return;
+          }
+          const payload = windowPcm.slice();
+          samplesSinceSend = 0;
+          hopHasSpeech = false;
           inFlight = true;
           setTranscribing(true);
           try {
             const res = await fetch(`${BASE}api/voice/transcribe?sampleRate=${CUSTOM_STT_SAMPLE_RATE}`, {
               method: 'POST',
               headers: { 'content-type': 'application/octet-stream' },
-              body: merged.buffer,
+              body: payload.buffer,
             });
             if (res.ok) {
               const json = await res.json();
               const text = typeof json?.data?.text === 'string' ? json.data.text.trim() : '';
-              if (text) onTranscript?.(text);
+              if (text) {
+                const merged = mergeSttWindow(committedWords, text, isFinal);
+                committedWords = merged.committedWords;
+                if (merged.delta) onTranscript?.(merged.delta);
+              }
             }
           } catch {
             /* ignore transient transcription errors */
           } finally {
             inFlight = false;
             setTranscribing(false);
-            if (!stopped && hasSpeech && bufferedSamples >= CUSTOM_STT_MAX_CHUNK_SAMPLES) {
-              void flushBuffer(false);
+            if (!stopped && samplesSinceSend >= CUSTOM_STT_HOP_SAMPLES && hopHasSpeech) {
+              void sendWindow(false);
             }
           }
         };
 
         proc.onaudioprocess = (ev) => {
           const pcm = downsampleTo16kPcm(ev.inputBuffer.getChannelData(0), ctx.sampleRate);
-          const rms = chunkRms(pcm);
-          if (rms >= CUSTOM_STT_SILENCE_RMS) {
-            hasSpeech = true;
-            silentSamples = 0;
-          } else if (hasSpeech) {
-            silentSamples += pcm.length;
-          } else {
-            // Trim leading silence while keeping a tiny pre-roll
-            if (chunks.length > 1) {
-              chunks.shift();
-              bufferedSamples = chunks.reduce((acc, c) => acc + c.length, 0);
-            }
+          if (chunkRms(pcm) >= CUSTOM_STT_SILENCE_RMS) {
+            hopHasSpeech = true;
           }
-          chunks.push(pcm);
-          bufferedSamples += pcm.length;
+          const next = new Int16Array(Math.min(CUSTOM_STT_WINDOW_SAMPLES, windowPcm.length + pcm.length));
+          const keepFrom = Math.max(0, windowPcm.length + pcm.length - CUSTOM_STT_WINDOW_SAMPLES);
+          if (keepFrom < windowPcm.length) {
+            next.set(windowPcm.subarray(keepFrom), 0);
+            next.set(pcm, windowPcm.length - keepFrom);
+          } else {
+            next.set(pcm.subarray(pcm.length - next.length), 0);
+          }
+          windowPcm = next;
+          samplesSinceSend += pcm.length;
 
-          if (
-            hasSpeech &&
-            (silentSamples >= CUSTOM_STT_PAUSE_SAMPLES || bufferedSamples >= CUSTOM_STT_MAX_CHUNK_SAMPLES)
-          ) {
-            void flushBuffer(false);
+          if (samplesSinceSend >= CUSTOM_STT_HOP_SAMPLES && hopHasSpeech) {
+            void sendWindow(false);
           }
         };
 
@@ -4260,7 +4250,12 @@ export function VoiceDictationButton({ onTranscript }) {
           recog: null,
           flushTail: async () => {
             stopped = true;
-            await flushBuffer(true);
+            while (inFlight) {
+              await new Promise((r) => setTimeout(r, 40));
+            }
+            if (windowPcm.length > 0 && (hopHasSpeech || samplesSinceSend > 0)) {
+              await sendWindow(true);
+            }
           },
         };
         setRecording(true);
