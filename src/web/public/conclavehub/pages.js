@@ -3985,6 +3985,31 @@ function Safety() {
       />
       <span class="grow">${label}<span class="meta block">${note}</span></span>
     </label>`;
+  const [sttProvider, setSttProvider] = useState(null);
+  const [sttUrl, setSttUrl] = useState(null);
+  const [sttModel, setSttModel] = useState(null);
+  const [sttLanguage, setSttLanguage] = useState(null);
+  const [sttApiKey, setSttApiKey] = useState('');
+  const effSttProvider = sttProvider ?? settings?.voiceSttProvider ?? 'claude';
+  const effSttUrl = sttUrl ?? settings?.voiceSttUrl ?? '';
+  const effSttModel = sttModel ?? settings?.voiceSttModel ?? 'Systran/faster-whisper-small';
+  const effSttLanguage = sttLanguage ?? settings?.voiceSttLanguage ?? '';
+  const saveStt = (e) => {
+    e.preventDefault();
+    action.run('Saving voice STT settings…', async () => {
+      const body = {
+        voiceSttProvider: effSttProvider,
+        voiceSttUrl: effSttUrl.trim(),
+        voiceSttModel: effSttModel.trim() || 'Systran/faster-whisper-small',
+        voiceSttLanguage: effSttLanguage.trim(),
+      };
+      if (sttApiKey.trim()) body.voiceSttApiKey = sttApiKey.trim();
+      await actionRequest('api/settings', { method: 'PUT', body }, 'Try saving again.');
+      setSttApiKey('');
+      await reloadSettings();
+      return effSttProvider === 'custom' ? 'Saved. Custom STT is active.' : 'Saved. Voice STT settings updated.';
+    });
+  };
   return html`<${LoadStatus} value=${agents} /><${LoadStatus} error=${settings?.error} /><${LoadStatus}
       error=${estop?.error}
     />
@@ -4018,6 +4043,64 @@ function Safety() {
         !estop || !!estop.error
       )}
     </div>
+    <form class="pg-box stack" onSubmit=${saveStt}>
+      <div class="pg-row-between">
+        <strong>Speech-to-Text (STT) Backend</strong>
+        <span class="meta"
+          >Use Claude OAuth stream or an OpenAI-compatible /v1/audio/transcriptions server (e.g. faster-whisper)</span
+        >
+      </div>
+      <div class="pg-form-grid">
+        <label class="stack-xs">
+          <span class="meta">STT Provider</span>
+          <select value=${effSttProvider} onChange=${(e) => setSttProvider(e.currentTarget.value)}>
+            <option value="claude">Claude OAuth Voice</option>
+            <option value="custom">Custom OpenAI-compatible STT</option>
+          </select>
+        </label>
+        <label class="stack-xs">
+          <span class="meta">Model</span>
+          <input
+            type="text"
+            value=${effSttModel}
+            placeholder="Systran/faster-whisper-small"
+            onInput=${(e) => setSttModel(e.currentTarget.value)}
+          />
+        </label>
+        <label class="stack-xs">
+          <span class="meta">Language (optional)</span>
+          <input
+            type="text"
+            value=${effSttLanguage}
+            placeholder="auto (or id, en)"
+            onInput=${(e) => setSttLanguage(e.currentTarget.value)}
+          />
+        </label>
+        <label class="stack-xs pg-col-full">
+          <span class="meta">STT Server URL</span>
+          <input
+            type="url"
+            value=${effSttUrl}
+            placeholder="http://10.77.0.80:8000 or https://cloud.conclavehub.com"
+            onInput=${(e) => setSttUrl(e.currentTarget.value)}
+          />
+        </label>
+        <label class="stack-xs pg-col-full">
+          <span class="meta">API Key (optional${settings?.voiceSttApiKey ? ' — currently set' : ''})</span>
+          <input
+            type="password"
+            value=${sttApiKey}
+            placeholder="Leave blank to keep existing or if server has no auth"
+            onInput=${(e) => setSttApiKey(e.currentTarget.value)}
+          />
+        </label>
+      </div>
+      <div class="pg-row-end">
+        <button type="submit" class="btn primary small" disabled=${!!action.busy || !settings || !!settings.error}>
+          Save STT Settings
+        </button>
+      </div>
+    </form>
     <${ActionStatus} action=${action} />`;
 }
 

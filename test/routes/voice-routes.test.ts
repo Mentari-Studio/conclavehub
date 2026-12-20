@@ -20,9 +20,15 @@ import fastifyWebsocket from '@fastify/websocket';
 import WebSocket, { WebSocketServer } from 'ws';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createMockRouteContext, type MockRouteContext } from '../mocks/index.js';
-import { registerVoiceRoutes, _resetVoiceStreamCountForTesting } from '../../src/web/routes/voice-routes.js';
+import {
+  buildSttTranscriptionsUrl,
+  encodePcm16Wav,
+  registerVoiceRoutes,
+  _resetVoiceStreamCountForTesting,
+} from '../../src/web/routes/voice-routes.js';
 import { MAX_CONCURRENT_STREAMS } from '../../src/config/voice.js';
 
 // SAFETY (2026-08-29): anchor on the REDIRECTED test HOME (process.env.HOME,
@@ -168,13 +174,23 @@ describe('voice-routes', () => {
     it('reports disabled when the setting is off, without touching credentials', async () => {
       voiceEnabled = false;
       const res = await app.inject({ method: 'GET', url: '/api/voice/status' });
-      expect(res.json().data).toEqual({ available: false, reason: 'disabled', ttsConfigured: false });
+      expect(res.json().data).toEqual({
+        available: false,
+        provider: 'claude',
+        reason: 'disabled',
+        ttsConfigured: false,
+      });
     });
 
     it('reports no-credentials when nothing is signed in', async () => {
       removeCredentials();
       const res = await app.inject({ method: 'GET', url: '/api/voice/status' });
-      expect(res.json().data).toEqual({ available: false, reason: 'no-credentials', ttsConfigured: false });
+      expect(res.json().data).toEqual({
+        available: false,
+        provider: 'claude',
+        reason: 'no-credentials',
+        ttsConfigured: false,
+      });
     });
 
     it('reports expired separately, so the UI can say how to fix it', async () => {
@@ -310,6 +326,75 @@ describe('voice-routes', () => {
         reopened.push(ws);
       }
       for (const ws of reopened) ws.close();
+    });
+  });
+
+  describe('custom OpenAI-compatible STT', () => {
+    it('normalizes base URLs and full transcription URLs', () => {
+      expect(buildSttTranscriptionsUrl('http://10.77.0.80:8000')).toBe(
+        'http://10.77.0.80:8000/v1/audio/transcriptions'
+      );
+      expect(buildSttTranscriptionsUrl('https://cloud.conclavehub.com/v1')).toBe(
+        'https://cloud.conclavehub.com/v1/audio/transcriptions'
+      );
+      expect(buildSttTranscriptionsUrl('http://localhost:8000/v1/audio/transcriptions')).toBe(
+        'http://localhost:8000/v1/audio/transcriptions'
+      );
+      expect(buildSttTranscriptionsUrl('ftp://invalid.local')).toBeNull();
+    });
+
+    it('encodes PCM16 buffers with a valid RIFF/WAVE header', () => {
+      const wav = encodePcm16Wav(Buffer.alloc(320), 16000, 1);
+      expect(wav.subarray(0, 4).toString('ascii')).toBe('RIFF');
+      expect(wav.subarray(8, 12).toString('ascii')).toBe('WAVE');
+      expect(wav.readUInt32LE(24)).toBe(16000);
+      expect(wav.length).toBe(44 + 320);
+    });
+
+    it('reports custom STT availability and proxies POST /api/voice/transcribe', async () => {
+      let seenAuth = '';
+      let seenContentType = '';
+      let seenBody = '';
+      const sttServer = createServer(async (req, res) => {
+        seenAuth = String(req.headers.authorization || '');
+        seenContentType = String(req.headers['content-type'] || '');
+        const chunks: Buffer[] = [];
+        for await (const c of req) chunks.push(c as Buffer);
+        seenBody = Buffer.concat(chunks).toString('latin1');
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ text: '  halo dunia  ' }));
+      });
+      await new Promise<void>((resolve) => sttServer.listen(0, '127.0.0.1', resolve));
+      const sttPort = (sttServer.address() as AddressInfo).port;
+
+      try {
+        ctx.getVoiceSttConfig = async () => ({
+          provider: 'custom',
+          url: `http://127.0.0.1:${sttPort}`,
+          model: 'Systran/faster-whisper-small',
+          apiKey: 'stt-secret-key',
+          language: 'id',
+        });
+
+        const stRes = await app.inject({ method: 'GET', url: '/api/voice/status' });
+        expect(stRes.json().data).toMatchObject({ available: true, provider: 'custom' });
+
+        const pcm = Buffer.alloc(640);
+        const trRes = await app.inject({
+          method: 'POST',
+          url: '/api/voice/transcribe?sampleRate=16000',
+          headers: { 'content-type': 'application/octet-stream' },
+          payload: pcm,
+        });
+        expect(trRes.statusCode).toBe(200);
+        expect(trRes.json()).toEqual({ success: true, data: { text: 'halo dunia' } });
+        expect(seenAuth).toBe('Bearer stt-secret-key');
+        expect(seenContentType).toContain('multipart/form-data');
+        expect(seenBody).toContain('Systran/faster-whisper-small');
+        expect(seenBody).toContain('RIFF');
+      } finally {
+        await new Promise<void>((resolve) => sttServer.close(() => resolve()));
+      }
     });
   });
 });

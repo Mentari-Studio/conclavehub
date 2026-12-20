@@ -1184,6 +1184,7 @@ export class WebServer extends EventEmitter {
       getAgentSkillEnabled: this.getAgentSkillEnabled.bind(this),
       getWorkspaceHooksEnabled: this.getWorkspaceHooksEnabled.bind(this),
       getClaudeVoiceEnabled: this.getClaudeVoiceEnabled.bind(this),
+      getVoiceSttConfig: this.getVoiceSttConfig.bind(this),
       getDefaultClaudeMdPath: this.getDefaultClaudeMdPath.bind(this),
       getLightState: this.getLightState.bind(this),
       getLightSessionsState: this.getLightSessionsState.bind(this),
@@ -3244,6 +3245,34 @@ export class WebServer extends EventEmitter {
   private async getClaudeVoiceEnabled(): Promise<boolean> {
     const settings = await this.readSettings();
     return settings.claudeVoiceEnabled === true;
+  }
+
+  private async getVoiceSttConfig(): Promise<{
+    provider: 'claude' | 'custom';
+    url: string;
+    model: string;
+    apiKey: string;
+    language: string;
+  }> {
+    const settings = await this.readSettings();
+    const envUrl = process.env.CONCLAVEHUB_STT_URL?.trim() || '';
+    const url = (typeof settings.voiceSttUrl === 'string' ? settings.voiceSttUrl.trim() : '') || envUrl;
+    const rawProvider = settings.voiceSttProvider;
+    const provider: 'claude' | 'custom' =
+      rawProvider === 'custom' || (rawProvider !== 'claude' && Boolean(envUrl)) ? 'custom' : 'claude';
+    const model =
+      (typeof settings.voiceSttModel === 'string' ? settings.voiceSttModel.trim() : '') ||
+      process.env.CONCLAVEHUB_STT_MODEL?.trim() ||
+      'Systran/faster-whisper-small';
+    const apiKey =
+      (typeof settings.voiceSttApiKey === 'string' ? settings.voiceSttApiKey.trim() : '') ||
+      process.env.CONCLAVEHUB_STT_API_KEY?.trim() ||
+      '';
+    const language =
+      (typeof settings.voiceSttLanguage === 'string' ? settings.voiceSttLanguage.trim() : '') ||
+      process.env.CONCLAVEHUB_STT_LANGUAGE?.trim() ||
+      '';
+    return { provider, url, model, apiKey, language };
   }
 
   /**

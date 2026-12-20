@@ -4091,9 +4091,10 @@ export function TalkModeButton() {
 export function VoiceDictationButton({ onTranscript }) {
   const [status] = useFetch('api/voice/status');
   const [recording, setRecording] = useState(false);
-  const stateRef = useRef({ ws: null, stream: null, ctx: null, proc: null, recog: null });
+  const [transcribing, setTranscribing] = useState(false);
+  const stateRef = useRef({ ws: null, stream: null, ctx: null, proc: null, recog: null, chunks: null });
 
-  const stop = () => {
+  const stopAudioCapture = () => {
     const s = stateRef.current;
     try {
       s.recog?.stop();
@@ -4104,19 +4105,55 @@ export function VoiceDictationButton({ onTranscript }) {
     } catch {
       /* ignore teardown errors */
     }
-    stateRef.current = { ws: null, stream: null, ctx: null, proc: null, recog: null };
+    const chunks = s.chunks;
+    stateRef.current = { ws: null, stream: null, ctx: null, proc: null, recog: null, chunks: null };
     setRecording(false);
+    return chunks;
+  };
+
+  const stop = () => {
+    stopAudioCapture();
   };
 
   useEffect(() => stop, []);
 
   const SpeechRec = typeof window !== 'undefined' ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
   const useServerStt = Boolean(status?.available);
+  const isCustomStt = status?.provider === 'custom';
   if (!useServerStt && !SpeechRec) return null;
 
   const toggle = async () => {
+    if (transcribing) return;
     if (recording) {
-      stop();
+      const chunks = stopAudioCapture();
+      if (isCustomStt && Array.isArray(chunks) && chunks.length > 0) {
+        const total = chunks.reduce((acc, c) => acc + c.length, 0);
+        if (total > 0) {
+          const merged = new Int16Array(total);
+          let offset = 0;
+          for (const c of chunks) {
+            merged.set(c, offset);
+            offset += c.length;
+          }
+          setTranscribing(true);
+          try {
+            const res = await fetch(`${BASE}api/voice/transcribe?sampleRate=16000`, {
+              method: 'POST',
+              headers: { 'content-type': 'application/octet-stream' },
+              body: merged.buffer,
+            });
+            if (res.ok) {
+              const json = await res.json();
+              const text = typeof json?.data?.text === 'string' ? json.data.text.trim() : '';
+              if (text) onTranscript?.(text);
+            }
+          } catch {
+            /* ignore transient transcription errors */
+          } finally {
+            setTranscribing(false);
+          }
+        }
+      }
       return;
     }
     if (!useServerStt && SpeechRec) {
@@ -4134,7 +4171,7 @@ export function VoiceDictationButton({ onTranscript }) {
         recog.onerror = stop;
         recog.onend = () => setRecording(false);
         recog.start();
-        stateRef.current = { ws: null, stream: null, ctx: null, proc: null, recog };
+        stateRef.current = { ws: null, stream: null, ctx: null, proc: null, recog, chunks: null };
         setRecording(true);
       } catch {
         stop();
@@ -4144,14 +4181,27 @@ export function VoiceDictationButton({ onTranscript }) {
     if (!navigator.mediaDevices?.getUserMedia) return;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const base = BASE.replace(/^\/+|\/+$/g, '');
-      const wsUrl = `${proto}//${location.host}/${base ? `${base}/` : ''}ws/voice/stream`;
-      const ws = new WebSocket(wsUrl);
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       const ctx = new AudioCtx();
       const src = ctx.createMediaStreamSource(stream);
       const proc = ctx.createScriptProcessor(4096, 1, 1);
+
+      if (isCustomStt) {
+        const chunks = [];
+        proc.onaudioprocess = (ev) => {
+          chunks.push(downsampleTo16kPcm(ev.inputBuffer.getChannelData(0), ctx.sampleRate));
+        };
+        src.connect(proc);
+        proc.connect(ctx.destination);
+        stateRef.current = { ws: null, stream, ctx, proc, recog: null, chunks };
+        setRecording(true);
+        return;
+      }
+
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const base = BASE.replace(/^\/+|\/+$/g, '');
+      const wsUrl = `${proto}//${location.host}/${base ? `${base}/` : ''}ws/voice/stream`;
+      const ws = new WebSocket(wsUrl);
 
       ws.onmessage = (ev) => {
         try {
@@ -4173,7 +4223,7 @@ export function VoiceDictationButton({ onTranscript }) {
       };
       src.connect(proc);
       proc.connect(ctx.destination);
-      stateRef.current = { ws, stream, ctx, proc, recog: null };
+      stateRef.current = { ws, stream, ctx, proc, recog: null, chunks: null };
       setRecording(true);
     } catch {
       stop();
@@ -4183,16 +4233,21 @@ export function VoiceDictationButton({ onTranscript }) {
   return html`<button
     type="button"
     class=${'icon-btn' + (recording ? ' on' : '')}
+    disabled=${transcribing}
     aria-pressed=${recording}
-    aria-label=${recording ? 'Stop voice dictation' : 'Voice dictation'}
-    title=${recording
-      ? 'Stop voice dictation'
-      : useServerStt
-        ? 'Voice dictation (Claude STT)'
-        : 'Voice dictation (Browser Speech)'}
+    aria-label=${transcribing ? 'Transcribing audio' : recording ? 'Stop voice dictation' : 'Voice dictation'}
+    title=${transcribing
+      ? 'Transcribing audio…'
+      : recording
+        ? 'Stop voice dictation'
+        : isCustomStt
+          ? 'Voice dictation (Custom STT)'
+          : useServerStt
+            ? 'Voice dictation (Claude STT)'
+            : 'Voice dictation (Browser Speech)'}
     onClick=${toggle}
   >
-    ${recording ? '⏹' : '🎤'}
+    ${transcribing ? '⏳' : recording ? '⏹' : '🎤'}
   </button>`;
 }
 

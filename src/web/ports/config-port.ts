@@ -7,6 +7,14 @@ import type { ClaudeMode, NiceConfig, UserRole } from '../../types.js';
 import type { StateStore } from '../../state-store.js';
 import type { TerminalHistoryConfig } from '../../config/terminal-history.js';
 
+export interface VoiceSttConfig {
+  provider: 'claude' | 'custom';
+  url: string;
+  model: string;
+  apiKey: string;
+  language: string;
+}
+
 export interface ConfigPort {
   readonly store: StateStore;
   readonly port: number;
@@ -23,6 +31,8 @@ export interface ConfigPort {
   getWorkspaceHooksEnabled(): Promise<boolean>;
   /** Synced `claudeVoiceEnabled` app setting (default OFF); gates the Claude voice dictation relay. */
   getClaudeVoiceEnabled(): Promise<boolean>;
+  /** Custom OpenAI-compatible STT configuration from settings and env vars. */
+  getVoiceSttConfig?(): Promise<VoiceSttConfig>;
   getDefaultClaudeMdPath(): Promise<string | undefined>;
   getLightState(identity?: { username: string; role: UserRole }): unknown;
   getLightSessionsState(): unknown[];

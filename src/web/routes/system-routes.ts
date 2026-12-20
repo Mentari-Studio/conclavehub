@@ -189,6 +189,7 @@ export function settingsForNonAdmin(settings: unknown): unknown {
   delete out.lastUsedCase;
   delete out.lastPickedCase;
   delete out.caseSettings;
+  delete out.voiceSttApiKey;
   const voice = out.voiceSettings;
   if (voice && typeof voice === 'object' && !Array.isArray(voice) && 'apiKey' in voice) {
     const voiceOut: Record<string, unknown> = { ...(voice as Record<string, unknown>) };

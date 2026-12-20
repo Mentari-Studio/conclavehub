@@ -30,20 +30,66 @@ import { isAllowedRequestHost, isAllowedRequestOrigin, type HostPolicy } from '.
 import { readClaudeOAuthCredentials } from '../../claude-credentials.js';
 import { VoiceStreamRelay } from '../voice-stream.js';
 import { MAX_AUDIO_FRAME_BYTES, MAX_CONCURRENT_STREAMS } from '../../config/voice.js';
-import type { ConfigPort } from '../ports/index.js';
+import type { ConfigPort, VoiceSttConfig } from '../ports/index.js';
 
 const require = createRequire(import.meta.url);
 const { version: APP_VERSION } = require('../../../package.json') as { version: string };
 
 /** Why voice is unavailable, in a form the frontend can branch on. */
-export type VoiceUnavailableReason = 'disabled' | 'no-credentials' | 'expired' | 'malformed';
+export type VoiceUnavailableReason = 'disabled' | 'no-credentials' | 'expired' | 'malformed' | 'no-url';
 
 export interface VoiceStatus {
   available: boolean;
+  provider?: 'claude' | 'custom';
   reason?: VoiceUnavailableReason;
   /** Display-only ('max', 'pro'); present when the credential store reported one. */
   subscriptionType?: string;
   expiresAt?: number;
+}
+
+/** Normalize a custom STT base URL or full `/v1/audio/transcriptions` URL. */
+export function buildSttTranscriptionsUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    const cleanPath = parsed.pathname.replace(/\/+$/, '');
+    if (cleanPath.endsWith('/audio/transcriptions')) {
+      parsed.pathname = cleanPath;
+    } else if (cleanPath.endsWith('/v1')) {
+      parsed.pathname = `${cleanPath}/audio/transcriptions`;
+    } else {
+      parsed.pathname = `${cleanPath}/v1/audio/transcriptions`;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+/** Wrap raw signed 16-bit little-endian PCM into a standard RIFF/WAVE buffer. */
+export function encodePcm16Wav(pcm16: Buffer, sampleRate = 16000, channels = 1): Buffer {
+  const safeRate =
+    Number.isFinite(sampleRate) && sampleRate >= 8000 && sampleRate <= 48000 ? Math.round(sampleRate) : 16000;
+  const safeChannels = channels === 2 ? 2 : 1;
+  const byteRate = safeRate * safeChannels * 2;
+  const blockAlign = safeChannels * 2;
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + pcm16.length, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16); // PCM subchunk size
+  header.writeUInt16LE(1, 20); // AudioFormat = PCM
+  header.writeUInt16LE(safeChannels, 22);
+  header.writeUInt32LE(safeRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(16, 34); // BitsPerSample
+  header.write('data', 36);
+  header.writeUInt32LE(pcm16.length, 40);
+  return Buffer.concat([header, pcm16]);
 }
 
 /**
@@ -51,18 +97,29 @@ export interface VoiceStatus {
  * endpoint and the WebSocket upgrade cannot drift apart: the socket must never
  * accept a stream the status endpoint calls unavailable.
  */
-export async function resolveVoiceStatus(enabled: boolean): Promise<VoiceStatus> {
-  if (!enabled) return { available: false, reason: 'disabled' };
+export async function resolveVoiceStatus(enabled: boolean, customStt?: VoiceSttConfig): Promise<VoiceStatus> {
+  if (customStt?.provider === 'custom') {
+    if (!buildSttTranscriptionsUrl(customStt.url)) {
+      return { available: false, provider: 'custom', reason: 'no-url' };
+    }
+    return { available: true, provider: 'custom' };
+  }
+  if (!enabled) return { available: false, provider: 'claude', reason: 'disabled' };
   const creds = await readClaudeOAuthCredentials();
   switch (creds.status) {
     case 'ok':
-      return { available: true, subscriptionType: creds.subscriptionType, expiresAt: creds.expiresAt };
+      return {
+        available: true,
+        provider: 'claude',
+        subscriptionType: creds.subscriptionType,
+        expiresAt: creds.expiresAt,
+      };
     case 'expired':
-      return { available: false, reason: 'expired', expiresAt: creds.expiresAt };
+      return { available: false, provider: 'claude', reason: 'expired', expiresAt: creds.expiresAt };
     case 'malformed':
-      return { available: false, reason: 'malformed' };
+      return { available: false, provider: 'claude', reason: 'malformed' };
     default:
-      return { available: false, reason: 'no-credentials' };
+      return { available: false, provider: 'claude', reason: 'no-credentials' };
   }
 }
 
@@ -87,7 +144,8 @@ function parseKeyterms(raw: unknown): string[] {
 export function registerVoiceRoutes(app: FastifyInstance, ctx: ConfigPort, getHostPolicy: () => HostPolicy): void {
   app.get('/api/voice/status', async (_req, reply) => {
     try {
-      const st = await resolveVoiceStatus(await ctx.getClaudeVoiceEnabled());
+      const customStt = await ctx.getVoiceSttConfig?.();
+      const st = await resolveVoiceStatus(await ctx.getClaudeVoiceEnabled(), customStt);
       const ttsConfigured = Boolean(
         process.env.CONCLAVEHUB_TTS_URL?.trim() ||
         process.env.CONCLAVEHUB_TTS_API_KEY?.trim() ||
@@ -98,6 +156,78 @@ export function registerVoiceRoutes(app: FastifyInstance, ctx: ConfigPort, getHo
       reply.code(500);
       return createErrorResponse(ApiErrorCode.INTERNAL_ERROR, 'Failed to read voice status');
     }
+  });
+
+  app.register(async (sttScope) => {
+    sttScope.addContentTypeParser(
+      ['application/octet-stream', 'audio/pcm', 'audio/wav'],
+      { parseAs: 'buffer', bodyLimit: 16 * 1024 * 1024 },
+      (_req, payload, done) => done(null, payload)
+    );
+
+    sttScope.post<{
+      Querystring: { sampleRate?: string; language?: string };
+      Body: Buffer | { audioBase64?: string; sampleRate?: number; language?: string };
+    }>('/api/voice/transcribe', { bodyLimit: 16 * 1024 * 1024 }, async (req, reply) => {
+      const stt = await ctx.getVoiceSttConfig?.();
+      const targetUrl = buildSttTranscriptionsUrl(stt?.url || '');
+      if (!targetUrl) {
+        reply.code(400);
+        return createErrorResponse(ApiErrorCode.INVALID_INPUT, 'Custom STT URL is not configured');
+      }
+
+      let rawBuf: Buffer;
+      let sampleRate = Number(req.query?.sampleRate) || 16000;
+      let reqLanguage = typeof req.query?.language === 'string' ? req.query.language.trim() : '';
+
+      if (Buffer.isBuffer(req.body)) {
+        rawBuf = req.body;
+      } else if (req.body && typeof req.body === 'object' && typeof req.body.audioBase64 === 'string') {
+        rawBuf = Buffer.from(req.body.audioBase64, 'base64');
+        if (typeof req.body.sampleRate === 'number') sampleRate = req.body.sampleRate;
+        if (typeof req.body.language === 'string') reqLanguage = req.body.language.trim();
+      } else {
+        reply.code(400);
+        return createErrorResponse(ApiErrorCode.INVALID_INPUT, 'Audio payload is required');
+      }
+
+      if (rawBuf.length === 0) {
+        return { success: true, data: { text: '' } };
+      }
+
+      const isWav = rawBuf.length >= 12 && rawBuf.subarray(0, 4).toString('ascii') === 'RIFF';
+      const wavBuf = isWav ? rawBuf : encodePcm16Wav(rawBuf, sampleRate, 1);
+
+      const form = new FormData();
+      form.append('file', new Blob([new Uint8Array(wavBuf)], { type: 'audio/wav' }), 'audio.wav');
+      form.append('model', stt?.model || 'Systran/faster-whisper-small');
+      form.append('vad_filter', 'true');
+      const language = reqLanguage || stt?.language || '';
+      if (language && language !== 'auto') {
+        form.append('language', language);
+      }
+
+      try {
+        const res = await fetch(targetUrl, {
+          method: 'POST',
+          headers: stt?.apiKey ? { authorization: `Bearer ${stt.apiKey}` } : undefined,
+          body: form,
+          signal: AbortSignal.timeout(30_000),
+        });
+        if (!res.ok) {
+          reply.code(502);
+          return createErrorResponse(ApiErrorCode.INTERNAL_ERROR, `STT upstream HTTP ${res.status}`);
+        }
+        const json = (await res.json()) as { text?: string };
+        return { success: true, data: { text: typeof json.text === 'string' ? json.text.trim() : '' } };
+      } catch (err) {
+        reply.code(502);
+        return createErrorResponse(
+          ApiErrorCode.INTERNAL_ERROR,
+          err instanceof Error ? err.message : 'STT request failed'
+        );
+      }
+    });
   });
 
   app.post<{ Body: { text?: string; voice?: string; model?: string } }>('/api/voice/tts', async (req, reply) => {

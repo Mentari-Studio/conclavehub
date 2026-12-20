@@ -1597,6 +1597,16 @@ export const SettingsUpdateSchema = z
      * untouched by this flag.
      */
     claudeVoiceEnabled: z.boolean().optional(),
+    /** STT provider for browser dictation ('claude' OAuth stream or 'custom' OpenAI-compatible /v1/audio/transcriptions). */
+    voiceSttProvider: z.enum(['claude', 'custom']).optional(),
+    /** Custom OpenAI-compatible STT base URL or full /v1/audio/transcriptions endpoint (e.g. http://10.77.0.80:8000). */
+    voiceSttUrl: z.string().max(500).optional(),
+    /** Model name for custom OpenAI-compatible STT (e.g. Systran/faster-whisper-small). */
+    voiceSttModel: z.string().max(200).optional(),
+    /** Optional Bearer API key for custom OpenAI-compatible STT (stripped for non-admin users in multi-user mode). */
+    voiceSttApiKey: z.string().max(500).optional(),
+    /** Optional ISO language code hint for custom STT (empty = auto-detect). */
+    voiceSttLanguage: z.string().max(32).optional(),
     /**
      * Approvals Inbox (header bell + drawer, phone overview answer buttons,
      * push Approve/Deny action buttons). SYNCED, default OFF (opt-in): even
