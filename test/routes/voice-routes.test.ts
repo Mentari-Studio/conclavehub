@@ -356,6 +356,11 @@ describe('voice-routes', () => {
       let seenContentType = '';
       let seenBody = '';
       const sttServer = createServer(async (req, res) => {
+        if (req.method === 'GET' && req.url === '/health') {
+          res.writeHead(200, { 'Content-Type': 'text/plain' });
+          res.end('OK');
+          return;
+        }
         seenAuth = String(req.headers.authorization || '');
         seenContentType = String(req.headers['content-type'] || '');
         const chunks: Buffer[] = [];
@@ -395,6 +400,9 @@ describe('voice-routes', () => {
       } finally {
         await new Promise<void>((resolve) => sttServer.close(() => resolve()));
       }
+
+      const downRes = await app.inject({ method: 'GET', url: '/api/voice/status' });
+      expect(downRes.json().data).toMatchObject({ available: false, provider: 'custom', reason: 'unreachable' });
     });
   });
 });

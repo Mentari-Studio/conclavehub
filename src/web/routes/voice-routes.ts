@@ -36,7 +36,7 @@ const require = createRequire(import.meta.url);
 const { version: APP_VERSION } = require('../../../package.json') as { version: string };
 
 /** Why voice is unavailable, in a form the frontend can branch on. */
-export type VoiceUnavailableReason = 'disabled' | 'no-credentials' | 'expired' | 'malformed' | 'no-url';
+export type VoiceUnavailableReason = 'disabled' | 'no-credentials' | 'expired' | 'malformed' | 'no-url' | 'unreachable';
 
 export interface VoiceStatus {
   available: boolean;
@@ -92,6 +92,23 @@ export function encodePcm16Wav(pcm16: Buffer, sampleRate = 16000, channels = 1):
   return Buffer.concat([header, pcm16]);
 }
 
+/** Probe custom OpenAI-compatible STT server reachability (`/health`, fallback `/v1/models`). */
+export async function probeCustomSttHealth(transcriptionsUrl: string, apiKey?: string): Promise<boolean> {
+  const headers = apiKey ? { authorization: `Bearer ${apiKey}` } : undefined;
+  const parsed = new URL(transcriptionsUrl);
+  const basePath = parsed.pathname.replace(/\/(?:v1\/)?audio\/transcriptions$/, '');
+  const candidates = [`${parsed.origin}${basePath}/health`, `${parsed.origin}${basePath}/v1/models`];
+  for (const url of candidates) {
+    try {
+      const res = await fetch(url, { method: 'GET', headers, signal: AbortSignal.timeout(1500) });
+      if (res.ok) return true;
+    } catch {
+      /* try next candidate */
+    }
+  }
+  return false;
+}
+
 /**
  * Resolve the server's dictation readiness. Split out and exported so the status
  * endpoint and the WebSocket upgrade cannot drift apart: the socket must never
@@ -99,8 +116,13 @@ export function encodePcm16Wav(pcm16: Buffer, sampleRate = 16000, channels = 1):
  */
 export async function resolveVoiceStatus(enabled: boolean, customStt?: VoiceSttConfig): Promise<VoiceStatus> {
   if (customStt?.provider === 'custom') {
-    if (!buildSttTranscriptionsUrl(customStt.url)) {
+    const targetUrl = buildSttTranscriptionsUrl(customStt.url);
+    if (!targetUrl) {
       return { available: false, provider: 'custom', reason: 'no-url' };
+    }
+    const ok = await probeCustomSttHealth(targetUrl, customStt.apiKey);
+    if (!ok) {
+      return { available: false, provider: 'custom', reason: 'unreachable' };
     }
     return { available: true, provider: 'custom' };
   }

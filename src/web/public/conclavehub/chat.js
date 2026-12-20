@@ -1926,40 +1926,6 @@ function Composer({
         >
           <${Icon} d=${CICON.format} size=${18} />
         </button>
-        <${VoiceDictationButton}
-          onLiveStart=${() => {
-            const el = box.current;
-            const start = el?.selectionStart ?? text.length;
-            const end = el?.selectionEnd ?? start;
-            box._voiceRange = { start, end, needsSpace: start > 0 && !/\s$/.test(text.slice(0, start)) };
-          }}
-          onLiveText=${(fullLive) => {
-            setText((prev) => {
-              const r = box._voiceRange || {
-                start: prev.length,
-                end: prev.length,
-                needsSpace: prev.length > 0 && !/\s$/.test(prev),
-              };
-              const inserted = (r.needsSpace ? ' ' : '') + fullLive;
-              const next = prev.slice(0, r.start) + inserted + prev.slice(r.end);
-              const sel = r.start + inserted.length;
-              r.end = sel;
-              box._voiceRange = r;
-              requestAnimationFrame(() => {
-                box.current?.focus();
-                box.current?.setSelectionRange(sel, sel);
-                setCaret(sel);
-              });
-              return next;
-            });
-          }}
-          onTranscript=${(spoken) => {
-            const el = box.current;
-            const pos = el?.selectionStart ?? text.length;
-            const prefix = pos > 0 && !/\s$/.test(text.slice(0, pos)) ? ' ' : '';
-            insertAt(pos, el?.selectionEnd ?? pos, prefix + spoken);
-          }}
-        />
         <${TalkModeButton} />
         <span class="pop-anchor">
           <button
@@ -2074,6 +2040,40 @@ function Composer({
         <span class="spacer"></span>
         ${left <= 1000 &&
         html`<span class=${'chars-left' + (left < 100 ? ' low' : '')} aria-live="polite">${left} left</span>`}
+        <${VoiceDictationButton}
+          onLiveStart=${() => {
+            const el = box.current;
+            const start = el?.selectionStart ?? text.length;
+            const end = el?.selectionEnd ?? start;
+            box._voiceRange = { start, end, needsSpace: start > 0 && !/\s$/.test(text.slice(0, start)) };
+          }}
+          onLiveText=${(fullLive) => {
+            setText((prev) => {
+              const r = box._voiceRange || {
+                start: prev.length,
+                end: prev.length,
+                needsSpace: prev.length > 0 && !/\s$/.test(prev),
+              };
+              const inserted = (r.needsSpace ? ' ' : '') + fullLive;
+              const next = prev.slice(0, r.start) + inserted + prev.slice(r.end);
+              const sel = r.start + inserted.length;
+              r.end = sel;
+              box._voiceRange = r;
+              requestAnimationFrame(() => {
+                box.current?.focus();
+                box.current?.setSelectionRange(sel, sel);
+                setCaret(sel);
+              });
+              return next;
+            });
+          }}
+          onTranscript=${(spoken) => {
+            const el = box.current;
+            const pos = el?.selectionStart ?? text.length;
+            const prefix = pos > 0 && !/\s$/.test(text.slice(0, pos)) ? ' ' : '';
+            insertAt(pos, el?.selectionEnd ?? pos, prefix + spoken);
+          }}
+        />
         <span class="send-group">
           <button class="send-btn" disabled=${busy || uploading || empty} aria-label="Send" title="Send">
             <${Icon} d=${CICON.send} size=${16} />

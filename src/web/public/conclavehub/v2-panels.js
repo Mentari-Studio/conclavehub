@@ -4139,7 +4139,7 @@ export function VoiceDictationButton({ onTranscript, onLiveStart, onLiveText }) 
   const SpeechRec = typeof window !== 'undefined' ? window.SpeechRecognition || window.webkitSpeechRecognition : null;
   const useServerStt = Boolean(status?.available);
   const isCustomStt = status?.provider === 'custom';
-  if (!useServerStt && !SpeechRec) return null;
+  if (!status || (isCustomStt && !useServerStt) || (!useServerStt && !SpeechRec)) return null;
 
   const toggle = async () => {
     if (recording) {
