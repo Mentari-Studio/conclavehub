@@ -306,6 +306,27 @@ jobs:
         run: npx vitest run
         working-directory: packages/xterm-zerolag-input
 
+  pty-daemon:
+    name: PTY daemon backend tests (Linux)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run PTY daemon & mux contract tests
+        env:
+          CONCLAVEHUB_MUX: pty
+        run: npx vitest run --config config/vitest.ci.config.ts test/mux-factory.test.ts test/mux-capabilities.test.ts test/pty-daemon-core.test.ts test/pty-daemon-mux.test.ts test/pty-daemon-fidelity.test.ts
+
 # The browser suite also runs nightly (and on demand) in .github/workflows/browser-suite.yml;
 # that job is informational and never gates a push or a PR.
 # Note: three suites are excluded from CI, each with its own local runner:

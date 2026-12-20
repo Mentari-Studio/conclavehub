@@ -7,8 +7,8 @@
  * Port: N/A (no server needed)
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { createMultiplexer } from '../src/mux-factory.js';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { createMultiplexer, selectMuxBackend } from '../src/mux-factory.js';
 import { TmuxManager } from '../src/tmux-manager.js';
 
 // Spy on static availability method
@@ -52,14 +52,23 @@ vi.mock('node:fs', async () => {
 });
 
 describe('createMultiplexer', () => {
+  let prevMuxEnv: string | undefined;
+
   beforeEach(() => {
     vi.clearAllMocks();
+    prevMuxEnv = process.env.CONCLAVEHUB_MUX;
+    delete process.env.CONCLAVEHUB_MUX;
+  });
+
+  afterEach(() => {
+    if (prevMuxEnv === undefined) delete process.env.CONCLAVEHUB_MUX;
+    else process.env.CONCLAVEHUB_MUX = prevMuxEnv;
   });
 
   it('should return a TmuxManager when tmux is available', () => {
     tmuxAvailableSpy.mockReturnValue(true);
 
-    const mux = createMultiplexer();
+    const mux = createMultiplexer({ env: {}, platform: 'linux' });
     expect(mux.backend).toBe('tmux');
     mux.destroy();
   });
@@ -67,6 +76,31 @@ describe('createMultiplexer', () => {
   it('should throw when tmux is not available', () => {
     tmuxAvailableSpy.mockReturnValue(false);
 
-    expect(() => createMultiplexer()).toThrow('tmux not found');
+    expect(() => createMultiplexer({ env: {}, platform: 'linux' })).toThrow('tmux not found');
+  });
+
+  it('selects pty-daemon on win32 or when CONCLAVEHUB_MUX=pty', () => {
+    expect(selectMuxBackend({ env: {}, platform: 'linux' })).toBe('tmux');
+    expect(selectMuxBackend({ env: {}, platform: 'darwin' })).toBe('tmux');
+    expect(selectMuxBackend({ env: {}, platform: 'win32' })).toBe('pty-daemon');
+    expect(selectMuxBackend({ env: { CONCLAVEHUB_MUX: 'pty' }, platform: 'linux' })).toBe('pty-daemon');
+    expect(selectMuxBackend({ env: { CONCLAVEHUB_MUX: 'pty-daemon' }, platform: 'darwin' })).toBe('pty-daemon');
+    expect(selectMuxBackend({ env: { CONCLAVEHUB_MUX: 'tmux' }, platform: 'win32' })).toBe('tmux');
+  });
+
+  it('returns PtyDaemonMux when CONCLAVEHUB_MUX=pty even if tmux is missing', () => {
+    tmuxAvailableSpy.mockReturnValue(false);
+
+    const mux = createMultiplexer({ env: { CONCLAVEHUB_MUX: 'pty' }, platform: 'linux' });
+    expect(mux.backend).toBe('pty-daemon');
+    mux.destroy();
+  });
+
+  it('returns PtyDaemonMux on win32 by default', () => {
+    tmuxAvailableSpy.mockReturnValue(false);
+
+    const mux = createMultiplexer({ env: {}, platform: 'win32' });
+    expect(mux.backend).toBe('pty-daemon');
+    mux.destroy();
   });
 });
