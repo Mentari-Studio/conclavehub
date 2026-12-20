@@ -292,7 +292,20 @@ export function generateBackgroundWakeScript(): string {
  * - `curl`/`wget` cloud metadata SSRF (`169.254.169.254`, `metadata.google.internal`, `100.100.100.200`)
  * - unattended/cron (`CONCLAVEHUB_UNATTENDED=1`) destructive `rm -r` and `git push --force` / `git reset --hard`
  */
-export function ensureSafeBinDir(baseDir?: string): string {
+/** Build a `.cmd` safe-bin shim for Windows (`win32`). */
+export function buildWindowsSafeBinCmd(bin: string, marker: string): string {
+  // Strip safe-bin dir from PATH before invoking the real executable so the shim
+  // never recurses onto itself.
+  return [
+    '@echo off',
+    `REM ${marker}`,
+    'setlocal EnableDelayedExpansion',
+    `node -e "const cp=require('node:child_process'),path=require('node:path');const sb=path.resolve(__dirname).toLowerCase();const env={...process.env,PATH:(process.env.PATH||'').split(path.delimiter).filter(p=>p&&path.resolve(p).toLowerCase()!==sb).join(path.delimiter)};const r=cp.spawnSync(${JSON.stringify(bin)},process.argv.slice(1),{stdio:'inherit',env,shell:true});process.exit(r.status??1);" %*`,
+    '',
+  ].join('\r\n');
+}
+
+export function ensureSafeBinDir(baseDir?: string, platform: NodeJS.Platform = process.platform): string {
   const dir = baseDir ? join(baseDir, 'safe-bin') : dataPath('safe-bin');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const MARKER = SAFE_BIN_MARKER;
@@ -698,6 +711,14 @@ export function ensureSafeBinDir(baseDir?: string): string {
   };
 
   for (const [name, content] of Object.entries(scripts)) {
+    if (platform === 'win32') {
+      const binPath = join(dir, `${name}.cmd`);
+      const desired = buildWindowsSafeBinCmd(name, MARKER);
+      if (!existsSync(binPath) || !readFileSync(binPath, 'utf8').includes(MARKER)) {
+        writeFileSync(binPath, desired);
+      }
+      continue;
+    }
     // Inject universal custom-rule check right after the marker line for every built-in wrapper
     const withCustom = content.replace(`# ${MARKER}\n`, `# ${MARKER}\n${customHook(name).join('\n')}\n`);
     const binPath = join(dir, name);
@@ -728,6 +749,14 @@ export function ensureSafeBinDir(baseDir?: string): string {
   }
 
   for (const bin of wantedCustomBins) {
+    if (platform === 'win32') {
+      const binPath = join(dir, `${bin}.cmd`);
+      const customCmd = buildWindowsSafeBinCmd(bin, SAFE_BIN_CUSTOM_MARKER);
+      if (!existsSync(binPath) || !readFileSync(binPath, 'utf8').includes(SAFE_BIN_CUSTOM_MARKER)) {
+        writeFileSync(binPath, customCmd);
+      }
+      continue;
+    }
     const binPath = join(dir, bin);
     const customScript = ['#!/bin/sh', `# ${SAFE_BIN_CUSTOM_MARKER}`, ...customHook(bin), ...execReal(bin), ''].join(
       '\n'
@@ -1753,7 +1782,57 @@ export async function findEffectiveUserStatusLineCommand(workingDir: string): Pr
  * tmux-manager.ts (never embed a literal `$SHELL` meant for later
  * expansion — resolve it, or in this case reference a file, instead).
  */
-export async function ensureStatusLineExporterScript(): Promise<string> {
+function windowsStatusLineExporterCjs(): string {
+  return (
+    `// ${STATUSLINE_EXPORTER_SCRIPT_MARKER}\n` +
+    `const fs = require('node:fs');\n` +
+    `const { spawnSync } = require('node:child_process');\n` +
+    `let input = '';\n` +
+    `try { input = fs.readFileSync(0, 'utf8') || '{}'; } catch { input = '{}'; }\n` +
+    `const apiUrl = process.env.CONCLAVEHUB_API_URL || '';\n` +
+    `const sessionId = process.env.CONCLAVEHUB_SESSION_ID || '';\n` +
+    `const secretFile = process.env.CONCLAVEHUB_HOOK_SECRET_FILE || '';\n` +
+    `const userCmd = process.env.CONCLAVEHUB_USER_STATUSLINE_CMD || '';\n` +
+    `let secret = '';\n` +
+    `try { if (secretFile) secret = fs.readFileSync(secretFile, 'utf8').trim(); } catch {}\n` +
+    `const postPromise = apiUrl ? fetch(apiUrl + ${JSON.stringify(STATUSLINE_MARKER)}, {\n` +
+    `  method: 'POST',\n` +
+    `  headers: { 'Content-Type': 'application/json', 'X-ConclaveHub-Hook-Secret': secret },\n` +
+    `  body: JSON.stringify({ sessionId, data: JSON.parse(input || '{}') }),\n` +
+    `  signal: AbortSignal.timeout(5000),\n` +
+    `}).catch(() => {}) : Promise.resolve();\n` +
+    `if (userCmd) {\n` +
+    `  const r = spawnSync(userCmd, { input, stdio: ['pipe', 'inherit', 'inherit'], shell: true });\n` +
+    `  postPromise.finally(() => process.exit(r.status ?? 0));\n` +
+    `} else {\n` +
+    `  postPromise.finally(() => process.exit(0));\n` +
+    `}\n`
+  );
+}
+
+export async function ensureStatusLineExporterScript(platform: NodeJS.Platform = process.platform): Promise<string> {
+  if (platform === 'win32') {
+    const cjsPath = dataPath('statusline-exporter.cjs');
+    const cmdPath = dataPath('statusline-exporter.cmd');
+    const cjsDesired = windowsStatusLineExporterCjs();
+    const cmdDesired = `@echo off\r\nREM ${STATUSLINE_EXPORTER_SCRIPT_MARKER}\r\nnode "%~dp0statusline-exporter.cjs" %*\r\n`;
+    let cjsCurrent: string | null = null;
+    let cmdCurrent: string | null = null;
+    try {
+      cjsCurrent = await readFile(cjsPath, 'utf-8');
+    } catch {
+      /* absent */
+    }
+    try {
+      cmdCurrent = await readFile(cmdPath, 'utf-8');
+    } catch {
+      /* absent */
+    }
+    if (cjsCurrent !== cjsDesired) await writeFile(cjsPath, cjsDesired);
+    if (cmdCurrent !== cmdDesired) await writeFile(cmdPath, cmdDesired);
+    return cmdPath;
+  }
+
   const scriptPath = dataPath('statusline-exporter.sh');
   const desired = statusLineExporterScriptContent();
   let current: string | null = null;

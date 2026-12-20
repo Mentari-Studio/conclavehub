@@ -63,21 +63,21 @@ export interface SafetyNetHealth {
  * Verify that the universal CLI Safety Net (`safe-bin` wrappers) is present, executable,
  * and on the current version marker. Used by startup fail-closed gate, doctor, and UI.
  */
-export function verifySafetyNetReady(baseDir?: string): SafetyNetHealth {
+export function verifySafetyNetReady(baseDir?: string, platform: NodeJS.Platform = process.platform): SafetyNetHealth {
   const safeBinDir = baseDir ? join(baseDir, 'safe-bin') : dataPath('safe-bin');
   const missing: string[] = [];
   const stale: string[] = [];
   const nonExecutable: string[] = [];
 
   for (const bin of EXPECTED_SAFE_BINS) {
-    const p = join(safeBinDir, bin);
+    const p = join(safeBinDir, platform === 'win32' ? `${bin}.cmd` : bin);
     if (!existsSync(p)) {
       missing.push(bin);
       continue;
     }
     try {
       const st = statSync(p);
-      if ((st.mode & 0o111) === 0) nonExecutable.push(bin);
+      if (platform !== 'win32' && (st.mode & 0o111) === 0) nonExecutable.push(bin);
       const text = readFileSync(p, 'utf8');
       if (!text.includes(SAFE_BIN_MARKER)) stale.push(bin);
     } catch {
