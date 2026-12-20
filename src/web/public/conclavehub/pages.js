@@ -52,6 +52,7 @@ import {
   LearningToolsPanel,
   LocalModelAdvisorPanel,
   McpIntegrationsSettings,
+  STT_LANGUAGES,
   SkillWorkshopPanel,
 } from './v2-panels.js';
 import {
@@ -4064,10 +4065,14 @@ function Safety() {
             <span>Language (optional)</span>
             <input
               type="text"
+              list="stt-lang-list"
               value=${effSttLanguage}
-              placeholder="auto (or id, en)"
+              placeholder="Search language or code (auto, id, en)"
               onInput=${(e) => setSttLanguage(e.currentTarget.value)}
             />
+            <datalist id="stt-lang-list">
+              ${STT_LANGUAGES.map(([code, name]) => html`<option key=${code} value=${code}>${name}</option>`)}
+            </datalist>
           </label>
           <label class="field pg-col-full">
             <span>STT Server URL</span>

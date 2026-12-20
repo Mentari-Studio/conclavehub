@@ -28,6 +28,7 @@ import { LivePip, LiveRoom } from './live-room.js';
 import { DiscussBar } from './thread-discuss.js';
 import {
   DecisionGatesBanner,
+  STT_LANGUAGES,
   TalkModeButton,
   VoiceDictationButton,
   isTalkModeEnabled,
@@ -1560,8 +1561,13 @@ function Composer({
   const [showFmt, setShowFmt] = useState(() => lsGet(FMT_BAR_KEY) !== '0');
   const [ctrlEnter, setCtrlEnter] = useState(() => lsGet(CTRL_ENTER_KEY) === '1');
   const [custom, setCustom] = useState('');
-  const [voiceState, setVoiceState] = useState({ recording: false, transcribing: false });
+  const [voiceState, setVoiceState] = useState({ recording: false, transcribing: false, detectedLanguage: '' });
   const isDictating = voiceState.recording || voiceState.transcribing;
+  const [voiceFeedback, setVoiceFeedback] = useState(null); // { language }
+  const [voiceLangOpen, setVoiceLangOpen] = useState(false);
+  const [voiceLangVal, setVoiceLangVal] = useState('');
+  const [voiceLangBusy, setVoiceLangBusy] = useState(false);
+  const wasDictatingRef = useRef(false);
   const picker = useRef(null);
   const box = useRef(null);
   const formRef = useRef(null);
@@ -1649,6 +1655,34 @@ function Composer({
     return null;
   })();
   const options = ac?.items ?? [];
+  useEffect(() => {
+    if (isDictating) {
+      wasDictatingRef.current = true;
+      setVoiceFeedback(null);
+    } else if (wasDictatingRef.current) {
+      wasDictatingRef.current = false;
+      if (voiceState.detectedLanguage || box._voiceRange) {
+        setVoiceFeedback({ language: voiceState.detectedLanguage || 'auto' });
+      }
+    }
+  }, [isDictating, voiceState.detectedLanguage]);
+  async function saveVoiceLang(e) {
+    e.preventDefault();
+    const lang = voiceLangVal.trim();
+    setVoiceLangBusy(true);
+    try {
+      const r = await api('api/settings', { method: 'PUT', body: { voiceSttLanguage: lang === 'auto' ? '' : lang } });
+      if (r.ok) {
+        setVoiceLangOpen(false);
+        setVoiceFeedback(null);
+        setNote(`STT language set to ${lang || 'auto'}.`);
+      } else {
+        setErr(errorText(r, 'Could not update STT language.'));
+      }
+    } finally {
+      setVoiceLangBusy(false);
+    }
+  }
   useEffect(() => setPick(0), [ac?.start, options.length]);
   function insertAt(i, j, str, sel = i + str.length) {
     setText(text.slice(0, i) + str + text.slice(j));
@@ -1853,7 +1887,75 @@ function Composer({
       html`<div class="voice-status-bar" role="status" aria-live="polite">
         <span class=${'voice-dot' + (voiceState.transcribing ? ' busy' : '')} aria-hidden="true"></span>
         <span>${voiceState.transcribing ? 'Transcribing…' : 'Listening…'}</span>
+        ${voiceState.detectedLanguage &&
+        html`<span class="voice-lang-tag">Detected: <strong>${voiceState.detectedLanguage}</strong></span>
+          <button
+            type="button"
+            class="linkish small"
+            onClick=${() => {
+              setVoiceLangVal(voiceState.detectedLanguage || '');
+              setVoiceLangOpen(true);
+            }}
+          >
+            Change
+          </button>`}
       </div>`}
+      ${!isDictating &&
+      voiceFeedback &&
+      html`<div class="voice-status-bar voice-feedback-bar" role="status">
+        <span>Language: <strong>${voiceFeedback.language}</strong> · Accurate?</span>
+        <button
+          type="button"
+          class="icon-btn tiny"
+          aria-label="Language was accurate"
+          title="Good"
+          onClick=${() => setVoiceFeedback(null)}
+        >
+          👍
+        </button>
+        <button
+          type="button"
+          class="icon-btn tiny"
+          aria-label="Wrong language — change STT language"
+          title="Wrong language"
+          onClick=${() => {
+            setVoiceLangVal(voiceFeedback.language === 'auto' ? '' : voiceFeedback.language);
+            setVoiceLangOpen(true);
+          }}
+        >
+          👎
+        </button>
+        <button
+          type="button"
+          class="linkish small"
+          onClick=${() => {
+            setVoiceLangVal(voiceFeedback.language === 'auto' ? '' : voiceFeedback.language);
+            setVoiceLangOpen(true);
+          }}
+        >
+          Change
+        </button>
+      </div>`}
+      ${voiceLangOpen &&
+      html`<form class="voice-lang-pop" onSubmit=${saveVoiceLang}>
+        <label class="voice-lang-label">
+          <span>STT Language</span>
+          <input
+            type="text"
+            list="chat-stt-lang-list"
+            value=${voiceLangVal}
+            placeholder="Search language or code (auto, id, en)"
+            onInput=${(e) => setVoiceLangVal(e.currentTarget.value)}
+          />
+          <datalist id="chat-stt-lang-list">
+            ${STT_LANGUAGES.map(([code, name]) => html`<option key=${code} value=${code}>${name}</option>`)}
+          </datalist>
+        </label>
+        <button type="submit" class="btn primary small" disabled=${voiceLangBusy}>
+          ${voiceLangBusy ? 'Saving…' : 'Apply'}
+        </button>
+        <button type="button" class="btn small" onClick=${() => setVoiceLangOpen(false)}>Cancel</button>
+      </form>`}
       <textarea
         id=${id}
         rows="1"

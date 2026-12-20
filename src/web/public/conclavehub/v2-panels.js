@@ -4090,6 +4090,30 @@ export function TalkModeButton() {
 
 import { createLocalAgreementState, stepLocalAgreement } from './voice-stt-merge.js';
 
+export const STT_LANGUAGES = [
+  ['auto', 'Auto-detect'],
+  ['id', 'Indonesian (Bahasa Indonesia)'],
+  ['en', 'English'],
+  ['ms', 'Malay (Bahasa Melayu)'],
+  ['jv', 'Javanese (Basa Jawa)'],
+  ['su', 'Sundanese (Basa Sunda)'],
+  ['ja', 'Japanese'],
+  ['ko', 'Korean'],
+  ['zh', 'Chinese'],
+  ['ar', 'Arabic'],
+  ['de', 'German'],
+  ['es', 'Spanish'],
+  ['fr', 'French'],
+  ['hi', 'Hindi'],
+  ['it', 'Italian'],
+  ['nl', 'Dutch'],
+  ['pt', 'Portuguese'],
+  ['ru', 'Russian'],
+  ['th', 'Thai'],
+  ['tr', 'Turkish'],
+  ['vi', 'Vietnamese'],
+];
+
 const CUSTOM_STT_SAMPLE_RATE = 16000;
 const CUSTOM_STT_MIN_START_SAMPLES = 16000; // 1.0s initial buffer for fast first word
 const CUSTOM_STT_MIN_HOP_SAMPLES = 11200; // 0.7s hop between live updates
@@ -4112,13 +4136,14 @@ export function VoiceDictationButton({ onTranscript, onLiveStart, onLiveText, on
   const [status] = useFetch('api/voice/status');
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
+  const [detectedLanguage, setDetectedLanguage] = useState('');
   const stateRef = useRef({ ws: null, stream: null, ctx: null, proc: null, recog: null, flushTail: null });
   const cbRef = useRef({ onTranscript, onLiveStart, onLiveText, onLiveState });
   cbRef.current = { onTranscript, onLiveStart, onLiveText, onLiveState };
 
   useEffect(() => {
-    cbRef.current.onLiveState?.({ recording, transcribing });
-  }, [recording, transcribing]);
+    cbRef.current.onLiveState?.({ recording, transcribing, detectedLanguage });
+  }, [recording, transcribing, detectedLanguage]);
 
   const stopAudioCapture = () => {
     const s = stateRef.current;
@@ -4196,6 +4221,7 @@ export function VoiceDictationButton({ onTranscript, onLiveStart, onLiveText, on
         let stopped = false;
         let prompt = '';
         const agreement = createLocalAgreementState();
+        setDetectedLanguage('');
         cbRef.current.onLiveStart?.();
 
         const runStep = async (isFinal) => {
@@ -4229,6 +4255,9 @@ export function VoiceDictationButton({ onTranscript, onLiveStart, onLiveText, on
             if (res.ok) {
               const json = await res.json();
               const data = json?.data || {};
+              if (typeof data.language === 'string' && data.language.trim()) {
+                setDetectedLanguage(data.language.trim());
+              }
               const step = stepLocalAgreement(
                 agreement,
                 data,

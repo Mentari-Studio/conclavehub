@@ -1708,6 +1708,52 @@ h2.sub {
   opacity: 0.72;
   cursor: not-allowed;
 }
+.voice-lang-tag {
+  color: var(--muted);
+  font-weight: 500;
+}
+.voice-feedback-bar {
+  background: var(--surface-2, #f6f8f9);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+.voice-feedback-bar .icon-btn.tiny {
+  width: 22px;
+  height: 22px;
+  font-size: 13px;
+}
+.voice-lang-pop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.voice-lang-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 220px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.voice-lang-label input {
+  flex: 1 1 auto;
+  min-width: 140px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
 /* The meeting room keeps the plain composer (select + textarea + button). */
 .meet-chat .composer {
   display: flex;

@@ -253,6 +253,7 @@ export function registerVoiceRoutes(app: FastifyInstance, ctx: ConfigPort, getHo
         }
         const json = (await res.json()) as {
           text?: string;
+          language?: string;
           words?: Array<{ word?: string; start?: number; end?: number; probability?: number }>;
           segments?: Array<{
             text?: string;
@@ -293,6 +294,7 @@ export function registerVoiceRoutes(app: FastifyInstance, ctx: ConfigPort, getHo
           success: true,
           data: {
             text,
+            ...(typeof json.language === 'string' && json.language.trim() ? { language: json.language.trim() } : {}),
             ...(words.length > 0 ? { words } : {}),
           },
         };
