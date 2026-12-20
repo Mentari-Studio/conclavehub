@@ -213,7 +213,7 @@ describe('a launch model and an advisor survive recovery together', () => {
     // createSession() and respawnPane() each build the pane command. The tests above stop at
     // the options a Session hands them, so this pins the last hop to the builder.
     const tmux = readFileSync(join(SRC, 'tmux-manager.ts'), 'utf-8');
-    const calls = [...tmux.matchAll(/buildSpawnCommand\(\{([^}]*)\}\)/g)].map((m) => m[1]);
+    const calls = [...tmux.matchAll(/buildLaunchPlan\(\{\s*spawn:\s*\{([^}]*)\}/g)].map((m) => m[1]);
     expect(calls).toHaveLength(2);
     for (const call of calls) {
       for (const field of ['model', 'effort', 'advisorModel']) expect(call).toMatch(new RegExp(`\\b${field},`));

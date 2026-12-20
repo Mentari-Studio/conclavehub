@@ -124,40 +124,81 @@ function evalCond(
   return resolved(cond.param) === cond.is;
 }
 
-function renderArg(
+/** A single resolved token paired with how it must be quoted when rendered to bash. */
+export interface RenderedToken {
+  value: string;
+  quote?: QuoteStyle;
+  /** True for `lit` and flag names, which are already validated safe bare tokens. */
+  literal?: boolean;
+}
+
+/** One resolved command (executable + unquoted argv + bash token metadata). */
+export interface LaunchCommand {
+  file: string;
+  args: string[];
+  tokens: RenderedToken[];
+}
+
+/** Structured result of resolving a `CliLaunch` spec (primary command + any fallbacks). */
+export interface RenderedLaunch {
+  commands: LaunchCommand[];
+}
+
+/** Render a single command's token list to a bash command string. */
+export function renderCommandTokensAsBash(tokens: RenderedToken[]): string {
+  return tokens.map((t) => (t.literal ? t.value : renderToken(t.value, t.quote))).join(' ');
+}
+
+/** Render a list of launch commands (`||`-chained on fallback) to a bash string. */
+export function renderLaunchCommandsAsBash(commands: LaunchCommand[]): string {
+  return commands.map((c) => renderCommandTokensAsBash(c.tokens)).join(' || ');
+}
+
+function resolveArgTokens(
   spec: ArgSpec,
   params: ParamValues,
   resolved: (n: string) => string | undefined,
   gatesPassed: ReadonlySet<string>
-): string | null {
-  if (!evalCond(spec.when, params, resolved, gatesPassed)) return null;
+): RenderedToken[] {
+  if (!evalCond(spec.when, params, resolved, gatesPassed)) return [];
 
-  if ('lit' in spec) return spec.lit;
-  if ('flag' in spec && !('value' in spec) && !('valueFrom' in spec)) return spec.flag;
-  if ('flag' in spec && 'value' in spec) return `${spec.flag} ${renderToken(spec.value, spec.quote)}`;
+  if ('lit' in spec) return [{ value: spec.lit, literal: true }];
+  if ('flag' in spec && !('value' in spec) && !('valueFrom' in spec)) {
+    return [{ value: spec.flag, literal: true }];
+  }
+  if ('flag' in spec && 'value' in spec) {
+    return [
+      { value: spec.flag, literal: true },
+      { value: spec.value, quote: spec.quote },
+    ];
+  }
   if ('flag' in spec && 'valueFrom' in spec) {
     const v = resolved(spec.valueFrom);
-    return v === undefined ? null : `${spec.flag} ${renderToken(v, spec.quote)}`;
+    return v === undefined
+      ? []
+      : [
+          { value: spec.flag, literal: true },
+          { value: v, quote: spec.quote },
+        ];
   }
   // bare positional
   const v = resolved((spec as { valueFrom: string }).valueFrom);
-  return v === undefined ? null : renderToken(v, (spec as { quote?: QuoteStyle }).quote);
+  return v === undefined ? [] : [{ value: v, quote: (spec as { quote?: QuoteStyle }).quote }];
 }
 
 /**
- * Render one CLI's launch command. Returns the full `bash -c` payload — never a shell
- * fragment with embedded newlines or unescaped separators, by construction (see file header).
+ * Resolve one CLI's launch command into structured `{ file, args, tokens }` entries.
  *
  * `gatesPassed` — the set of `capabilities.gates` keys whose version requirement is
  * currently satisfied. Callers compute this once per spawn (it depends on a version probe),
  * never inside the renderer, keeping this function pure and easy to test byte-for-byte.
  */
-export function renderLaunch(
+export function resolveLaunch(
   launch: CliLaunch,
   params: ParamValues,
   engineValues: EngineValues,
   gatesPassed: ReadonlySet<string> = new Set()
-): string {
+): RenderedLaunch {
   const cache = new Map<string, string | undefined>();
   const resolved = (name: string): string | undefined => {
     if (cache.has(name)) return cache.get(name);
@@ -169,12 +210,27 @@ export function renderLaunch(
   const passing = launch.variants.filter((variant) => evalCond(variant.when, params, resolved, gatesPassed));
   const chosen = launch.chain === 'fallback' ? passing : passing.slice(0, 1);
 
-  const rendered = chosen.map((variant) =>
-    variant.args
-      .map((arg) => renderArg(arg, params, resolved, gatesPassed))
-      .filter((tok): tok is string => tok !== null)
-      .join(' ')
-  );
+  const commands: LaunchCommand[] = chosen.map((variant) => {
+    const tokens = variant.args.flatMap((arg) => resolveArgTokens(arg, params, resolved, gatesPassed));
+    return {
+      file: tokens[0]?.value ?? '',
+      args: tokens.slice(1).map((t) => t.value),
+      tokens,
+    };
+  });
 
-  return rendered.join(' || ');
+  return { commands };
+}
+
+/**
+ * Render one CLI's launch command. Returns the full `bash -c` payload — never a shell
+ * fragment with embedded newlines or unescaped separators, by construction (see file header).
+ */
+export function renderLaunch(
+  launch: CliLaunch,
+  params: ParamValues,
+  engineValues: EngineValues,
+  gatesPassed: ReadonlySet<string> = new Set()
+): string {
+  return renderLaunchCommandsAsBash(resolveLaunch(launch, params, engineValues, gatesPassed).commands);
 }

@@ -21,7 +21,16 @@
  * @module tmux-manager
  */
 
-import { existingMcpConfigPath, existingOpencodeMcpConfigPath } from './agents/snapshot.js';
+import { renderLaunchCommandsAsBash } from './config/cli-registry/argv.js';
+import {
+  CLAUDE_CODE_NOFILE_LIMIT,
+  buildLaunchPlan,
+  buildNofileLimitCommand,
+  buildSessionEnvPlan,
+  buildSpawnPlan,
+  renderPlanAsBash,
+} from './launch-plan.js';
+export { CLAUDE_CODE_NOFILE_LIMIT, buildNofileLimitCommand };
 import { loadSecurityPolicy } from './security/policy.js';
 import { buildScrubEnvUnsetCommand } from './security/env-scrubber.js';
 import { assertSafetyNetReady } from './security/audit.js';
@@ -113,14 +122,7 @@ import {
   type DockerMount,
   type DockerSeedCopy,
 } from './docker-hosts.js';
-import {
-  wrapWithNice,
-  SAFE_PATH_PATTERN,
-  resolveLocalShell,
-  loginShellArgs,
-  waitForProcessesExit,
-  spawnPtyWithHelperRepair,
-} from './utils/index.js';
+import { SAFE_PATH_PATTERN, waitForProcessesExit, spawnPtyWithHelperRepair } from './utils/index.js';
 import type {
   TerminalMultiplexer,
   MuxCapabilities,
@@ -158,7 +160,6 @@ const PROC_SNAPSHOT_TTL_MS = 2000;
  */
 const PROC_SNAPSHOT_WAIT_MS = 1500;
 import { DEFAULT_TMUX_HISTORY_LIMIT, DEFAULT_TERMINAL_BUFFER_MAX_BYTES } from './config/terminal-history.js';
-import { agentTokenFile } from './web/conclavehub-auth.js';
 
 /**
  * Extra stdout headroom for the full-history `capture-pane` child process on
@@ -219,8 +220,9 @@ const TMUX_LAUNCH_CWD_SPELLINGS: ReadonlySet<string> = (() => {
   return spellings;
 })();
 
-/** Claude Code native macOS recommendation for avoiding low nofile startup failures. */
-export const CLAUDE_CODE_NOFILE_LIMIT = 2147483646;
+/**
+ * @see buildNofileLimitCommand (re-exported from `./launch-plan.js`)
+ */
 
 /**
  * SAFETY: Test mode detection.
@@ -295,19 +297,6 @@ const PANE_LIST_FORMAT =
   `#{session_name}${PANE_LIST_SEP}#{pane_pid}` +
   `${PANE_LIST_SEP}#{pane_dead}${PANE_LIST_SEP}#{pane_dead_status}${PANE_LIST_SEP}#{pane_dead_signal}` +
   `${PANE_LIST_SEP}#{pane_dead_time}${PANE_LIST_SEP}#{pane_current_path}`;
-
-/**
- * 构建 pane 启动前的 nofile 修复命令。
- *
- * macOS launchd/tmux 组合有时会让 pane 继承 256 的 soft nofile；
- * 新版 Claude Code 会在这种环境下直接退出。这里避免使用 $变量
- * 或命令替换，因为 fullCmd 目前经由双引号 bash -c 传递，外层
- * shell 会提前展开它们。
- */
-export function buildNofileLimitCommand(targetLimit = CLAUDE_CODE_NOFILE_LIMIT): string {
-  const safeLimit = Number.isSafeInteger(targetLimit) && targetLimit > 0 ? targetLimit : CLAUDE_CODE_NOFILE_LIMIT;
-  return `ulimit -Sn ${safeLimit} 2>/dev/null || ulimit -n ${safeLimit} 2>/dev/null || true`;
-}
 
 /** One pane of one tmux session, as {@link parsePaneRows} reads it off the wire. */
 export interface PaneRow {
@@ -1294,30 +1283,7 @@ export function buildSpawnCommand(options: {
   /** Session working directory, forwarded to the registry bridge for worktree `.git` detection. */
   workingDir?: string;
 }): string {
-  // Every CLI's command shape is registry DATA, rendered by the argv engine — see
-  // config/cli-registry/argv.ts for why config can never contain shell text. A `shell`-kind
-  // entry (or an unregistered mode) renders `undefined` and falls through to the local
-  // login-shell resolution below, which cannot be templated because it varies per user.
-  const entry = getCli(options.mode);
-  if (entry) {
-    const rendered = buildSpawnCommandFromRegistry(entry, options);
-    if (rendered !== undefined) return rendered;
-  }
-  // #208: NOT the literal '$SHELL'. This string is embedded in the `bash -c "…"`
-  // argument of the respawn-pane line, which execSync runs through `/bin/sh -c`,
-  // so a `$SHELL` here is expanded by the SERVER process's shell against the
-  // SERVER process's env — empty in containers and system systemd units, leaving
-  // the pane command ending in a dangling `&&` ("syntax error: unexpected end of
-  // file", pane dead on arrival). Resolve it in Node and quote the result.
-  // #209: launch it as a LOGIN shell, which is what tmux itself does for a pane
-  // with no `default-command`, so a ConclaveHub shell tab matches a hand-started tmux
-  // one. That is what picks up /etc/profile and /etc/profile.d/* — a systemd
-  // --user service never sourced them, so its PATH is what every pane inherited.
-  // The flags come from loginShellArgs() rather than being hardcoded: they are
-  // appended to a path that ultimately comes from the passwd entry, and a shell
-  // that rejects an unknown flag exits on the spot, which is #208 all over again.
-  const shell = resolveLocalShell();
-  return `${shellescape(shell)}${loginShellArgs(shell)}`;
+  return renderLaunchCommandsAsBash(buildSpawnPlan(options).commands);
 }
 
 /**
@@ -2286,62 +2252,8 @@ export class TmuxManager extends MuxBase implements TerminalMultiplexer {
    * via `tmux setenv` so secret values (e.g., OPENCODE_API_KEY) never appear in the bash
    * command line (visible in `ps`). This also sidesteps shell-metachar injection via keys.
    */
-  private buildEnvExports(sessionId: string, muxName: string, mode: SessionMode): string[] {
-    const entry = getCli(mode);
-
-    // Per-CLI colour/identity vars, straight from the entry. `unset` before `export` is
-    // arbitrary: these are independent bash statements joined by ` && `, so nothing here
-    // depends on another's value and the order carries no semantics.
-    const cliEnv: string[] = [];
-    for (const name of entry?.env.unset ?? []) cliEnv.push(`unset ${name}`);
-    for (const item of entry?.env.exports ?? []) {
-      // Values are either literals validated against the shell-token pattern at load, or an
-      // engine value produced here — never free text from config.
-      const value =
-        typeof item.value === 'string'
-          ? item.value
-          : item.value.engine === 'conclavehubPrefixedSessionId'
-            ? `conclavehub_${sessionId}`
-            : item.value.engine === 'sessionId'
-              ? sessionId
-              : item.value.engine === 'muxName'
-                ? muxName
-                : item.value.engine === 'agentMcpOpencodeConfigFile'
-                  ? (() => {
-                      const f = existingOpencodeMcpConfigPath(sessionId);
-                      return f === undefined ? undefined : shellescape(f);
-                    })()
-                  : item.value.engine === 'agentMcpConfigFile'
-                    ? (() => {
-                        const f = existingMcpConfigPath(sessionId);
-                        return f === undefined ? undefined : shellescape(f);
-                      })()
-                    : undefined;
-      // A CLI stamping a per-pane originator (codex) is what lets the response viewer find
-      // THIS pane's rollout exactly; without it, rollouts are matched by cwd+mtime and two
-      // panes in the same directory bleed into each other.
-      if (value !== undefined) cliEnv.push(`export ${item.name}=${value}`);
-    }
-
-    const tokenFile = agentTokenFile(sessionId);
-    return [
-      'export LANG=en_US.UTF-8',
-      'export LC_ALL=en_US.UTF-8',
-      ...cliEnv,
-      'export CONCLAVEHUB_MUX=1',
-      `export CONCLAVEHUB_SESSION_ID=${sessionId}`,
-      `export CONCLAVEHUB_MUX_NAME=${muxName}`,
-      // Only exported when the server has stamped the real URL (scheme+host+port,
-      // set in WebServer.start()). A hardcoded fallback here exported the wrong
-      // scheme on HTTPS installs; leaving the variable unset makes in-session
-      // guards fail closed instead of curling a URL that was never right.
-      ...(process.env.CONCLAVEHUB_API_URL ? [`export CONCLAVEHUB_API_URL=${process.env.CONCLAVEHUB_API_URL}`] : []),
-      // Path only (not the secret value): hook curl commands cat the file at
-      // execution time, so the COD-54 hook secret stays off the command line.
-      `export CONCLAVEHUB_HOOK_SECRET_FILE="${dataPath('hook-secret')}"`,
-      // Path only, like the hook secret: the agent's API login (conclavehub-auth.ts).
-      ...(tokenFile ? [`export CONCLAVEHUB_AGENT_TOKEN_FILE="${tokenFile}"`] : []),
-    ];
+  protected buildEnvExports(sessionId: string, muxName: string, mode: SessionMode): string[] {
+    return buildSessionEnvPlan(sessionId, muxName, mode).bashStatements;
   }
 
   /**
@@ -2355,17 +2267,6 @@ export class TmuxManager extends MuxBase implements TerminalMultiplexer {
    */
   private applyEnvOverrides(muxName: string, envOverrides?: Record<string, string>, unsetKeys?: string[]): void {
     const VALID_KEY = /^[A-Z_][A-Z0-9_]*$/;
-    // Legacy cleanup: pre-0.7.2 set CLAUDE_CODE_EFFORT_LEVEL via setenv, which persists
-    // on the tmux session and hard-locks /effort switching in every respawned pane.
-    // Effort now flows as a `--settings` soft default (see buildEffortSettingsFlag),
-    // so unconditionally unset the stale var before applying current overrides.
-    //
-    // The caller's own unsets ride the same path, and run BEFORE the overrides are
-    // (re)applied: a key that is both unset and present in `envOverrides` ends up set,
-    // so a stale unset can never clobber a live value. Removing a key from the map is
-    // not enough on its own — `setenv` persists at the tmux-session level and is
-    // inherited by `respawn-pane`, measured: `setenv FOO bar` survived two successive
-    // `respawn-pane -k`. Clearing a custom-model selection is what needs this.
     for (const key of ['CLAUDE_CODE_EFFORT_LEVEL', ...(unsetKeys ?? [])]) {
       if (!VALID_KEY.test(key)) {
         console.warn(`[TmuxManager] Skipping invalid env unset key: ${JSON.stringify(key)}`);
@@ -2398,12 +2299,7 @@ export class TmuxManager extends MuxBase implements TerminalMultiplexer {
     }
   }
 
-  /**
-   * Resolve the CLI binary directory and return the PATH export prefix string.
-   * Returns '' if no override is needed (shell mode) or the binary dir is not found.
-   * In createSession(), a missing binary dir throws — the caller handles that separately.
-   */
-  private buildPathExport(mode: SessionMode): { pathExport: string; dir: string | null } {
+  private buildPathExport(mode: SessionMode): { pathExport: string; dir: string | null; prependPath: string[] } {
     // Fail-closed Safety Net gate: every non-shell CLI agent MUST have verified safe-bin wrappers
     // in PATH before starting. If Safety Net fails to initialize or verify, refuse to launch
     // (or auto-close the pane immediately if safe-bin disappears at runtime).
@@ -2436,7 +2332,7 @@ export class TmuxManager extends MuxBase implements TerminalMultiplexer {
     }
     if (dir) parts.push(dir);
     if (parts.length) prefixes.push(`export PATH="${parts.join(':')}:$PATH" && `);
-    return { pathExport: prefixes.join(''), dir };
+    return { pathExport: prefixes.join(''), dir, prependPath: parts };
   }
 
   /**
@@ -2640,7 +2536,7 @@ export class TmuxManager extends MuxBase implements TerminalMultiplexer {
     // from the resolvers (formatCliNotFoundMessage) so the error names WHERE it
     // looked — server PATH, login shell, checked directories — instead of just
     // asserting the CLI is missing (the classic systemd/launchd PATH trap).
-    const { pathExport, dir: cliDir } = this.buildPathExport(mode);
+    const { pathExport, dir: cliDir, prependPath } = this.buildPathExport(mode);
     // Refuse the spawn rather than launching a pane that dies on `command not found`.
     // `missingCliMessage()` returns null for a mode with no binary to find (`shell`), and
     // carries bounded PATH/login-shell/search-dir diagnostics so the error says where we
@@ -2664,8 +2560,6 @@ export class TmuxManager extends MuxBase implements TerminalMultiplexer {
       if (message) throw new Error(message);
     }
 
-    const envExportsStr = this.buildEnvExports(sessionId, muxName, mode).join(' && ');
-
     const { command: statusLineCommand, state: statusLine } = await this._resolveStatusLine(
       mode,
       workingDir,
@@ -2678,37 +2572,43 @@ export class TmuxManager extends MuxBase implements TerminalMultiplexer {
     // can wrap it. Only worth discovering when we're actually injecting.
     const userStatusLineCommand = statusLineCommand ? await findEffectiveUserStatusLineCommand(workingDir) : undefined;
 
-    const baseCmd = buildSpawnCommand({
-      mode,
-      sessionId,
-      model,
-      claudeMode,
-      allowedTools,
-      openCodeConfig,
-      codexConfig,
-      geminiConfig,
-      antigravityConfig,
-      piConfig,
-      grokConfig,
-      copilotConfig,
-      jcodeConfig,
-      deepSeekConfig,
-      ompConfig,
-      resumeSessionId,
-      effort,
-      advisorModel,
-      statusLineCommand,
-      idleCompactionOff,
-      sessionName: cliName,
-      workingDir,
-    });
-
     const config = niceConfig || DEFAULT_NICE_CONFIG;
-    const cmd = wrapWithNice(baseCmd, config);
+    const localPlan = buildLaunchPlan({
+      spawn: {
+        mode,
+        sessionId,
+        model,
+        claudeMode,
+        allowedTools,
+        openCodeConfig,
+        codexConfig,
+        geminiConfig,
+        antigravityConfig,
+        piConfig,
+        grokConfig,
+        copilotConfig,
+        jcodeConfig,
+        deepSeekConfig,
+        ompConfig,
+        resumeSessionId,
+        effort,
+        advisorModel,
+        statusLineCommand,
+        idleCompactionOff,
+        sessionName: cliName,
+        workingDir,
+      },
+      sessionId,
+      muxName,
+      workingDir,
+      prependPath,
+      pathPrefix: pathExport,
+      niceConfig: config,
+    });
 
     try {
       // Build the full command to run inside tmux
-      const localFullCmd = `${buildNofileLimitCommand()} && ${pathExport}${envExportsStr} && ${cmd}`;
+      const localFullCmd = renderPlanAsBash(localPlan);
       const fullCmd = adopt
         ? buildAdoptSessionCommand(adopt, sessionId)
         : docker
@@ -2990,9 +2890,7 @@ export class TmuxManager extends MuxBase implements TerminalMultiplexer {
     if (!isValidMuxName(muxName) || !isValidPath(workingDir)) return null;
 
     // Resolve CLI binary directory based on mode
-    const { pathExport } = this.buildPathExport(mode);
-
-    const envExportsStr = this.buildEnvExports(sessionId, muxName, mode).join(' && ');
+    const { pathExport, prependPath } = this.buildPathExport(mode);
 
     const { command: statusLineCommand, state: statusLine } = await this._resolveStatusLine(
       mode,
@@ -3003,33 +2901,40 @@ export class TmuxManager extends MuxBase implements TerminalMultiplexer {
     const idleCompactionOff = await this._resolveIdleCompactionOptOut(mode, statusLine, keepWarm, spawnedByAgent);
     const userStatusLineCommand = statusLineCommand ? await findEffectiveUserStatusLineCommand(workingDir) : undefined;
 
-    const baseCmd = buildSpawnCommand({
-      mode,
-      sessionId,
-      model,
-      claudeMode,
-      allowedTools,
-      openCodeConfig,
-      codexConfig,
-      geminiConfig,
-      antigravityConfig,
-      piConfig,
-      grokConfig,
-      copilotConfig,
-      jcodeConfig,
-      deepSeekConfig,
-      ompConfig,
-      resumeSessionId,
-      effort,
-      advisorModel,
-      statusLineCommand,
-      idleCompactionOff,
-      sessionName: cliName,
-      workingDir,
-    });
     const config = niceConfig || DEFAULT_NICE_CONFIG;
-    const cmd = wrapWithNice(baseCmd, config);
-    const localFullCmd = `${buildNofileLimitCommand()} && ${pathExport}${envExportsStr} && ${cmd}`;
+    const localPlan = buildLaunchPlan({
+      spawn: {
+        mode,
+        sessionId,
+        model,
+        claudeMode,
+        allowedTools,
+        openCodeConfig,
+        codexConfig,
+        geminiConfig,
+        antigravityConfig,
+        piConfig,
+        grokConfig,
+        copilotConfig,
+        jcodeConfig,
+        deepSeekConfig,
+        ompConfig,
+        resumeSessionId,
+        effort,
+        advisorModel,
+        statusLineCommand,
+        idleCompactionOff,
+        sessionName: cliName,
+        workingDir,
+      },
+      sessionId,
+      muxName,
+      workingDir,
+      prependPath,
+      pathPrefix: pathExport,
+      niceConfig: config,
+    });
+    const localFullCmd = renderPlanAsBash(localPlan);
     const fullCmd = adopt
       ? buildAdoptSessionCommand(adopt, sessionId)
       : docker

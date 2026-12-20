@@ -28,7 +28,13 @@ import {
   stopHookScriptPath,
 } from './agents/snapshot.js';
 import type { CliEntry } from './config/cli-registry/types.js';
-import { renderLaunch, type EngineValues, type ParamValues } from './config/cli-registry/argv.js';
+import {
+  renderLaunchCommandsAsBash,
+  resolveLaunch,
+  type EngineValues,
+  type ParamValues,
+  type RenderedLaunch,
+} from './config/cli-registry/argv.js';
 import { matchesPattern } from './config/cli-registry/patterns.js';
 import { buildAdvisorSettings, buildEffortCliArgs, sanitizeCliSessionName } from './session-cli-builder.js';
 import { compareVersions } from './utils/dependency-checker.js';
@@ -241,11 +247,14 @@ function gateVersion(entry: CliEntry, explicit: string | null | undefined): stri
 }
 
 /**
- * Render the spawn command for `entry` from the legacy option bag. Returns `undefined` for a
- * `shell`-kind entry (or any entry declaring no launch variants), which callers take as "fall
- * back to the local login-shell resolution" — shell has no CLI to template.
+ * Resolve the structured launch plan for `entry` from the legacy option bag. Returns `undefined`
+ * for a `shell`-kind entry (or any entry declaring no launch variants), which callers take as
+ * "fall back to the local login-shell resolution" — shell has no CLI to template.
  */
-export function buildSpawnCommandFromRegistry(entry: CliEntry, options: SpawnBridgeOptions): string | undefined {
+export function buildLaunchCommandFromRegistry(
+  entry: CliEntry,
+  options: SpawnBridgeOptions
+): RenderedLaunch | undefined {
   if (entry.kind === 'shell' || entry.launch.variants.length === 0) return undefined;
 
   const params = buildParamsFromLegacyConfig(entry, legacyConfigFor(entry, options));
@@ -334,5 +343,14 @@ export function buildSpawnCommandFromRegistry(entry: CliEntry, options: SpawnBri
   // entry that actually declares a gate, so a CLI with none never spawns a `--version`.
   const gatesPassed = resolveGatesPassed(entry, () => gateVersion(entry, options.claudeCliVersion));
 
-  return renderLaunch(entry.launch, params, engineValues, gatesPassed);
+  return resolveLaunch(entry.launch, params, engineValues, gatesPassed);
+}
+
+/**
+ * Render the spawn command for `entry` from the legacy option bag. Returns `undefined` for a
+ * `shell`-kind entry (or any entry declaring no launch variants).
+ */
+export function buildSpawnCommandFromRegistry(entry: CliEntry, options: SpawnBridgeOptions): string | undefined {
+  const resolved = buildLaunchCommandFromRegistry(entry, options);
+  return resolved ? renderLaunchCommandsAsBash(resolved.commands) : undefined;
 }
