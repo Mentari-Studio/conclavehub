@@ -1,22 +1,21 @@
 /**
  * @fileoverview AI-Powered Idle Checker for Respawn Controller
  *
- * Spawns a fresh Claude CLI session in a tmux session to analyze terminal output
- * and provide a definitive IDLE/WORKING verdict. This replaces the "Worked for Xm Xs"
- * pattern as the primary idle detection signal.
+ * Runs a one-shot `claude -p` child process (`claude-print-runner`) to analyze
+ * terminal output and provide a definitive IDLE/WORKING verdict. This replaces
+ * the "Worked for Xm Xs" pattern as the primary idle detection signal.
  *
  * ## How It Works
  *
- * 1. Generate temp file path for output capture
- * 2. Spawn tmux: `tmux new-session -d -s conclavehub-aicheck-<short> bash -c 'claude -p ...'`
- * 3. Poll the temp file every 500ms for `__AICHECK_DONE__` marker
- * 4. Parse the file content for IDLE/WORKING on the first word
- * 5. Kill tmux session and delete temp file
+ * 1. Build prompt from the last ~16 KB of terminal output
+ * 2. Spawn `claude -p --model <model> --output-format text` and write prompt to stdin
+ * 3. Collect stdout/stderr in memory until process exit
+ * 4. Parse stdout for IDLE/WORKING on the first word
  *
  * ## Error Handling
  *
- * - Tmux spawn fails: 1-min cooldown, increment error counter
- * - Check times out (90s): Kill session, 1-min cooldown
+ * - Spawn fails / empty output: 1-min cooldown, increment error counter
+ * - Check times out (90s): Kill child process, 1-min cooldown
  * - Can't parse IDLE/WORKING: Treat as WORKING, 1-min cooldown
  * - 3 consecutive errors: Disable AI check, fall back to noOutputTimeoutMs
  * - Claude CLI not found: Disable permanently
@@ -132,9 +131,6 @@ Remember: When uncertain, answer WORKING.`;
  * to analyze terminal output and provide a definitive IDLE/WORKING verdict.
  */
 export class AiIdleChecker extends AiCheckerBase<AiCheckVerdict, AiIdleCheckConfig, AiCheckResult, AiCheckState> {
-  protected readonly muxNamePrefix = 'conclavehub-aicheck-';
-  protected readonly doneMarker = '__AICHECK_DONE__';
-  protected readonly tempFilePrefix = 'conclavehub-aicheck';
   protected readonly logPrefix = '[AiIdleChecker]';
   protected readonly checkDescription = 'AI idle check';
 

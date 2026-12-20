@@ -1,19 +1,14 @@
 /**
  * @fileoverview Base Class for AI Checker Components
  *
- * Provides shared functionality for AI-powered checkers that spawn fresh Claude CLI
- * sessions to analyze terminal output. This base class handles:
- * - Mux session spawning and cleanup
- * - Temp file management for output capture
- * - Polling for completion markers
+ * Provides shared functionality for AI-powered checkers that run a one-shot
+ * `claude -p` to analyze terminal output. This base class handles:
+ * - Spawning the CLI as a plain child process (claude-print-runner) and stopping it
  * - Cooldown management
  * - Error handling and consecutive error tracking
  * - Event emission for state changes
  *
  * Subclasses implement:
- * - `muxNamePrefix`: Prefix for mux session names (e.g., 'conclavehub-aicheck-')
- * - `doneMarker`: Completion marker in output file (e.g., '__AICHECK_DONE__')
- * - `tempFilePrefix`: Prefix for temp files (e.g., 'conclavehub-aicheck')
  * - `logPrefix`: Prefix for log messages (e.g., '[AiIdleChecker]')
  * - `buildPrompt()`: Build the prompt from terminal buffer
  * - `parseVerdict()`: Parse the verdict from AI output
@@ -23,12 +18,9 @@
  * @module ai-checker-base
  */
 
-import { execSync, spawn as childSpawn } from 'node:child_process';
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
-import { getAugmentedPath, ANSI_ESCAPE_PATTERN_SIMPLE } from './utils/index.js';
+import { ANSI_ESCAPE_PATTERN_SIMPLE } from './utils/index.js';
+import { runClaudePrint, type ClaudePrintRun } from './claude-print-runner.js';
 import { AI_CHECK_MAX_BACKOFF_MS } from './config/ai-defaults.js';
 import { getErrorMessage } from './types.js';
 
@@ -37,23 +29,13 @@ import { getErrorMessage } from './types.js';
 /**
  * Validates that a model name is safe for shell use.
  * Model names should only contain alphanumeric characters, hyphens, underscores, and dots.
- * Exported for the Read My Mind predictor, which reuses these spawn mechanics standalone.
+ * Exported for the Read My Mind predictor, which reuses the same claude-print runner.
  */
 export function isValidModelName(model: string): boolean {
   if (!model || typeof model !== 'string') return false;
   // Allow: alphanumeric, hyphens, underscores, dots, slashes (for model paths like claude/opus-4.5)
   // Max length 100 to prevent abuse
   return /^[a-zA-Z0-9._/-]+$/.test(model) && model.length <= 100;
-}
-
-/**
- * Validates that a mux session name is safe for shell use.
- * Names should only contain alphanumeric characters, hyphens, and underscores.
- * Exported for the Read My Mind predictor (see isValidModelName).
- */
-export function isValidMuxName(muxName: string): boolean {
-  if (!muxName || typeof muxName !== 'string') return false;
-  return /^[a-zA-Z0-9_-]+$/.test(muxName) && muxName.length <= 100;
 }
 
 // ========== Types ==========
@@ -98,16 +80,11 @@ export interface AiCheckerStateBase<V extends string> {
   disabledReason: string | null;
 }
 
-// ========== Constants ==========
-
-/** Poll interval for checking temp file completion */
-const POLL_INTERVAL_MS = 500;
-
 // ========== AiCheckerBase Class ==========
 
 /**
  * Abstract base class for AI-powered checkers.
- * Handles spawning Claude CLI in a mux session to analyze terminal output.
+ * Handles running `claude -p` as a child process to analyze terminal output.
  *
  * @template V - The verdict type (e.g., 'IDLE' | 'WORKING' | 'ERROR')
  * @template C - The configuration type
@@ -135,26 +112,13 @@ export abstract class AiCheckerBase<
   protected disabledReason: string | null = null;
 
   // Active check state
-  protected checkMuxName: string | null = null;
-  protected checkTempFile: string | null = null;
-  protected checkStderrFile: string | null = null;
-  protected checkPromptFile: string | null = null;
-  protected checkPollTimer: NodeJS.Timeout | null = null;
+  protected checkRun: ClaudePrintRun | null = null;
   protected checkTimeoutTimer: NodeJS.Timeout | null = null;
   protected checkStartTime: number = 0;
   protected checkCancelled: boolean = false;
   protected checkResolve: ((result: R) => void) | null = null;
 
   // ========== Abstract Properties ==========
-
-  /** Prefix for mux session names (e.g., 'conclavehub-aicheck-') */
-  protected abstract readonly muxNamePrefix: string;
-
-  /** Marker written to temp file when check is complete */
-  protected abstract readonly doneMarker: string;
-
-  /** Prefix for temp files (e.g., 'conclavehub-aicheck') */
-  protected abstract readonly tempFilePrefix: string;
 
   /** Prefix for log messages (e.g., '[AiIdleChecker]') */
   protected abstract readonly logPrefix: string;
@@ -244,7 +208,7 @@ export abstract class AiCheckerBase<
 
   /**
    * Run an AI check against the provided terminal buffer.
-   * Spawns a fresh Claude CLI in a tmux session, captures output to temp file.
+   * Runs a fresh `claude -p` child process and collects its stdout.
    *
    * @param terminalBuffer - Raw terminal output to analyze
    * @returns The verdict result
@@ -312,7 +276,7 @@ export abstract class AiCheckerBase<
 
   /**
    * Cancel an in-progress check.
-   * Kills the mux session and cleans up.
+   * Stops the CLI process and cleans up.
    */
   cancel(): void {
     if (this._status !== 'checking') return;
@@ -320,8 +284,8 @@ export abstract class AiCheckerBase<
     this.log(`Cancelling ${this.checkDescription}`);
     this.checkCancelled = true;
 
-    // Clear poll/timeout timers first to prevent race condition where
-    // the poll timer fires between setting checkCancelled and cleanup
+    // Clear the timeout timer and stop the CLI first, so a late completion
+    // cannot race the cancelled result
     this.cleanupCheck();
 
     // Resolve the pending promise after cleanup
@@ -378,85 +342,39 @@ export abstract class AiCheckerBase<
     // Build the prompt
     const prompt = this.buildPrompt(trimmed);
 
-    // Generate temp files and mux session name
-    const shortId = this.sessionId.slice(0, 8);
-    const timestamp = Date.now();
-    this.checkTempFile = join(tmpdir(), `${this.tempFilePrefix}-${shortId}-${timestamp}.txt`);
-    this.checkStderrFile = join(tmpdir(), `${this.tempFilePrefix}-stderr-${shortId}-${timestamp}.txt`);
-    this.checkPromptFile = join(tmpdir(), `${this.tempFilePrefix}-prompt-${shortId}-${timestamp}.txt`);
-    this.checkMuxName = `${this.muxNamePrefix}${shortId}`;
-
-    // Security: Validate mux name before use in shell commands
-    if (!isValidMuxName(this.checkMuxName)) {
-      throw new Error(`Invalid mux name generated: ${this.checkMuxName.substring(0, 50)}`);
-    }
-
-    // Ensure output temp file exists (empty) so we can poll it
-    writeFileSync(this.checkTempFile, '');
-    writeFileSync(this.checkStderrFile, '');
-
-    // Write prompt to file to avoid E2BIG error (argument list too long)
-    // The prompt can be 16KB+ which exceeds shell argument limits
-    writeFileSync(this.checkPromptFile, prompt);
-
-    // Build the command - read prompt from file via stdin to avoid argument size limits
-    // Quote model name to prevent command injection (model names should be simple alphanumeric but be safe)
-    const modelArg = `--model "${this.config.model.replace(/"/g, '\\"')}"`;
-    const augmentedPath = getAugmentedPath();
-    const claudeCmd = `cat "${this.checkPromptFile}" | claude -p ${modelArg} --output-format text`;
-    const fullCmd = `export PATH="${augmentedPath}"; ${claudeCmd} > "${this.checkTempFile}" 2> "${this.checkStderrFile}"; echo "${this.doneMarker}" >> "${this.checkTempFile}"; rm -f "${this.checkPromptFile}"`;
-
-    // Spawn tmux session
+    // Run `claude -p` as a plain child process; the prompt goes in on stdin
+    // (it can be 16KB+, too big for argv).
+    let run: ClaudePrintRun;
     try {
-      // Kill any leftover session with this name first (mux name already validated above)
-      try {
-        execSync(`tmux kill-session -t "${this.checkMuxName}" 2>/dev/null`, { timeout: 3000 });
-      } catch {
-        // No existing session, that's fine
-      }
-
-      const muxProcess = childSpawn('tmux', ['new-session', '-d', '-s', this.checkMuxName, 'bash', '-c', fullCmd], {
-        detached: true,
-        stdio: 'ignore',
-      });
-      muxProcess.unref();
+      run = runClaudePrint({ prompt, model: this.config.model });
     } catch (err) {
-      throw new Error(`Failed to spawn ${this.checkDescription} tmux session: ${getErrorMessage(err)}`);
+      throw new Error(`Failed to spawn ${this.checkDescription} process: ${getErrorMessage(err)}`);
     }
+    this.checkRun = run;
 
-    // Poll the temp file for completion
     return new Promise<R>((resolve, reject) => {
       const startTime = this.checkStartTime;
       this.checkResolve = resolve;
 
-      // Guard flag to prevent both poll and timeout from resolving (race condition)
+      // Guard flag to prevent both completion and timeout from resolving (race condition)
       let resolved = false;
 
-      this.checkPollTimer = setInterval(() => {
-        if (this.checkCancelled || resolved) {
-          // Cancel or already resolved - stop polling
-          return;
-        }
-
+      void run.result.then(({ stdout, stderr }) => {
+        if (this.checkCancelled || resolved) return;
+        resolved = true; // Mark as resolved first to prevent timeout race
+        const durationMs = Date.now() - startTime;
+        this.checkResolve = null;
         try {
-          if (!this.checkTempFile || !existsSync(this.checkTempFile)) return;
-          const content = readFileSync(this.checkTempFile, 'utf-8');
-          if (content.includes(this.doneMarker)) {
-            resolved = true; // Mark as resolved first to prevent timeout race
-            const durationMs = Date.now() - startTime;
-            const result = this.parseOutput(content, durationMs);
-            this.checkResolve = null;
-            resolve(result);
-          }
-        } catch {
-          // File might not be ready yet or was deleted during cleanup, keep polling
+          resolve(this.parseOutput(stdout, stderr, durationMs));
+        } catch (err) {
+          reject(err instanceof Error ? err : new Error(getErrorMessage(err)));
         }
-      }, POLL_INTERVAL_MS);
+      });
 
       // Set timeout
       this.checkTimeoutTimer = setTimeout(() => {
         if (this._status === 'checking' && !this.checkCancelled && !resolved) {
-          resolved = true; // Mark as resolved first to prevent poll race
+          resolved = true; // Mark as resolved first to prevent completion race
           this.checkResolve = null;
           reject(new Error(`${this.checkDescription} timed out after ${this.config.checkTimeoutMs}ms`));
         }
@@ -464,12 +382,11 @@ export abstract class AiCheckerBase<
     });
   }
 
-  private parseOutput(content: string, durationMs: number): R {
-    // Remove the done marker and trim
-    const output = content.replace(this.doneMarker, '').trim();
+  private parseOutput(stdout: string, stderrRaw: string, durationMs: number): R {
+    const output = stdout.trim();
+    const stderr = stderrRaw.trim().substring(0, 200);
 
     if (!output) {
-      const stderr = this.readStderrDiagnostic();
       const detail = stderr ? `: ${stderr}` : '';
       return this.createErrorResult(`Empty output from ${this.checkDescription}${detail}`, durationMs);
     }
@@ -477,7 +394,6 @@ export abstract class AiCheckerBase<
     // Delegate to subclass for verdict parsing
     const parsed = this.parseVerdict(output);
     if (!parsed) {
-      const stderr = this.readStderrDiagnostic();
       const detail = stderr ? `; stderr: "${stderr}"` : '';
       return this.createErrorResult(`Could not parse verdict from: "${output.substring(0, 100)}"${detail}`, durationMs);
     }
@@ -485,72 +401,17 @@ export abstract class AiCheckerBase<
     return this.createResult(parsed.verdict, parsed.reasoning, durationMs);
   }
 
-  private readStderrDiagnostic(): string {
-    if (!this.checkStderrFile || !existsSync(this.checkStderrFile)) return '';
-
-    try {
-      return readFileSync(this.checkStderrFile, 'utf-8').trim().substring(0, 200);
-    } catch {
-      return '';
-    }
-  }
-
   private cleanupCheck(): void {
-    // Clear poll timer
-    if (this.checkPollTimer) {
-      clearInterval(this.checkPollTimer);
-      this.checkPollTimer = null;
-    }
-
     // Clear timeout timer
     if (this.checkTimeoutTimer) {
       clearTimeout(this.checkTimeoutTimer);
       this.checkTimeoutTimer = null;
     }
 
-    // Kill the tmux session
-    if (this.checkMuxName) {
-      const muxName = this.checkMuxName;
-      try {
-        execSync(`tmux kill-session -t "${muxName}" 2>/dev/null`, { timeout: 2000 });
-      } catch {
-        // Session may already be dead
-      }
-      this.checkMuxName = null;
-    }
-
-    // Delete temp files
-    if (this.checkTempFile) {
-      try {
-        if (existsSync(this.checkTempFile)) {
-          unlinkSync(this.checkTempFile);
-        }
-      } catch {
-        // Best effort cleanup
-      }
-      this.checkTempFile = null;
-    }
-
-    if (this.checkStderrFile) {
-      try {
-        if (existsSync(this.checkStderrFile)) {
-          unlinkSync(this.checkStderrFile);
-        }
-      } catch {
-        // Best effort cleanup
-      }
-      this.checkStderrFile = null;
-    }
-
-    if (this.checkPromptFile) {
-      try {
-        if (existsSync(this.checkPromptFile)) {
-          unlinkSync(this.checkPromptFile);
-        }
-      } catch {
-        // Best effort cleanup
-      }
-      this.checkPromptFile = null;
+    // Stop the CLI if it is still running
+    if (this.checkRun) {
+      this.checkRun.kill();
+      this.checkRun = null;
     }
   }
 
