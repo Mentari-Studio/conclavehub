@@ -43,6 +43,10 @@ import {
 } from '../../agents/daemon-settings.js';
 import { dreamAgent } from '../../agents/memory-dreaming.js';
 import { runCurator } from '../../agents/learning.js';
+import { buildUsageOverview } from '../../agents/usage-overview.js';
+import { listClis } from '../../config/cli-registry/registry.js';
+import { getLicenseStatus } from '../../config/license.js';
+import { discoverManyCliModels } from '../cli-models-discovery.js';
 import {
   getCollabState,
   joinCollabSession,
@@ -277,6 +281,28 @@ export function registerAgentOrgRoutes(
   app.get('/api/agents/usage', async (req, reply) => {
     if (!agentGate(req, reply)) return;
     return { success: true, data: monitor?.list() ?? [] };
+  });
+
+  app.get('/api/agents/usage/overview', async (req, reply) => {
+    if (!agentGate(req, reply)) return;
+    try {
+      const q = (req.query ?? {}) as { refresh?: string };
+      const refresh = q.refresh === '1' || q.refresh === 'true';
+      const readings = refresh ? ((await monitor?.refresh()) ?? []) : (monitor?.list() ?? []);
+      const clis = listClis();
+      const agentCliIds = clis.filter((c) => c.kind === 'agent' && c.enabled !== false).map((c) => c.id as string);
+      const modelsByCli = await discoverManyCliModels(agentCliIds, { refresh });
+      const lic = getLicenseStatus();
+      const overview = await buildUsageOverview({
+        readings,
+        modelsByCli,
+        clis,
+        license: { tier: lic.tier, email: lic.issuedTo, expiresAt: lic.expiresAt },
+      });
+      return { success: true, data: overview };
+    } catch (err) {
+      return agentErrorReply(reply, err);
+    }
   });
 
   app.post('/api/agents/usage/refresh', async (req, reply) => {

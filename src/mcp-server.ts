@@ -278,8 +278,8 @@ export function buildToolDefinitions(modes: readonly string[]): ToolDefinition[]
         'prompt, idle, working, exit) or prints a literal marker (match). Returns timed_out when timeout_ms passes: ' +
         'call again to keep waiting. Your own prompt is echoed into the output, so a marker written whole in the ' +
         'prompt matches at once: ask for it in two halves ("print DONE followed by _7f3a") and match the joined ' +
-        'form (DONE_7f3a), one word without spaces. stop exists only for claude and deepseek sessions; blocked ' +
-        'also for codex, whose dialogs ConclaveHub reads off its screen.',
+        'form (DONE_7f3a), one word without spaces. stop exists for claude, deepseek, and agentStopHook sessions; ' +
+        'blocked also for codex and antigravity, whose dialogs ConclaveHub reads off their screens.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -547,6 +547,20 @@ const AGENT_TOOL_DEFINITIONS: ToolDefinition[] = [
     description:
       'Agents you may hand work to with delegate_task (your direct reports and peers): id, name, role, CLI and tier.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: 'get_usage_overview',
+    title: 'Get available models, effort levels, quota usage, plan tier, and account email',
+    description:
+      'Return live hourly (5-hour) and weekly quota usage, reset countdowns, available models, supported thinking/effort levels, subscription/free plan, expiry, and logged-in email per CLI provider.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        refresh: { type: 'boolean', description: 'Set true to refresh live quota and model discovery first.' },
+      },
+      additionalProperties: false,
+    },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
   {
@@ -970,6 +984,24 @@ const AGENT_TOOL_DEFINITIONS: ToolDefinition[] = [
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  {
+    name: 'list_pending_prompts',
+    title: 'List pending worker CLI prompts and options',
+    description:
+      'List all pending permission, question, or interactive option prompts across running sessions (from the Approvals Inbox) with their approval_id and parsed options.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        session_id: {
+          type: 'string',
+          maxLength: 120,
+          description: 'Optional session ID to filter pending prompts for one session.',
+        },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
   },
   {
     name: 'meeting_say',
@@ -1973,6 +2005,25 @@ export function createToolRunner(deps: ToolRunnerDeps) {
       const outcome = waitOutcome(data.wait);
       const result: Record<string, unknown> = { session_id: row.id, outcome, signal: data.wait?.signal ?? null };
       if (data.wait?.snippet) result.snippet = data.wait.snippet;
+      if (outcome === 'signal' && data.wait?.signal === 'blocked') {
+        try {
+          const appRes = await call({ method: 'GET', path: '/api/approvals' }, signal);
+          const items = ((appRes.json?.data as { items?: Array<Record<string, unknown>> } | undefined)?.items ??
+            []) as Array<Record<string, unknown>>;
+          const matched = items.find((it) => it.sessionId === row.id);
+          if (matched) {
+            result.pending_prompt = {
+              approval_id: matched.id,
+              kind: matched.kind,
+              message: matched.message,
+              ...(matched.options ? { options: matched.options } : {}),
+              ...(matched.answerInTerminal ? { answer_in_terminal: true } : {}),
+            };
+          }
+        } catch {
+          /* best-effort enrichment */
+        }
+      }
       if (data.limitPaused) result.note = 'The session is paused on a usage limit, so a timeout is expected.';
       else if (outcome === 'timed_out') result.note = 'Not yet: call wait_for_session again to keep waiting.';
       return structuredResult(result);
@@ -2136,6 +2187,10 @@ export function createToolRunner(deps: ToolRunnerDeps) {
     },
     async list_agents(_args, signal) {
       return agentCall({ method: 'GET', path: '/api/agents/self/team' }, signal);
+    },
+    async get_usage_overview(args, signal) {
+      const refresh = args.refresh === true;
+      return agentCall({ method: 'GET', path: `/api/agents/usage/overview${refresh ? '?refresh=1' : ''}` }, signal);
     },
     async delegate_task(args, signal) {
       const body: Record<string, unknown> = {
@@ -2427,6 +2482,29 @@ export function createToolRunner(deps: ToolRunnerDeps) {
         },
         signal
       );
+    },
+    async list_pending_prompts(args, signal) {
+      const sessionId = readString(args, 'session_id', { max: 120 });
+      const res = await call({ method: 'GET', path: '/api/approvals' }, signal);
+      ensureOk(res);
+      const raw = ((res.json?.data as { items?: Array<Record<string, unknown>> } | undefined)?.items ?? []) as Array<
+        Record<string, unknown>
+      >;
+      const filtered = sessionId ? raw.filter((it) => it.sessionId === sessionId) : raw;
+      return structuredResult({
+        items: filtered.map((it) => ({
+          approval_id: it.id,
+          session_id: it.sessionId,
+          session_name: it.sessionName,
+          kind: it.kind,
+          message: it.message,
+          ...(it.toolName ? { tool_name: it.toolName } : {}),
+          ...(it.toolSummary ? { tool_summary: it.toolSummary } : {}),
+          ...(it.options ? { options: it.options } : {}),
+          ...(it.answerInTerminal ? { answer_in_terminal: true } : {}),
+          created_at: it.createdAt,
+        })),
+      });
     },
     async meeting_say(args, signal) {
       const text = readString(args, 'text', { max: 8000 });

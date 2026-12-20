@@ -1238,6 +1238,8 @@ const ANTIGRAVITY: CliEntry = {
     workDetect: {
       promptGlyph: '? for sh',
       workingLine: String.raw`(?:^|\n)[⠀-⣿]  [A-Z][A-Za-z ]{2,30}(?:\.\.\.|…)`,
+      blockedLine: String.raw`(?:^|\n) {0,4}(?:Run this command\?|Allow [^\n]{1,60}\?|Do you want to [^\n]{1,60}\?)[\s\S]{0,400}\n {0,4}(?:[›❯>] )?(?:1\. |Yes|Allow|Approve)`,
+      blockedLines: 20,
     },
     // Like codex: an ABSENT config already defaults safe (no bypass flag), so only a
     // SENT config needs the flag forced off — nothing is materialized.

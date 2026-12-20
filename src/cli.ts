@@ -33,6 +33,14 @@ import { registerAgentCommands } from './cli-agent.js';
 import { registerHistoryCommands } from './cli-history.js';
 import { resolveMcpConfig, runMcpStdio } from './mcp-server.js';
 import { runAcpStdio } from './acp-server.js';
+import {
+  buildUsageOverview,
+  formatUsageOverviewText,
+  pollLocalUsageReadings,
+  type UsageOverview,
+} from './agents/usage-overview.js';
+import { getLicenseStatus } from './config/license.js';
+import { discoverManyCliModels } from './web/cli-models-discovery.js';
 import { getSessionManager } from './session-manager.js';
 import { getTaskQueue } from './task-queue.js';
 import { getRalphLoop } from './ralph-loop.js';
@@ -382,6 +390,50 @@ program
   .option('--agent <id>', 'Default ConclaveHub agent id for new ACP sessions')
   .action(async (options: { url?: string; agent?: string }) => {
     await runAcpStdio({ apiUrl: options.url, agentId: options.agent, version: pkg.version });
+    process.exit(0);
+  });
+
+program
+  .command('usage')
+  .description('Show available models, effort levels, hourly/weekly usage, reset times, plan tier, and account email')
+  .option('-r, --refresh', 'Refresh live quota readings and model discovery')
+  .option('--json', 'Output raw JSON')
+  .option('-p, --port <port>', 'ConclaveHub web server port', String(DEFAULT_WEB_PORT))
+  .action(async (options: { refresh?: boolean; json?: boolean; port?: string }) => {
+    const port = Number(options.port) || DEFAULT_WEB_PORT;
+    const refresh = Boolean(options.refresh);
+    let overview: UsageOverview | undefined;
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/agents/usage/overview${refresh ? '?refresh=1' : ''}`, {
+        signal: AbortSignal.timeout(2000),
+      });
+      if (res.ok) {
+        const body = (await res.json()) as { success?: boolean; data?: UsageOverview };
+        if (body.success && body.data) overview = body.data;
+      }
+    } catch {
+      /* server not running; fall back to local inspection */
+    }
+    if (!overview) {
+      const clis = listClis();
+      const agentCliIds = clis.filter((c) => c.kind === 'agent' && c.enabled !== false).map((c) => c.id as string);
+      const [readings, modelsByCli] = await Promise.all([
+        pollLocalUsageReadings(),
+        discoverManyCliModels(agentCliIds, { refresh }),
+      ]);
+      const lic = getLicenseStatus();
+      overview = await buildUsageOverview({
+        readings,
+        modelsByCli,
+        clis,
+        license: { tier: lic.tier, email: lic.issuedTo, expiresAt: lic.expiresAt },
+      });
+    }
+    if (options.json) {
+      console.log(JSON.stringify(overview, null, 2));
+    } else {
+      console.log(formatUsageOverviewText(overview));
+    }
     process.exit(0);
   });
 
