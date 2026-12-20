@@ -4044,58 +4044,60 @@ function Safety() {
       )}
     </div>
     <form class="pg-box stack" onSubmit=${saveStt}>
-      <div class="pg-row-between">
-        <strong>Speech-to-Text (STT) Backend</strong>
-        <span class="meta"
-          >Use Claude OAuth stream or an OpenAI-compatible /v1/audio/transcriptions server (e.g. faster-whisper)</span
-        >
+      <div class="stack-xs">
+        <h3>Speech-to-Text (STT) Backend</h3>
+        <p class="meta">
+          Use Claude OAuth stream or an OpenAI-compatible <code>/v1/audio/transcriptions</code> server (e.g.
+          faster-whisper).
+        </p>
       </div>
       <div class="pg-form-grid">
-        <label class="stack-xs">
-          <span class="meta">STT Provider</span>
+        <label class="field">
+          <span>STT Provider</span>
           <select value=${effSttProvider} onChange=${(e) => setSttProvider(e.currentTarget.value)}>
             <option value="claude">Claude OAuth Voice</option>
             <option value="custom">Custom OpenAI-compatible STT</option>
           </select>
         </label>
-        <label class="stack-xs">
-          <span class="meta">Model</span>
-          <input
-            type="text"
-            value=${effSttModel}
-            placeholder="Systran/faster-whisper-base"
-            onInput=${(e) => setSttModel(e.currentTarget.value)}
-          />
-        </label>
-        <label class="stack-xs">
-          <span class="meta">Language (optional)</span>
-          <input
-            type="text"
-            value=${effSttLanguage}
-            placeholder="auto (or id, en)"
-            onInput=${(e) => setSttLanguage(e.currentTarget.value)}
-          />
-        </label>
-        <label class="stack-xs pg-col-full">
-          <span class="meta">STT Server URL</span>
-          <input
-            type="url"
-            value=${effSttUrl}
-            placeholder="http://10.77.0.80:8000 or https://cloud.conclavehub.com"
-            onInput=${(e) => setSttUrl(e.currentTarget.value)}
-          />
-        </label>
-        <label class="stack-xs pg-col-full">
-          <span class="meta">API Key (optional${settings?.voiceSttApiKey ? ' — currently set' : ''})</span>
-          <input
-            type="password"
-            value=${sttApiKey}
-            placeholder="Leave blank to keep existing or if server has no auth"
-            onInput=${(e) => setSttApiKey(e.currentTarget.value)}
-          />
-        </label>
+        ${effSttProvider === 'custom' &&
+        html`<label class="field">
+            <span>Language (optional)</span>
+            <input
+              type="text"
+              value=${effSttLanguage}
+              placeholder="auto (or id, en)"
+              onInput=${(e) => setSttLanguage(e.currentTarget.value)}
+            />
+          </label>
+          <label class="field pg-col-full">
+            <span>STT Server URL</span>
+            <input
+              type="url"
+              value=${effSttUrl}
+              placeholder="http://10.77.0.80:8000 or https://cloud.conclavehub.com"
+              onInput=${(e) => setSttUrl(e.currentTarget.value)}
+            />
+          </label>
+          <label class="field">
+            <span>Model</span>
+            <input
+              type="text"
+              value=${effSttModel}
+              placeholder="Systran/faster-whisper-tiny"
+              onInput=${(e) => setSttModel(e.currentTarget.value)}
+            />
+          </label>
+          <label class="field">
+            <span>API Key (optional${settings?.voiceSttApiKey ? ' — set' : ''})</span>
+            <input
+              type="password"
+              value=${sttApiKey}
+              placeholder="Leave blank to keep existing"
+              onInput=${(e) => setSttApiKey(e.currentTarget.value)}
+            />
+          </label>`}
       </div>
-      <div class="pg-row-end">
+      <div class="pg-actions">
         <button type="submit" class="btn primary small" disabled=${!!action.busy || !settings || !!settings.error}>
           Save STT Settings
         </button>
