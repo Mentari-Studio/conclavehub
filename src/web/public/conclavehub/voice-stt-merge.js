@@ -83,12 +83,15 @@ export function stepLocalAgreement(state, result, bufSec, isFinal = false, maxBu
     };
   }
 
-  // Immediate context flush on sentence/clause punctuation (. , ! ?)
+  // Immediate context flush on high-confidence sentence punctuation (. ! ?)
   let punctIdx = -1;
   for (let i = currWords.length - 1; i >= 0; i--) {
-    if (/[.,!?]$/.test(currWords[i])) {
-      punctIdx = i;
-      break;
+    if (/[.!?]$/.test(currWords[i])) {
+      const prob = wordsMeta && typeof wordsMeta[i]?.probability === 'number' ? wordsMeta[i].probability : 1;
+      if (prob >= 0.8) {
+        punctIdx = i;
+        break;
+      }
     }
   }
 

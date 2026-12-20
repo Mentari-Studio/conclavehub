@@ -253,12 +253,12 @@ export function registerVoiceRoutes(app: FastifyInstance, ctx: ConfigPort, getHo
         }
         const json = (await res.json()) as {
           text?: string;
-          words?: Array<{ word?: string; start?: number; end?: number }>;
+          words?: Array<{ word?: string; start?: number; end?: number; probability?: number }>;
           segments?: Array<{
             text?: string;
             no_speech_prob?: number;
             compression_ratio?: number;
-            words?: Array<{ word?: string; start?: number; end?: number }>;
+            words?: Array<{ word?: string; start?: number; end?: number; probability?: number }>;
           }>;
         };
         const cleanSegments = Array.isArray(json.segments)
@@ -279,6 +279,7 @@ export function registerVoiceRoutes(app: FastifyInstance, ctx: ConfigPort, getHo
             word: String(w.word).trim(),
             start: Number(w.start ?? 0),
             end: Number(w.end ?? 0),
+            ...(typeof w.probability === 'number' ? { probability: w.probability } : {}),
           }));
         const text = cleanSegments
           ? cleanSegments

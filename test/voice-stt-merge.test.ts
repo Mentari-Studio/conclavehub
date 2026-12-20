@@ -2,24 +2,38 @@ import { describe, it, expect } from 'vitest';
 import { createLocalAgreementState, stepLocalAgreement } from '../src/web/public/conclavehub/voice-stt-merge.js';
 
 describe('LocalAgreement-2 streaming STT stabilizer', () => {
-  it('flushes and starts fresh context immediately on period or comma', () => {
+  it('ignores low-probability periods and flushes immediately on high-confidence period', () => {
     const state = createLocalAgreementState();
 
-    const s1 = stepLocalAgreement(state, { text: 'And so my fellow' }, 1.2, false);
+    // Low-probability trailing period (0.45) from a partial buffer does NOT prematurely cut context
+    const s1 = stepLocalAgreement(
+      state,
+      {
+        text: 'And so my fellow.',
+        words: [
+          { word: 'And', start: 0.1, end: 0.3, probability: 0.9 },
+          { word: 'so', start: 0.3, end: 0.5, probability: 0.9 },
+          { word: 'my', start: 0.5, end: 0.7, probability: 0.9 },
+          { word: 'fellow.', start: 0.7, end: 1.0, probability: 0.45 },
+        ],
+      },
+      1.2,
+      false
+    );
     expect(s1.confirmedDelta).toBe('');
     expect(s1.trimSec).toBe(0);
 
-    // Comma immediately locks up through "so," and resets prompt as a fresh context
+    // High-confidence period (0.92) immediately locks and resets prompt as a fresh context
     const s2 = stepLocalAgreement(
       state,
       {
         text: 'And so, my fellow Americans.',
         words: [
-          { word: 'And', start: 0.1, end: 0.3 },
-          { word: 'so,', start: 0.3, end: 0.6 },
-          { word: 'my', start: 0.6, end: 0.9 },
-          { word: 'fellow', start: 0.9, end: 1.2 },
-          { word: 'Americans.', start: 1.2, end: 1.8 },
+          { word: 'And', start: 0.1, end: 0.3, probability: 0.95 },
+          { word: 'so,', start: 0.3, end: 0.6, probability: 0.9 },
+          { word: 'my', start: 0.6, end: 0.9, probability: 0.95 },
+          { word: 'fellow', start: 0.9, end: 1.2, probability: 0.96 },
+          { word: 'Americans.', start: 1.2, end: 1.8, probability: 0.92 },
         ],
       },
       2.5,
