@@ -1854,8 +1854,9 @@ export class WebServer extends EventEmitter {
           let sent = false;
           await s
             .performAuxiliaryInput(async () => {
-              if (!stillCurrent() || !s.isWorking || !s.muxName) return;
-              await promisify(execFile)('tmux', ['-L', this.mux.muxSocket, 'send-keys', '-t', s.muxName, 'C-c'], {
+              const muxSocket = this.mux.muxSocket;
+              if (!stillCurrent() || !s.isWorking || !s.muxName || !muxSocket) return;
+              await promisify(execFile)('tmux', ['-L', muxSocket, 'send-keys', '-t', s.muxName, 'C-c'], {
                 timeout: 5000,
               });
               sent = true;

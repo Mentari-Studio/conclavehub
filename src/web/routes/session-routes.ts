@@ -2844,21 +2844,23 @@ export function registerSessionRoutes(
         ? NEWLINE_HEX['line-feed']
         : NEWLINE_HEX[getCli(session.mode)?.capabilities.newline ?? 'line-feed'];
 
+    const muxSocket = ctx.mux.muxSocket;
+    if (!muxSocket) {
+      return reply
+        .code(501)
+        .send(createErrorResponse(ApiErrorCode.INTERNAL_ERROR, 'Mux backend does not support tmux send-keys'));
+    }
+
     try {
       // Route through the dedicated ConclaveHub socket — bare `tmux` would target the
       // user's default server and never find this session (same #80 regression class).
       await session.performAuxiliaryInput(
         () =>
           new Promise<void>((resolve, reject) => {
-            execFile(
-              'tmux',
-              ['-L', ctx.mux.muxSocket, 'send-keys', '-H', '-t', muxName, ...hex],
-              { timeout: 5000 },
-              (err) => {
-                if (err) reject(err);
-                else resolve();
-              }
-            );
+            execFile('tmux', ['-L', muxSocket, 'send-keys', '-H', '-t', muxName, ...hex], { timeout: 5000 }, (err) => {
+              if (err) reject(err);
+              else resolve();
+            });
           })
       );
     } catch (err) {

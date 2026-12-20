@@ -2751,11 +2751,18 @@ export class Session extends EventEmitter {
     // Query existing tmux window size so re-attach matches (avoids flicker from 120x40 default).
     // MUST go through the dedicated socket (mux.muxSocket); a bare `tmux display` hits the
     // default server, always fails for our socketed sessions, and silently falls back to 120x40.
-    const { cols: ptyCols, rows: ptyRows } = IS_TEST_MODE
-      ? { cols: DEFAULT_PTY_COLS, rows: DEFAULT_PTY_ROWS }
-      : queryTmuxWindowSize(this._muxSession!.muxName, mux.muxSocket);
-    const attachCommand = IS_TEST_MODE ? process.execPath : mux.getAttachCommand();
-    const attachArgs = IS_TEST_MODE ? ['-e', TEST_PTY_SCRIPT] : mux.getAttachArgs(this._muxSession!.muxName);
+    let ptyCols = DEFAULT_PTY_COLS;
+    let ptyRows = DEFAULT_PTY_ROWS;
+    let attachCommand = process.execPath;
+    let attachArgs: string[] = ['-e', TEST_PTY_SCRIPT];
+    if (!IS_TEST_MODE) {
+      if (!mux.muxSocket || !mux.getAttachCommand || !mux.getAttachArgs) {
+        throw new Error(`Mux backend ${mux.backend} does not support external tmux attach`);
+      }
+      ({ cols: ptyCols, rows: ptyRows } = queryTmuxWindowSize(this._muxSession!.muxName, mux.muxSocket));
+      attachCommand = mux.getAttachCommand();
+      attachArgs = mux.getAttachArgs(this._muxSession!.muxName);
+    }
     try {
       this.ptyProcess = spawnPtyWithHelperRepair(() =>
         pty.spawn(attachCommand, attachArgs, {

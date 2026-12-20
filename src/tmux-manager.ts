@@ -34,10 +34,12 @@ import {
   buildForeignDockerAttachCommand,
   buildForeignRemoteAttachCommand,
 } from './foreign-tmux.js';
-import { execSync, exec, execFile } from 'node:child_process';
+import * as pty from 'node-pty';
+import { execSync, exec, execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 
 const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import {
@@ -117,9 +119,13 @@ import {
   resolveLocalShell,
   loginShellArgs,
   waitForProcessesExit,
+  spawnPtyWithHelperRepair,
 } from './utils/index.js';
 import type {
   TerminalMultiplexer,
+  MuxCapabilities,
+  MuxAttachOptions,
+  MuxChildProcess,
   MuxSession,
   MuxSessionWithStats,
   CreateSessionOptions,
@@ -2160,6 +2166,15 @@ function setCliConfigContent(tmuxCmd: string, muxName: string, varName: string, 
  */
 export class TmuxManager extends MuxBase implements TerminalMultiplexer {
   readonly backend = 'tmux' as const;
+  readonly capabilities: MuxCapabilities = {
+    attachClient: true,
+    foreignAdopt: true,
+    remote: true,
+    docker: true,
+    mouse: true,
+    teams: true,
+    paneCwd: true,
+  };
   private readonly tmuxSocket = resolveConfiguredTmuxSocket();
   private mouseSyncInterval: NodeJS.Timeout | null = null;
   /** Track last-known pane count per session to avoid unnecessary tmux set-option calls */
@@ -4768,12 +4783,94 @@ export class TmuxManager extends MuxBase implements TerminalMultiplexer {
     }
   }
 
+  attach(muxName: string, options: MuxAttachOptions): pty.IPty {
+    return spawnPtyWithHelperRepair(() =>
+      pty.spawn(this.getAttachCommand(), this.getAttachArgs(muxName), {
+        name: 'xterm-256color',
+        cols: options.cols,
+        rows: options.rows,
+        cwd: options.cwd,
+        env: options.env,
+      })
+    );
+  }
+
   getAttachCommand(): string {
     return 'tmux';
   }
 
   getAttachArgs(muxName: string): string[] {
     return ['-L', this.tmuxSocket, 'attach-session', '-t', muxName];
+  }
+
+  getWindowSize(muxName: string): { cols: number; rows: number } {
+    if (IS_TEST_MODE || !isValidMuxName(muxName)) {
+      return { cols: 120, rows: 40 };
+    }
+    try {
+      const sizeStr = execFileSync(
+        'tmux',
+        ['-L', this.tmuxSocket, 'display', '-t', muxName, '-p', '#{window_width} #{window_height}'],
+        {
+          timeout: 2000,
+          encoding: 'utf8',
+        }
+      ).trim();
+      const [w, h] = sizeStr.split(' ').map(Number);
+      if (w > 0 && h > 0) {
+        return { cols: w, rows: h };
+      }
+    } catch {
+      /* fall back below */
+    }
+    return { cols: 120, rows: 40 };
+  }
+
+  async sendKeys(muxName: string, keys: string[]): Promise<void> {
+    if (!isValidMuxName(muxName)) {
+      throw new Error(`Invalid session name in sendKeys: ${muxName}`);
+    }
+    if (IS_TEST_MODE) return;
+    await execFileAsync('tmux', ['-L', this.tmuxSocket, 'send-keys', '-t', muxName, ...keys], {
+      timeout: EXEC_TIMEOUT_MS,
+    });
+  }
+
+  async sendBytes(muxName: string, hex: string[]): Promise<void> {
+    if (!isValidMuxName(muxName)) {
+      throw new Error(`Invalid session name in sendBytes: ${muxName}`);
+    }
+    if (IS_TEST_MODE) return;
+    await execFileAsync('tmux', ['-L', this.tmuxSocket, 'send-keys', '-H', '-t', muxName, ...hex], {
+      timeout: EXEC_TIMEOUT_MS,
+    });
+  }
+
+  getChildProcesses(panePid: number): MuxChildProcess[] {
+    if (IS_TEST_MODE || !Number.isInteger(panePid) || panePid <= 0) {
+      return [];
+    }
+    try {
+      const output = execFileSync('ps', ['-o', 'pid=,comm=', '--ppid', String(panePid)], {
+        encoding: 'utf-8',
+        timeout: EXEC_TIMEOUT_MS,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim();
+      if (!output) return [];
+
+      const activeProcesses: MuxChildProcess[] = [];
+      for (const line of output.split('\n')) {
+        const match = line.trim().match(/^(\d+)\s+(.+)/);
+        if (!match) continue;
+        const pid = parseInt(match[1], 10);
+        const command = match[2].trim();
+        if (command === 'claude') continue;
+        activeProcesses.push({ pid, command });
+      }
+      return activeProcesses;
+    } catch {
+      return [];
+    }
   }
 
   setManualWindowSize(muxName: string): boolean {

@@ -1,5 +1,5 @@
 /**
- * @fileoverview Terminal multiplexer abstraction layer (tmux).
+ * @fileoverview Terminal multiplexer abstraction layer (tmux; PTY daemon planned).
  *
  * Defines the TerminalMultiplexer interface that TmuxManager implements.
  *
@@ -7,6 +7,7 @@
  */
 
 import type { EventEmitter } from 'node:events';
+import type { IPty } from 'node-pty';
 import type {
   ProcessStats,
   PersistedRespawnConfig,
@@ -277,9 +278,46 @@ export interface PaneCaptureOptions {
 }
 
 /**
+ * What a multiplexer backend can do beyond the common core. The UI and routes
+ * read this to hide features a backend cannot offer (e.g. the planned PTY
+ * daemon on native Windows has no tmux on either side).
+ */
+export interface MuxCapabilities {
+  /** An external attach client exists (`getAttachCommand()`/`getAttachArgs()`). */
+  attachClient: boolean;
+  /** Can discover and adopt human-started (foreign) tmux sessions. */
+  foreignAdopt: boolean;
+  /** Can host remote (ssh) sessions; they rely on a remote tmux. */
+  remote: boolean;
+  /** Can host docker sessions; they rely on tmux inside the container. */
+  docker: boolean;
+  /** Has a mux-level mouse mode (`enableMouseMode()`/`disableMouseMode()`). */
+  mouse: boolean;
+  /** Supports agent-team split panes (`listPanes()`/`sendInputToPane()`). */
+  teams: boolean;
+  /** Can report a pane's current directory (`getPaneCurrentPath()`). */
+  paneCwd: boolean;
+}
+
+/** Options for {@link TerminalMultiplexer.attach}. */
+export interface MuxAttachOptions {
+  cols: number;
+  rows: number;
+  /** Local cwd of the attach client. */
+  cwd: string;
+  env: Record<string, string>;
+}
+
+/** A direct child process of a pane, as reported by {@link TerminalMultiplexer.getChildProcesses}. */
+export interface MuxChildProcess {
+  pid: number;
+  command: string;
+}
+
+/**
  * Terminal multiplexer interface.
  *
- * Implemented by TmuxManager.
+ * Implemented by TmuxManager (extends `MuxBase`).
  *
  * Events emitted:
  * - `sessionCreated` (session: MuxSession) - New session created
@@ -290,10 +328,16 @@ export interface PaneCaptureOptions {
  */
 export interface TerminalMultiplexer extends EventEmitter {
   /** Which backend this instance uses */
-  readonly backend: 'tmux';
+  readonly backend: 'tmux' | 'pty-daemon';
 
-  /** The dedicated tmux socket name all sessions live on (e.g. "conclavehub"). */
-  readonly muxSocket: string;
+  /** What this backend supports beyond the common core. */
+  readonly capabilities: MuxCapabilities;
+
+  /**
+   * The dedicated tmux socket name all sessions live on (e.g. "conclavehub").
+   * tmux only; undefined on backends without a tmux socket.
+   */
+  readonly muxSocket?: string;
 
   // ========== Lifecycle ==========
 
@@ -333,6 +377,24 @@ export interface TerminalMultiplexer extends EventEmitter {
    * guard runs synchronously immediately before transport dispatch.
    */
   sendInput(sessionId: string, input: string, options?: { beforeDispatch?: () => boolean }): Promise<boolean>;
+
+  /**
+   * Send named keys (tmux key names, e.g. `C-c`) to a session, bypassing the
+   * input lease logic of {@link sendInput}. Rejects when the keys cannot be sent.
+   */
+  sendKeys?(muxName: string, keys: string[]): Promise<void>;
+
+  /**
+   * Send raw bytes, given as two-digit hex strings (e.g. `['1b', '0d']`), to a
+   * session. Rejects when the bytes cannot be sent.
+   */
+  sendBytes?(muxName: string, hex: string[]): Promise<void>;
+
+  /**
+   * Direct child processes of a pane process, excluding `claude` itself.
+   * Fail-open: returns `[]` on any error.
+   */
+  getChildProcesses?(panePid: number): MuxChildProcess[];
 
   // ========== Metadata ==========
 
@@ -376,14 +438,29 @@ export interface TerminalMultiplexer extends EventEmitter {
   // ========== PTY Attachment ==========
 
   /**
-   * Get the command to spawn for attaching to a session ('tmux').
+   * Open a terminal stream on a session for the web terminal. Returns a
+   * node-pty `IPty` (or an object with the same surface). tmux spawns
+   * `tmux attach-session` in a node-pty.
    */
-  getAttachCommand(): string;
+  attach(muxName: string, options: MuxAttachOptions): IPty;
+
+  /**
+   * Get the command to spawn for attaching to a session ('tmux').
+   * Only on backends with `capabilities.attachClient`.
+   */
+  getAttachCommand?(): string;
 
   /**
    * Get the arguments for attaching to a session by mux name.
+   * Only on backends with `capabilities.attachClient`.
    */
-  getAttachArgs(muxName: string): string[];
+  getAttachArgs?(muxName: string): string[];
+
+  /**
+   * Current window size of a session, so a re-attach can spawn at the same size.
+   * Falls back to 120x40 when the size cannot be read.
+   */
+  getWindowSize?(muxName: string): { cols: number; rows: number };
 
   /** Pin a mux window so client attaches do not automatically dictate its size. */
   setManualWindowSize?(muxName: string): boolean;
