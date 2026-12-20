@@ -4096,7 +4096,6 @@ const CUSTOM_STT_MIN_HOP_SAMPLES = 11200; // 0.7s hop between live updates
 const CUSTOM_STT_MAX_BUF_SEC = 5.0;
 const CUSTOM_STT_MAX_BUF_SAMPLES = CUSTOM_STT_SAMPLE_RATE * CUSTOM_STT_MAX_BUF_SEC;
 const CUSTOM_STT_PREROLL_SAMPLES = 4096; // keep tiny pre-roll when trimming silence/noise
-const CUSTOM_STT_CONTEXT_PAUSE_SAMPLES = 13600; // ~850ms pause ends current Whisper context cleanly without clipping breaths
 
 function chunkStats(int16) {
   let sum = 0;
@@ -4191,7 +4190,6 @@ export function VoiceDictationButton({ onTranscript, onLiveStart, onLiveText, on
         let newSamplesSinceSend = 0;
         let hopHasSpeech = false;
         let hadSpeechInBuf = false;
-        let silentSamplesSinceSpeech = 0;
         let noiseFloorRms = 0.008;
         let speechStreak = 0;
         let inFlight = false;
@@ -4247,7 +4245,6 @@ export function VoiceDictationButton({ onTranscript, onLiveStart, onLiveText, on
               if (isFinal) {
                 buf = new Int16Array(0);
                 hadSpeechInBuf = false;
-                silentSamplesSinceSpeech = 0;
               } else if (step.trimSec > 0) {
                 const trimSamples = Math.min(sendLen, Math.floor(step.trimSec * CUSTOM_STT_SAMPLE_RATE));
                 if (trimSamples > 0 && trimSamples <= buf.length) {
@@ -4272,14 +4269,12 @@ export function VoiceDictationButton({ onTranscript, onLiveStart, onLiveText, on
           const speechThreshold = Math.max(0.015, noiseFloorRms * 2.5);
           if (rms >= speechThreshold && peak >= 0.04) {
             speechStreak++;
-            silentSamplesSinceSpeech = 0;
             if (speechStreak >= 2) {
               hopHasSpeech = true;
               hadSpeechInBuf = true;
             }
           } else {
             speechStreak = 0;
-            silentSamplesSinceSpeech += pcm.length;
             noiseFloorRms = Math.min(0.03, Math.max(0.005, noiseFloorRms * 0.9 + rms * 0.1));
           }
 
@@ -4308,12 +4303,6 @@ export function VoiceDictationButton({ onTranscript, onLiveStart, onLiveText, on
             buf = next;
           }
           newSamplesSinceSend += pcm.length;
-
-          // Brief pause (~650ms) ends the current Whisper context quickly so phrases never bleed
-          if (!inFlight && silentSamplesSinceSpeech >= CUSTOM_STT_CONTEXT_PAUSE_SAMPLES && hadSpeechInBuf) {
-            void runStep(true);
-            return;
-          }
 
           const readyThreshold =
             agreement.prevWords.length === 0 && agreement.confirmedBeforeAnchor.length === 0
