@@ -166,8 +166,8 @@ export function registerVoiceRoutes(app: FastifyInstance, ctx: ConfigPort, getHo
     );
 
     sttScope.post<{
-      Querystring: { sampleRate?: string; language?: string };
-      Body: Buffer | { audioBase64?: string; sampleRate?: number; language?: string };
+      Querystring: { sampleRate?: string; language?: string; prompt?: string; timestamps?: string };
+      Body: Buffer | { audioBase64?: string; sampleRate?: number; language?: string; prompt?: string };
     }>('/api/voice/transcribe', { bodyLimit: 16 * 1024 * 1024 }, async (req, reply) => {
       const stt = await ctx.getVoiceSttConfig?.();
       const targetUrl = buildSttTranscriptionsUrl(stt?.url || '');
@@ -179,6 +179,8 @@ export function registerVoiceRoutes(app: FastifyInstance, ctx: ConfigPort, getHo
       let rawBuf: Buffer;
       let sampleRate = Number(req.query?.sampleRate) || 16000;
       let reqLanguage = typeof req.query?.language === 'string' ? req.query.language.trim() : '';
+      let reqPrompt = typeof req.query?.prompt === 'string' ? req.query.prompt.trim() : '';
+      const wantTimestamps = req.query?.timestamps === '1';
 
       if (Buffer.isBuffer(req.body)) {
         rawBuf = req.body;
@@ -186,6 +188,7 @@ export function registerVoiceRoutes(app: FastifyInstance, ctx: ConfigPort, getHo
         rawBuf = Buffer.from(req.body.audioBase64, 'base64');
         if (typeof req.body.sampleRate === 'number') sampleRate = req.body.sampleRate;
         if (typeof req.body.language === 'string') reqLanguage = req.body.language.trim();
+        if (typeof req.body.prompt === 'string') reqPrompt = req.body.prompt.trim();
       } else {
         reply.code(400);
         return createErrorResponse(ApiErrorCode.INVALID_INPUT, 'Audio payload is required');
@@ -201,7 +204,15 @@ export function registerVoiceRoutes(app: FastifyInstance, ctx: ConfigPort, getHo
       const form = new FormData();
       form.append('file', new Blob([new Uint8Array(wavBuf)], { type: 'audio/wav' }), 'audio.wav');
       form.append('model', stt?.model || 'Systran/faster-whisper-small');
-      form.append('vad_filter', 'true');
+      if (wantTimestamps) {
+        form.append('response_format', 'verbose_json');
+        form.append('timestamp_granularities[]', 'word');
+      } else {
+        form.append('vad_filter', 'true');
+      }
+      if (reqPrompt) {
+        form.append('prompt', reqPrompt.slice(-400));
+      }
       const language = reqLanguage || stt?.language || '';
       if (language && language !== 'auto') {
         form.append('language', language);
@@ -218,8 +229,30 @@ export function registerVoiceRoutes(app: FastifyInstance, ctx: ConfigPort, getHo
           reply.code(502);
           return createErrorResponse(ApiErrorCode.INTERNAL_ERROR, `STT upstream HTTP ${res.status}`);
         }
-        const json = (await res.json()) as { text?: string };
-        return { success: true, data: { text: typeof json.text === 'string' ? json.text.trim() : '' } };
+        const json = (await res.json()) as {
+          text?: string;
+          words?: Array<{ word?: string; start?: number; end?: number }>;
+          segments?: Array<{ words?: Array<{ word?: string; start?: number; end?: number }> }>;
+        };
+        const rawWords = Array.isArray(json.words)
+          ? json.words
+          : Array.isArray(json.segments)
+            ? json.segments.flatMap((s) => (Array.isArray(s.words) ? s.words : []))
+            : [];
+        const words = rawWords
+          .filter((w) => typeof w?.word === 'string' && w.word.trim() && Number.isFinite(w.end))
+          .map((w) => ({
+            word: String(w.word).trim(),
+            start: Number(w.start ?? 0),
+            end: Number(w.end ?? 0),
+          }));
+        return {
+          success: true,
+          data: {
+            text: typeof json.text === 'string' ? json.text.trim() : '',
+            ...(words.length > 0 ? { words } : {}),
+          },
+        };
       } catch (err) {
         reply.code(502);
         return createErrorResponse(
