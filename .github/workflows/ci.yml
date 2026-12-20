@@ -327,6 +327,31 @@ jobs:
           CONCLAVEHUB_MUX: pty
         run: npx vitest run --config config/vitest.ci.config.ts test/mux-factory.test.ts test/mux-capabilities.test.ts test/pty-daemon-core.test.ts test/pty-daemon-mux.test.ts test/pty-daemon-fidelity.test.ts
 
+  windows-tests:
+    name: Windows native checks
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Run Windows & PTY daemon test subset
+        run: npx vitest run --config config/vitest.ci.config.ts test/mux-factory.test.ts test/mux-capabilities.test.ts test/pty-daemon-core.test.ts test/pty-daemon-mux.test.ts test/pty-daemon-fidelity.test.ts test/proc-list.test.ts test/win-launch-path.test.ts test/win-hooks.test.ts
+
+      - name: node-pty ConPTY smoke test
+        run: node -e "import('node-pty').then(p => { const proc = p.spawn('cmd.exe', ['/c', 'echo', 'NODE_PTY_WIN_OK'], { cols: 80, rows: 24 }); proc.onExit(({ exitCode }) => process.exit(exitCode ?? 0)); })"
+
 # The browser suite also runs nightly (and on demand) in .github/workflows/browser-suite.yml;
 # that job is informational and never gates a push or a PR.
 # Note: three suites are excluded from CI, each with its own local runner:

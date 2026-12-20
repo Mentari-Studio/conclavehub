@@ -34,7 +34,7 @@ import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { LAUNCHD_LABEL, SYSTEMD_UNIT } from './config/service-names.js';
-import { CONCLAVEHUB_INSTANCE } from './config/instance.js';
+import { CONCLAVEHUB_INSTANCE, dataPath } from './config/instance.js';
 import { EXEC_TIMEOUT_MS } from './config/exec-timeout.js';
 import {
   buildBaseUrl,
@@ -45,7 +45,9 @@ import {
   type WebLaunchOptions,
 } from './daemon-control.js';
 
-export type ServiceKind = 'launchd' | 'systemd';
+export type ServiceKind = 'launchd' | 'systemd' | 'task-scheduler';
+
+const WIN_TASK_NAME = CONCLAVEHUB_INSTANCE ? `ConclaveHub-${CONCLAVEHUB_INSTANCE}` : 'ConclaveHub';
 
 /** Everything a unit file needs, resolved from the environment by the caller. */
 export interface ServicePlan {
@@ -222,16 +224,24 @@ WantedBy=default.target
 // Environment resolution
 // ─────────────────────────────────────────────────────────────────────────────
 
-export function detectServiceKind(): ServiceKind | null {
-  if (process.platform === 'darwin') return 'launchd';
-  if (process.platform === 'linux') return 'systemd';
+/** Pure `.cmd` launcher script builder for Windows Task Scheduler. */
+export function buildWindowsTaskLauncherCmd(plan: ServicePlan): string {
+  const quoteArg = (a: string) => `"${a.replace(/"/g, '""')}"`;
+  const cmdArgs = [plan.nodePath, ...plan.execArgv, plan.scriptPath, ...plan.args].map(quoteArg).join(' ');
+  return ['@echo off', `set "PATH=${plan.env.PATH}"`, `cd /d ${quoteArg(plan.workingDir)}`, cmdArgs, ''].join('\r\n');
+}
+
+export function detectServiceKind(platform: NodeJS.Platform = process.platform): ServiceKind | null {
+  if (platform === 'darwin') return 'launchd';
+  if (platform === 'linux') return 'systemd';
+  if (platform === 'win32') return 'task-scheduler';
   return null;
 }
 
 export function unitPathFor(kind: ServiceKind): string {
-  return kind === 'launchd'
-    ? join(homedir(), 'Library', 'LaunchAgents', `${LAUNCHD_LABEL}.plist`)
-    : join(homedir(), '.config', 'systemd', 'user', SYSTEMD_UNIT);
+  if (kind === 'launchd') return join(homedir(), 'Library', 'LaunchAgents', `${LAUNCHD_LABEL}.plist`);
+  if (kind === 'task-scheduler') return dataPath('conclavehub-service.cmd');
+  return join(homedir(), '.config', 'systemd', 'user', SYSTEMD_UNIT);
 }
 
 function entryScript(): string {
@@ -245,7 +255,7 @@ export function resolveServicePlan(kind: ServiceKind, options: WebLaunchOptions)
   const home = homedir();
   return {
     kind,
-    name: kind === 'launchd' ? LAUNCHD_LABEL : SYSTEMD_UNIT,
+    name: kind === 'launchd' ? LAUNCHD_LABEL : kind === 'task-scheduler' ? WIN_TASK_NAME : SYSTEMD_UNIT,
     nodePath: process.execPath,
     execArgv: [...process.execArgv],
     scriptPath: entryScript(),
@@ -292,7 +302,25 @@ export async function installService(options: WebLaunchOptions): Promise<Service
   const warnings: string[] = [];
   mkdirSync(dirname(unitPath), { recursive: true });
 
-  if (kind === 'launchd') {
+  if (kind === 'task-scheduler') {
+    writeFileSync(unitPath, buildWindowsTaskLauncherCmd(plan), { encoding: 'utf-8' });
+    const create = run('schtasks.exe', [
+      '/Create',
+      '/TN',
+      WIN_TASK_NAME,
+      '/TR',
+      `"${unitPath}"`,
+      '/SC',
+      'ONLOGON',
+      '/RL',
+      'LIMITED',
+      '/F',
+    ]);
+    if (!create.ok) {
+      return { ok: false, unitPath, message: `wrote ${unitPath} but schtasks failed: ${create.output}` };
+    }
+    run('schtasks.exe', ['/Run', '/TN', WIN_TASK_NAME]);
+  } else if (kind === 'launchd') {
     const uid = process.getuid?.() ?? 0;
     // Unload any previous copy first, otherwise bootstrap fails with "service
     // already loaded" and leaves the OLD job running against the NEW file.
@@ -345,7 +373,11 @@ export async function installService(options: WebLaunchOptions): Promise<Service
   }
 
   const hint =
-    kind === 'launchd' ? `tail -20 ${plan.logPath}` : `journalctl --user -u ${SYSTEMD_UNIT} -n 20 --no-pager`;
+    kind === 'launchd'
+      ? `tail -20 ${plan.logPath}`
+      : kind === 'task-scheduler'
+        ? `schtasks.exe /Query /TN ${WIN_TASK_NAME}`
+        : `journalctl --user -u ${SYSTEMD_UNIT} -n 20 --no-pager`;
   return {
     ok: false,
     unitPath,
@@ -363,7 +395,10 @@ export function uninstallService(): ServiceActionResult {
     return { ok: false, unitPath, message: `no service installed at ${unitPath}` };
   }
 
-  if (kind === 'launchd') {
+  if (kind === 'task-scheduler') {
+    run('schtasks.exe', ['/End', '/TN', WIN_TASK_NAME]);
+    run('schtasks.exe', ['/Delete', '/TN', WIN_TASK_NAME, '/F']);
+  } else if (kind === 'launchd') {
     const uid = process.getuid?.() ?? 0;
     const bootout = run('launchctl', ['bootout', `gui/${uid}/${LAUNCHD_LABEL}`]);
     if (!bootout.ok) run('launchctl', ['unload', unitPath]);
@@ -389,12 +424,14 @@ export async function serviceStatus(options: WebLaunchOptions): Promise<ServiceS
   }
 
   const unitPath = unitPathFor(kind);
-  const name = kind === 'launchd' ? LAUNCHD_LABEL : SYSTEMD_UNIT;
+  const name = kind === 'launchd' ? LAUNCHD_LABEL : kind === 'task-scheduler' ? WIN_TASK_NAME : SYSTEMD_UNIT;
   const installed = existsSync(unitPath);
   const loaded =
     kind === 'launchd'
       ? run('launchctl', ['list', LAUNCHD_LABEL]).ok
-      : run('systemctl', ['--user', 'is-active', SYSTEMD_UNIT]).output === 'active';
+      : kind === 'task-scheduler'
+        ? run('schtasks.exe', ['/Query', '/TN', WIN_TASK_NAME]).ok
+        : run('systemctl', ['--user', 'is-active', SYSTEMD_UNIT]).output === 'active';
   const probe = await probeServer(buildStatusUrl(options), 2000);
 
   return { kind, name, unitPath, installed, loaded, responding: probe.up, version: probe.version, url };
