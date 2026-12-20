@@ -4094,8 +4094,9 @@ const CUSTOM_STT_SAMPLE_RATE = 16000;
 const CUSTOM_STT_MIN_START_SAMPLES = 16000; // 1.0s initial buffer for fast first word
 const CUSTOM_STT_MIN_HOP_SAMPLES = 11200; // 0.7s hop between live updates
 const CUSTOM_STT_MAX_BUF_SEC = 5.0;
+const CUSTOM_STT_MAX_BUF_SAMPLES = CUSTOM_STT_SAMPLE_RATE * CUSTOM_STT_MAX_BUF_SEC;
 const CUSTOM_STT_PREROLL_SAMPLES = 4096; // keep tiny pre-roll when trimming silence/noise
-const CUSTOM_STT_CONTEXT_PAUSE_SAMPLES = 10400; // ~650ms pause ends current Whisper context cleanly
+const CUSTOM_STT_CONTEXT_PAUSE_SAMPLES = 13600; // ~850ms pause ends current Whisper context cleanly without clipping breaths
 
 function chunkStats(int16) {
   let sum = 0;
@@ -4292,10 +4293,20 @@ export function VoiceDictationButton({ onTranscript, onLiveStart, onLiveText, on
             return;
           }
 
-          const next = new Int16Array(buf.length + pcm.length);
-          next.set(buf, 0);
-          next.set(pcm, buf.length);
-          buf = next;
+          const totalLen = buf.length + pcm.length;
+          if (totalLen > CUSTOM_STT_MAX_BUF_SAMPLES) {
+            const drop = totalLen - CUSTOM_STT_MAX_BUF_SAMPLES;
+            const kept = buf.subarray(Math.min(buf.length, drop));
+            const next = new Int16Array(kept.length + pcm.length);
+            next.set(kept, 0);
+            next.set(pcm, kept.length);
+            buf = next;
+          } else {
+            const next = new Int16Array(totalLen);
+            next.set(buf, 0);
+            next.set(pcm, buf.length);
+            buf = next;
+          }
           newSamplesSinceSend += pcm.length;
 
           // Brief pause (~650ms) ends the current Whisper context quickly so phrases never bleed
