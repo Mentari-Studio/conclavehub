@@ -3992,7 +3992,7 @@ function Safety() {
   const [sttApiKey, setSttApiKey] = useState('');
   const effSttProvider = sttProvider ?? settings?.voiceSttProvider ?? 'claude';
   const effSttUrl = sttUrl ?? settings?.voiceSttUrl ?? '';
-  const effSttModel = sttModel ?? settings?.voiceSttModel ?? 'Systran/faster-whisper-small';
+  const effSttModel = sttModel ?? settings?.voiceSttModel ?? 'Systran/faster-whisper-base';
   const effSttLanguage = sttLanguage ?? settings?.voiceSttLanguage ?? '';
   const saveStt = (e) => {
     e.preventDefault();
@@ -4000,7 +4000,7 @@ function Safety() {
       const body = {
         voiceSttProvider: effSttProvider,
         voiceSttUrl: effSttUrl.trim(),
-        voiceSttModel: effSttModel.trim() || 'Systran/faster-whisper-small',
+        voiceSttModel: effSttModel.trim() || 'Systran/faster-whisper-base',
         voiceSttLanguage: effSttLanguage.trim(),
       };
       if (sttApiKey.trim()) body.voiceSttApiKey = sttApiKey.trim();
@@ -4063,7 +4063,7 @@ function Safety() {
           <input
             type="text"
             value=${effSttModel}
-            placeholder="Systran/faster-whisper-small"
+            placeholder="Systran/faster-whisper-base"
             onInput=${(e) => setSttModel(e.currentTarget.value)}
           />
         </label>

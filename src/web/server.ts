@@ -3263,7 +3263,7 @@ export class WebServer extends EventEmitter {
     const model =
       (typeof settings.voiceSttModel === 'string' ? settings.voiceSttModel.trim() : '') ||
       process.env.CONCLAVEHUB_STT_MODEL?.trim() ||
-      'Systran/faster-whisper-small';
+      'Systran/faster-whisper-base';
     const apiKey =
       (typeof settings.voiceSttApiKey === 'string' ? settings.voiceSttApiKey.trim() : '') ||
       process.env.CONCLAVEHUB_STT_API_KEY?.trim() ||

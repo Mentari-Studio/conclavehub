@@ -4091,9 +4091,9 @@ export function TalkModeButton() {
 import { createLocalAgreementState, stepLocalAgreement } from './voice-stt-merge.js';
 
 const CUSTOM_STT_SAMPLE_RATE = 16000;
-const CUSTOM_STT_MIN_START_SAMPLES = 32000; // 2.0s initial buffer
-const CUSTOM_STT_MIN_HOP_SAMPLES = 16000; // >=1.0s new audio between hops
-const CUSTOM_STT_MAX_BUF_SEC = 6.0;
+const CUSTOM_STT_MIN_START_SAMPLES = 16000; // 1.0s initial buffer for fast first word
+const CUSTOM_STT_MIN_HOP_SAMPLES = 11200; // 0.7s hop between live updates
+const CUSTOM_STT_MAX_BUF_SEC = 5.0;
 const CUSTOM_STT_SILENCE_RMS = 0.004;
 
 function chunkRms(int16) {
