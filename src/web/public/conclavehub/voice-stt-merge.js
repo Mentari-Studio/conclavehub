@@ -1,9 +1,8 @@
 /**
  * LocalAgreement-2 streaming STT stabilizer for overlapping Whisper windows.
- * Proven against Systran/faster-whisper-small (int8, 2 CPU threads):
- * - Confirms only words agreed upon by 2 consecutive overlapping hypotheses
- * - Returns newly confirmed delta + live tentative tail
- * - Trims confirmed audio prefix when buffer exceeds maxSec using word timestamps
+ * - Confirms only words agreed upon by 2 consecutive hypotheses
+ * - Cuts/locks a new audio context on sentence boundaries (. ? !) or >= 5 confirmed words
+ * - Drops Whisper repetition hallucination loops (same word 3+ times in a row)
  */
 
 function normWord(word) {
@@ -24,6 +23,25 @@ function lcpLen(a, b) {
   return i;
 }
 
+/** Drop Whisper repetition loops (e.g. "gan gan gan gan..."). */
+function stripRepetitionLoop(items, getWord) {
+  const out = [];
+  let lastNorm = '';
+  let streak = 0;
+  for (const item of items) {
+    const n = normWord(getWord(item));
+    if (n && n === lastNorm) {
+      streak++;
+      if (streak >= 3) break;
+    } else {
+      lastNorm = n;
+      streak = 1;
+    }
+    out.push(item);
+  }
+  return out;
+}
+
 export function createLocalAgreementState() {
   return {
     confirmedBeforeAnchor: [],
@@ -38,16 +56,18 @@ export function createLocalAgreementState() {
  * @param {number} bufSec Duration of the audio buffer sent in seconds
  * @param {boolean} isFinal True on Stop/final flush
  * @param {number} maxBufSec Buffer trim threshold in seconds
- * @returns {{ confirmedDelta: string, tentative: string, trimSec: number, prompt: string }}
+ * @returns {{ confirmedDelta: string, tentative: string, fullText: string, trimSec: number, prompt: string }}
  */
 export function stepLocalAgreement(state, result, bufSec, isFinal = false, maxBufSec = 6.0) {
-  const wordsMeta = Array.isArray(result?.words) && result.words.length > 0 ? result.words : null;
-  const currWords = wordsMeta
+  const rawWordsMeta = Array.isArray(result?.words) && result.words.length > 0 ? result.words : null;
+  const wordsMeta = rawWordsMeta ? stripRepetitionLoop(rawWordsMeta, (w) => w.word) : null;
+  const rawCurrWords = wordsMeta
     ? wordsMeta.map((w) => String(w.word || '').trim()).filter(Boolean)
     : String(result?.text || '')
         .trim()
         .split(/\s+/)
         .filter(Boolean);
+  const currWords = wordsMeta ? rawCurrWords : stripRepetitionLoop(rawCurrWords, (w) => w);
 
   if (isFinal) {
     const newlyConfirmed = currWords.slice(state.confirmedInBuf);
@@ -59,7 +79,7 @@ export function stepLocalAgreement(state, result, bufSec, isFinal = false, maxBu
       tentative: '',
       fullText: state.confirmedBeforeAnchor.join(' '),
       trimSec: bufSec,
-      prompt: state.confirmedBeforeAnchor.slice(-30).join(' '),
+      prompt: '',
     };
   }
 
@@ -75,27 +95,37 @@ export function stepLocalAgreement(state, result, bufSec, isFinal = false, maxBu
   state.prevWords = currWords;
 
   let trimSec = 0;
-  if (bufSec >= maxBufSec && state.confirmedInBuf > 0) {
-    const cutIdx = Math.min(state.confirmedInBuf, currWords.length) - 1;
-    let candidate = 0;
-    if (wordsMeta && cutIdx >= 0 && wordsMeta[cutIdx] && Number.isFinite(wordsMeta[cutIdx].end)) {
-      candidate = Number(wordsMeta[cutIdx].end);
-    } else if (currWords.length > 0) {
-      candidate = (bufSec * (cutIdx + 1)) / currWords.length - 0.3;
-    }
-    if (candidate > 0.5) {
-      trimSec = candidate;
-      state.confirmedBeforeAnchor.push(...currWords.slice(0, state.confirmedInBuf));
-      state.prevWords = currWords.slice(state.confirmedInBuf);
-      state.confirmedInBuf = 0;
+  let sentenceEnded = false;
+  if (state.confirmedInBuf > 0) {
+    const confirmedSlice = currWords.slice(0, state.confirmedInBuf);
+    const lastConfirmedWord = confirmedSlice[confirmedSlice.length - 1] || '';
+    sentenceEnded = /[.!?]$/.test(lastConfirmedWord);
+    const shouldCut = sentenceEnded || state.confirmedInBuf >= 5 || bufSec >= maxBufSec;
+    if (shouldCut) {
+      const cutIdx = Math.min(state.confirmedInBuf, currWords.length) - 1;
+      let candidate = 0;
+      if (wordsMeta && cutIdx >= 0 && wordsMeta[cutIdx] && Number.isFinite(wordsMeta[cutIdx].end)) {
+        candidate = Number(wordsMeta[cutIdx].end);
+      } else if (currWords.length > 0) {
+        candidate = (bufSec * (cutIdx + 1)) / currWords.length - 0.25;
+      }
+      if (candidate > 0.35) {
+        trimSec = candidate;
+        state.confirmedBeforeAnchor.push(...confirmedSlice);
+        state.prevWords = currWords.slice(state.confirmedInBuf);
+        state.confirmedInBuf = 0;
+      }
     }
   }
+
+  // Fresh context after sentence boundary; otherwise short safe prompt (never empty-loop)
+  const prompt = sentenceEnded ? '' : state.confirmedBeforeAnchor.slice(-12).join(' ');
 
   return {
     confirmedDelta: newlyConfirmed.join(' '),
     tentative: tentativeWords.join(' '),
     fullText,
     trimSec,
-    prompt: state.confirmedBeforeAnchor.slice(-30).join(' '),
+    prompt,
   };
 }

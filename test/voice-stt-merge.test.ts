@@ -57,4 +57,30 @@ describe('LocalAgreement-2 streaming STT stabilizer', () => {
       'And so, my fellow Americans, ask not what your country can do for you. Ask what you can do for your country.'
     );
   });
+
+  it('cuts a new context on sentence punctuation and strips repetition hallucinations', () => {
+    const state = createLocalAgreementState();
+    stepLocalAgreement(state, { text: 'Kita lagi coba.' }, 1.5, false);
+    const s2 = stepLocalAgreement(
+      state,
+      {
+        text: 'Kita lagi coba. gạn gạn gạn gạn gạn gạn',
+        words: [
+          { word: 'Kita', start: 0.1, end: 0.4 },
+          { word: 'lagi', start: 0.4, end: 0.7 },
+          { word: 'coba.', start: 0.7, end: 1.1 },
+          { word: 'gạn', start: 1.2, end: 1.3 },
+          { word: 'gạn', start: 1.3, end: 1.4 },
+          { word: 'gạn', start: 1.4, end: 1.5 },
+          { word: 'gạn', start: 1.5, end: 1.6 },
+        ],
+      },
+      2.0,
+      false
+    );
+    expect(s2.confirmedDelta).toBe('Kita lagi coba.');
+    expect(s2.trimSec).toBe(1.1);
+    expect(s2.prompt).toBe('');
+    expect(s2.fullText).toBe('Kita lagi coba. gạn gạn');
+  });
 });

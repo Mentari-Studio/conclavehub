@@ -1676,8 +1676,8 @@ h2.sub {
   align-items: center;
   gap: 8px;
   margin-bottom: 6px;
-  padding: 3px 10px;
-  border-radius: 999px;
+  padding: 4px 10px;
+  border-radius: 4px;
   background: var(--ui-info-bg, #e8f1fb);
   color: var(--accent);
   font-size: 12px;

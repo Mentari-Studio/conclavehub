@@ -227,6 +227,7 @@ export function registerVoiceRoutes(app: FastifyInstance, ctx: ConfigPort, getHo
       form.append('file', new Blob([new Uint8Array(wavBuf)], { type: 'audio/wav' }), 'audio.wav');
       form.append('model', stt?.model || 'Systran/faster-whisper-base');
       form.append('vad_filter', 'true');
+      form.append('temperature', '0');
       if (wantTimestamps) {
         form.append('response_format', 'verbose_json');
         form.append('timestamp_granularities[]', 'word');
@@ -253,12 +254,24 @@ export function registerVoiceRoutes(app: FastifyInstance, ctx: ConfigPort, getHo
         const json = (await res.json()) as {
           text?: string;
           words?: Array<{ word?: string; start?: number; end?: number }>;
-          segments?: Array<{ words?: Array<{ word?: string; start?: number; end?: number }> }>;
+          segments?: Array<{
+            text?: string;
+            no_speech_prob?: number;
+            compression_ratio?: number;
+            words?: Array<{ word?: string; start?: number; end?: number }>;
+          }>;
         };
-        const rawWords = Array.isArray(json.words)
-          ? json.words
-          : Array.isArray(json.segments)
-            ? json.segments.flatMap((s) => (Array.isArray(s.words) ? s.words : []))
+        const cleanSegments = Array.isArray(json.segments)
+          ? json.segments.filter(
+              (s) =>
+                (typeof s.no_speech_prob !== 'number' || s.no_speech_prob <= 0.65) &&
+                (typeof s.compression_ratio !== 'number' || s.compression_ratio <= 2.4)
+            )
+          : null;
+        const rawWords = cleanSegments
+          ? cleanSegments.flatMap((s) => (Array.isArray(s.words) ? s.words : []))
+          : Array.isArray(json.words)
+            ? json.words
             : [];
         const words = rawWords
           .filter((w) => typeof w?.word === 'string' && w.word.trim() && Number.isFinite(w.end))
@@ -267,10 +280,18 @@ export function registerVoiceRoutes(app: FastifyInstance, ctx: ConfigPort, getHo
             start: Number(w.start ?? 0),
             end: Number(w.end ?? 0),
           }));
+        const text = cleanSegments
+          ? cleanSegments
+              .map((s) => (typeof s.text === 'string' ? s.text.trim() : ''))
+              .filter(Boolean)
+              .join(' ')
+          : typeof json.text === 'string'
+            ? json.text.trim()
+            : '';
         return {
           success: true,
           data: {
-            text: typeof json.text === 'string' ? json.text.trim() : '',
+            text,
             ...(words.length > 0 ? { words } : {}),
           },
         };
