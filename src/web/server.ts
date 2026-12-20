@@ -3254,7 +3254,7 @@ export class WebServer extends EventEmitter {
     apiKey: string;
     language: string;
   }> {
-    const settings = await this.readSettings();
+    const settings = await this.readSettings(true);
     const envUrl = process.env.CONCLAVEHUB_STT_URL?.trim() || '';
     const url = (typeof settings.voiceSttUrl === 'string' ? settings.voiceSttUrl.trim() : '') || envUrl;
     const rawProvider = settings.voiceSttProvider;

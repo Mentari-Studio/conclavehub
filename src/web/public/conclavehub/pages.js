@@ -3998,11 +3998,12 @@ function Safety() {
   const saveStt = (e) => {
     e.preventDefault();
     action.run('Saving voice STT settings…', async () => {
+      const normLang = effSttLanguage.trim().toLowerCase();
       const body = {
         voiceSttProvider: effSttProvider,
         voiceSttUrl: effSttUrl.trim(),
         voiceSttModel: effSttModel.trim() || 'Systran/faster-whisper-base',
-        voiceSttLanguage: effSttLanguage.trim(),
+        voiceSttLanguage: normLang === 'auto' ? '' : normLang,
       };
       if (sttApiKey.trim()) body.voiceSttApiKey = sttApiKey.trim();
       await actionRequest('api/settings', { method: 'PUT', body }, 'Try saving again.');

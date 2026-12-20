@@ -382,7 +382,7 @@ describe('voice-routes', () => {
         });
 
         const stRes = await app.inject({ method: 'GET', url: '/api/voice/status' });
-        expect(stRes.json().data).toMatchObject({ available: true, provider: 'custom' });
+        expect(stRes.json().data).toMatchObject({ available: true, provider: 'custom', language: 'id' });
 
         const pcm = Buffer.alloc(640);
         const trRes = await app.inject({
@@ -392,7 +392,10 @@ describe('voice-routes', () => {
           payload: pcm,
         });
         expect(trRes.statusCode).toBe(200);
-        expect(trRes.json()).toEqual({ success: true, data: { text: 'halo dunia' } });
+        expect(trRes.json()).toEqual({
+          success: true,
+          data: { text: 'halo dunia', language: 'id', languageSource: 'manual' },
+        });
         expect(seenAuth).toBe('Bearer stt-secret-key');
         expect(seenContentType).toContain('multipart/form-data');
         expect(seenBody).toContain('Systran/faster-whisper-small');
@@ -403,6 +406,82 @@ describe('voice-routes', () => {
 
       const downRes = await app.inject({ method: 'GET', url: '/api/voice/status' });
       expect(downRes.json().data).toMatchObject({ available: false, provider: 'custom', reason: 'unreachable' });
+    });
+
+    it('falls back to inferred language in auto mode and prefers explicit configured language', async () => {
+      let upstreamPayload: Record<string, unknown> = { text: 'selamat pagi' };
+      const sttServer = createServer(async (req, res) => {
+        if (req.method === 'GET' && req.url === '/health') {
+          res.writeHead(200, { 'Content-Type': 'text/plain' });
+          res.end('OK');
+          return;
+        }
+        for await (const _ of req) {
+          /* drain */
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(upstreamPayload));
+      });
+      await new Promise<void>((resolve) => sttServer.listen(0, '127.0.0.1', resolve));
+      const sttPort = (sttServer.address() as AddressInfo).port;
+
+      try {
+        ctx.getVoiceSttConfig = async () => ({
+          provider: 'custom',
+          url: `http://127.0.0.1:${sttPort}`,
+          model: 'Systran/faster-whisper-small',
+          apiKey: '',
+          language: '',
+        });
+
+        const stAuto = await app.inject({ method: 'GET', url: '/api/voice/status' });
+        expect(stAuto.json().data.language).toBeUndefined();
+
+        const pcm = Buffer.alloc(640);
+        const inferredRes = await app.inject({
+          method: 'POST',
+          url: '/api/voice/transcribe?sampleRate=16000&langHint=id',
+          headers: { 'content-type': 'application/octet-stream' },
+          payload: pcm,
+        });
+        expect(inferredRes.json()).toEqual({
+          success: true,
+          data: { text: 'selamat pagi', language: 'id', languageSource: 'inferred' },
+        });
+
+        upstreamPayload = { text: 'good morning', language: 'en' };
+        const detectedRes = await app.inject({
+          method: 'POST',
+          url: '/api/voice/transcribe?sampleRate=16000&langHint=id',
+          headers: { 'content-type': 'application/octet-stream' },
+          payload: pcm,
+        });
+        expect(detectedRes.json()).toEqual({
+          success: true,
+          data: { text: 'good morning', language: 'en', languageSource: 'detected' },
+        });
+
+        ctx.getVoiceSttConfig = async () => ({
+          provider: 'custom',
+          url: `http://127.0.0.1:${sttPort}`,
+          model: 'Systran/faster-whisper-small',
+          apiKey: '',
+          language: 'ID',
+        });
+        upstreamPayload = { text: 'halo', language: 'indonesian' };
+        const manualRes = await app.inject({
+          method: 'POST',
+          url: '/api/voice/transcribe?sampleRate=16000',
+          headers: { 'content-type': 'application/octet-stream' },
+          payload: pcm,
+        });
+        expect(manualRes.json()).toEqual({
+          success: true,
+          data: { text: 'halo', language: 'id', languageSource: 'manual' },
+        });
+      } finally {
+        await new Promise<void>((resolve) => sttServer.close(() => resolve()));
+      }
     });
   });
 });

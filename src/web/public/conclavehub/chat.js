@@ -1561,13 +1561,21 @@ function Composer({
   const [showFmt, setShowFmt] = useState(() => lsGet(FMT_BAR_KEY) !== '0');
   const [ctrlEnter, setCtrlEnter] = useState(() => lsGet(CTRL_ENTER_KEY) === '1');
   const [custom, setCustom] = useState('');
-  const [voiceState, setVoiceState] = useState({ recording: false, transcribing: false, detectedLanguage: '' });
+  const [voiceState, setVoiceState] = useState({
+    recording: false,
+    transcribing: false,
+    detectedLanguage: '',
+    languageSource: '',
+  });
   const isDictating = voiceState.recording || voiceState.transcribing;
-  const [voiceFeedback, setVoiceFeedback] = useState(null); // { language }
+  const [voiceFeedback, setVoiceFeedback] = useState(null); // { language, source }
+  const [voiceConfiguredLang, setVoiceConfiguredLang] = useState(undefined);
   const [voiceLangOpen, setVoiceLangOpen] = useState(false);
   const [voiceLangVal, setVoiceLangVal] = useState('');
   const [voiceLangBusy, setVoiceLangBusy] = useState(false);
   const wasDictatingRef = useRef(false);
+  const voiceRangeRef = useRef(null);
+  const voiceHadTextRef = useRef(false);
   const picker = useRef(null);
   const box = useRef(null);
   const formRef = useRef(null);
@@ -1661,21 +1669,27 @@ function Composer({
       setVoiceFeedback(null);
     } else if (wasDictatingRef.current) {
       wasDictatingRef.current = false;
-      if (voiceState.detectedLanguage || box._voiceRange) {
-        setVoiceFeedback({ language: voiceState.detectedLanguage || 'auto' });
+      const hadText = voiceHadTextRef.current;
+      voiceHadTextRef.current = false;
+      if (voiceState.detectedLanguage || hadText) {
+        const lang = voiceState.detectedLanguage || voiceConfiguredLang || 'auto';
+        const source = voiceState.languageSource || (voiceConfiguredLang ? 'manual' : 'auto');
+        setVoiceFeedback({ language: lang, source });
       }
     }
-  }, [isDictating, voiceState.detectedLanguage]);
+  }, [isDictating, voiceState.detectedLanguage, voiceState.languageSource, voiceConfiguredLang]);
   async function saveVoiceLang(e) {
     e.preventDefault();
-    const lang = voiceLangVal.trim();
+    const raw = voiceLangVal.trim().toLowerCase();
+    const normalized = raw === 'auto' ? '' : raw;
     setVoiceLangBusy(true);
     try {
-      const r = await api('api/settings', { method: 'PUT', body: { voiceSttLanguage: lang === 'auto' ? '' : lang } });
+      const r = await api('api/settings', { method: 'PUT', body: { voiceSttLanguage: normalized } });
       if (r.ok) {
+        setVoiceConfiguredLang(normalized);
         setVoiceLangOpen(false);
         setVoiceFeedback(null);
-        setNote(`STT language set to ${lang || 'auto'}.`);
+        setNote(`STT language set to ${normalized || 'auto'}.`);
       } else {
         setErr(errorText(r, 'Could not update STT language.'));
       }
@@ -1888,7 +1902,10 @@ function Composer({
         <span class=${'voice-dot' + (voiceState.transcribing ? ' busy' : '')} aria-hidden="true"></span>
         <span>${voiceState.transcribing ? 'Transcribing…' : 'Listening…'}</span>
         ${voiceState.detectedLanguage &&
-        html`<span class="voice-lang-tag">Detected: <strong>${voiceState.detectedLanguage}</strong></span>
+        html`<span class="voice-lang-tag"
+            >${voiceState.languageSource === 'manual' ? 'Language' : 'Detected'}:
+            <strong>${voiceState.detectedLanguage}</strong></span
+          >
           <button
             type="button"
             class="linkish small"
@@ -1904,7 +1921,8 @@ function Composer({
       voiceFeedback &&
       html`<div class="voice-feedback-bar" role="status">
         <span class="voice-feedback-label">
-          Detected: <strong>${voiceFeedback.language}</strong> · Right language?
+          ${voiceFeedback.source === 'manual' ? 'Language' : 'Detected'}:
+          <strong>${voiceFeedback.language}</strong> · Right language?
         </span>
         <span class="voice-feedback-actions">
           <button
@@ -2143,25 +2161,24 @@ function Composer({
         ${left <= 1000 &&
         html`<span class=${'chars-left' + (left < 100 ? ' low' : '')} aria-live="polite">${left} left</span>`}
         <${VoiceDictationButton}
+          configuredLanguage=${voiceConfiguredLang}
           onLiveState=${setVoiceState}
           onLiveStart=${() => {
             const el = box.current;
             const start = el?.selectionStart ?? text.length;
             const end = el?.selectionEnd ?? start;
-            box._voiceRange = { start, end, needsSpace: start > 0 && !/\s$/.test(text.slice(0, start)) };
+            voiceHadTextRef.current = false;
+            voiceRangeRef.current = { start, end, needsSpace: start > 0 && !/\s$/.test(text.slice(0, start)) };
           }}
           onLiveText=${(fullLive) => {
+            const r = voiceRangeRef.current;
+            if (!r) return;
+            voiceHadTextRef.current = true;
             setText((prev) => {
-              const r = box._voiceRange || {
-                start: prev.length,
-                end: prev.length,
-                needsSpace: prev.length > 0 && !/\s$/.test(prev),
-              };
               const inserted = (r.needsSpace ? ' ' : '') + fullLive;
               const next = prev.slice(0, r.start) + inserted + prev.slice(r.end);
               const sel = r.start + inserted.length;
               r.end = sel;
-              box._voiceRange = r;
               requestAnimationFrame(() => {
                 box.current?.focus();
                 box.current?.setSelectionRange(sel, sel);
@@ -2169,6 +2186,9 @@ function Composer({
               });
               return next;
             });
+          }}
+          onLiveEnd=${() => {
+            voiceRangeRef.current = null;
           }}
           onTranscript=${(spoken) => {
             const el = box.current;

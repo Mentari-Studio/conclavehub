@@ -42,6 +42,8 @@ export interface VoiceStatus {
   available: boolean;
   provider?: 'claude' | 'custom';
   reason?: VoiceUnavailableReason;
+  /** Configured STT language code (omitted when set to auto-detect). */
+  language?: string;
   /** Display-only ('max', 'pro'); present when the credential store reported one. */
   subscriptionType?: string;
   expiresAt?: number;
@@ -161,7 +163,12 @@ export async function resolveVoiceStatus(enabled: boolean, customStt?: VoiceSttC
     if (!ok) {
       return { available: false, provider: 'custom', reason: 'unreachable' };
     }
-    return { available: true, provider: 'custom' };
+    const configuredLang = customStt.language?.trim().toLowerCase() || '';
+    return {
+      available: true,
+      provider: 'custom',
+      ...(configuredLang && configuredLang !== 'auto' ? { language: configuredLang } : {}),
+    };
   }
   if (!enabled) return { available: false, provider: 'claude', reason: 'disabled' };
   const creds = await readClaudeOAuthCredentials();
@@ -273,11 +280,14 @@ export function registerVoiceRoutes(app: FastifyInstance, ctx: ConfigPort, getHo
       if (reqPrompt) {
         form.append('prompt', reqPrompt.slice(-400));
       }
+      const normReqLang = reqLanguage.trim().toLowerCase();
+      const normCfgLang = stt?.language?.trim().toLowerCase() || '';
+      const normHint = langHint.trim().toLowerCase();
       const explicitLang =
-        (reqLanguage && reqLanguage !== 'auto' ? reqLanguage : '') ||
-        (stt?.language && stt.language !== 'auto' ? stt.language : '');
+        (normReqLang && normReqLang !== 'auto' ? normReqLang : '') ||
+        (normCfgLang && normCfgLang !== 'auto' ? normCfgLang : '');
       const cfLang = inferLanguageFromCountryHeader(req.headers['cf-ipcountry']);
-      const language = explicitLang || cfLang || (langHint && langHint !== 'auto' ? langHint : '');
+      const language = explicitLang || cfLang || (normHint && normHint !== 'auto' ? normHint : '');
       if (language) {
         form.append('language', language);
       }
@@ -332,11 +342,15 @@ export function registerVoiceRoutes(app: FastifyInstance, ctx: ConfigPort, getHo
           : typeof json.text === 'string'
             ? json.text.trim()
             : '';
+        const upstreamLang = typeof json.language === 'string' ? json.language.trim() : '';
+        const resolvedLanguage = explicitLang || upstreamLang || language;
+        const languageSource = explicitLang ? 'manual' : upstreamLang ? 'detected' : language ? 'inferred' : undefined;
         return {
           success: true,
           data: {
             text,
-            ...(typeof json.language === 'string' && json.language.trim() ? { language: json.language.trim() } : {}),
+            ...(resolvedLanguage ? { language: resolvedLanguage } : {}),
+            ...(languageSource ? { languageSource } : {}),
             ...(words.length > 0 ? { words } : {}),
           },
         };
