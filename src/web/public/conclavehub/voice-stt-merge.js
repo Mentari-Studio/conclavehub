@@ -57,6 +57,7 @@ export function stepLocalAgreement(state, result, bufSec, isFinal = false, maxBu
     return {
       confirmedDelta: newlyConfirmed.join(' '),
       tentative: '',
+      fullText: state.confirmedBeforeAnchor.join(' '),
       trimSec: bufSec,
       prompt: state.confirmedBeforeAnchor.slice(-30).join(' '),
     };
@@ -70,6 +71,7 @@ export function stepLocalAgreement(state, result, bufSec, isFinal = false, maxBu
   }
 
   const tentativeWords = currWords.slice(state.confirmedInBuf);
+  const fullText = [...state.confirmedBeforeAnchor, ...currWords].join(' ');
   state.prevWords = currWords;
 
   let trimSec = 0;
@@ -92,6 +94,7 @@ export function stepLocalAgreement(state, result, bufSec, isFinal = false, maxBu
   return {
     confirmedDelta: newlyConfirmed.join(' '),
     tentative: tentativeWords.join(' '),
+    fullText,
     trimSec,
     prompt: state.confirmedBeforeAnchor.slice(-30).join(' '),
   };

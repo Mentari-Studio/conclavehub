@@ -4105,11 +4105,10 @@ function chunkRms(int16) {
   return Math.sqrt(sum / Math.max(1, int16.length));
 }
 
-export function VoiceDictationButton({ onTranscript }) {
+export function VoiceDictationButton({ onTranscript, onLiveStart, onLiveText }) {
   const [status] = useFetch('api/voice/status');
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
-  const [interim, setInterim] = useState('');
   const stateRef = useRef({ ws: null, stream: null, ctx: null, proc: null, recog: null, flushTail: null });
 
   const stopAudioCapture = () => {
@@ -4131,7 +4130,6 @@ export function VoiceDictationButton({ onTranscript }) {
 
   const stop = () => {
     stopAudioCapture();
-    setInterim('');
   };
 
   useEffect(() => stop, []);
@@ -4145,7 +4143,6 @@ export function VoiceDictationButton({ onTranscript }) {
     if (recording) {
       const flushTail = stopAudioCapture();
       if (typeof flushTail === 'function') await flushTail();
-      setInterim('');
       return;
     }
     if (!useServerStt && SpeechRec) {
@@ -4187,6 +4184,7 @@ export function VoiceDictationButton({ onTranscript }) {
         let stopped = false;
         let prompt = '';
         const agreement = createLocalAgreementState();
+        onLiveStart?.();
 
         const runStep = async (isFinal) => {
           if (inFlight || buf.length === 0) return;
@@ -4222,8 +4220,11 @@ export function VoiceDictationButton({ onTranscript }) {
                 CUSTOM_STT_MAX_BUF_SEC
               );
               prompt = step.prompt;
-              if (step.confirmedDelta) onTranscript?.(step.confirmedDelta);
-              setInterim(isFinal ? '' : step.tentative);
+              if (onLiveText) {
+                if (step.fullText) onLiveText(step.fullText);
+              } else if (step.confirmedDelta) {
+                onTranscript?.(step.confirmedDelta);
+              }
               if (step.trimSec > 0) {
                 const trimSamples = Math.min(sendLen, Math.floor(step.trimSec * CUSTOM_STT_SAMPLE_RATE));
                 if (trimSamples > 0 && trimSamples <= buf.length) {
@@ -4316,35 +4317,29 @@ export function VoiceDictationButton({ onTranscript }) {
     }
   };
 
-  return html`<span class="row-xs" style="display:inline-flex;align-items:center;gap:6px">
-    <button
-      type="button"
-      class=${'icon-btn' + (recording ? ' on' : '')}
-      disabled=${transcribing && !recording}
-      aria-pressed=${recording}
-      aria-label=${transcribing && !recording
-        ? 'Transcribing audio'
-        : recording
-          ? 'Stop voice dictation'
-          : 'Voice dictation'}
-      title=${transcribing && !recording
-        ? 'Transcribing audio…'
-        : recording
-          ? 'Stop voice dictation'
-          : isCustomStt
-            ? 'Voice dictation (Custom STT — live)'
-            : useServerStt
-              ? 'Voice dictation (Claude STT)'
-              : 'Voice dictation (Browser Speech)'}
-      onClick=${toggle}
-    >
-      ${transcribing && !recording ? '⏳' : recording ? '⏹' : '🎤'}
-    </button>
-    ${interim &&
-    html`<span class="meta" style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
-      >${interim}</span
-    >`}
-  </span>`;
+  return html`<button
+    type="button"
+    class=${'icon-btn' + (recording ? ' on' : '')}
+    disabled=${transcribing && !recording}
+    aria-pressed=${recording}
+    aria-label=${transcribing && !recording
+      ? 'Transcribing audio'
+      : recording
+        ? 'Stop voice dictation'
+        : 'Voice dictation'}
+    title=${transcribing && !recording
+      ? 'Transcribing audio…'
+      : recording
+        ? 'Stop voice dictation'
+        : isCustomStt
+          ? 'Voice dictation (Custom STT — live)'
+          : useServerStt
+            ? 'Voice dictation (Claude STT)'
+            : 'Voice dictation (Browser Speech)'}
+    onClick=${toggle}
+  >
+    ${transcribing && !recording ? '⏳' : recording ? '⏹' : '🎤'}
+  </button>`;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

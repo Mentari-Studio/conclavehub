@@ -1927,6 +1927,23 @@ function Composer({
           <${Icon} d=${CICON.format} size=${18} />
         </button>
         <${VoiceDictationButton}
+          onLiveStart=${() => {
+            const el = box.current;
+            const start = el?.selectionStart ?? text.length;
+            const end = el?.selectionEnd ?? start;
+            box._voiceRange = { start, end, needsSpace: start > 0 && !/\s$/.test(text.slice(0, start)) };
+          }}
+          onLiveText=${(fullLive) => {
+            const r = box._voiceRange || {
+              start: text.length,
+              end: text.length,
+              needsSpace: text.length > 0 && !/\s$/.test(text),
+            };
+            const inserted = (r.needsSpace ? ' ' : '') + fullLive;
+            insertAt(r.start, r.end, inserted);
+            r.end = r.start + inserted.length;
+            box._voiceRange = r;
+          }}
           onTranscript=${(spoken) => {
             const el = box.current;
             const pos = el?.selectionStart ?? text.length;
