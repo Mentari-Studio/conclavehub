@@ -2,9 +2,9 @@
  * @fileoverview Read My Mind predictor: one-shot `claude -p` over the
  * assembled prediction context (docs/readmymind-plan.md).
  *
- * Reuses the AiCheckerBase spawn mechanics (prompt file to dodge E2BIG, a
- * throwaway detached tmux session, done-marker polling, timeout, shell-safety
- * validation) but stays standalone: the base class is verdict-shaped
+ * Shares the AiCheckerBase spawn mechanics (claude-print-runner: plain child
+ * process, prompt on stdin to dodge E2BIG, timeout, model-name validation)
+ * but stays standalone: the base class is verdict-shaped
  * (positive/negative/cooldown) and prediction is freeform JSON, so subclassing
  * would abuse `reasoning` as a payload.
  *
@@ -19,13 +19,9 @@
  * stub `predict` without spawning anything.
  */
 
-import { execSync, spawn as childSpawn } from 'node:child_process';
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { z } from 'zod';
-import { isValidModelName, isValidMuxName } from './ai-checker-base.js';
-import { getAugmentedPath } from './utils/index.js';
+import { isValidModelName } from './ai-checker-base.js';
+import { runClaudePrint, type ClaudePrintRun } from './claude-print-runner.js';
 import { getErrorMessage } from './types.js';
 
 // ========== Contract ==========
@@ -50,8 +46,6 @@ export const READMYMIND_TIMEOUT_MS = 90_000;
 
 const MAX_SUGGESTION_CHARS = 1_000;
 const MAX_WHY_CHARS = 300;
-const DONE_MARKER = '__RMM_DONE__';
-const POLL_INTERVAL_MS = 500;
 
 /** Lenient on extra keys (zod strips unknowns), strict on shape. */
 const SuggestionsSchema = z.object({
@@ -111,10 +105,10 @@ export function parsePredictionOutput(raw: string): ReadMyMindSuggestion[] {
   return suggestions;
 }
 
-// ========== Spawn/poll runner ==========
+// ========== Spawn runner ==========
 
 export interface PredictOptions {
-  /** ConclaveHub session id; only its first 8 chars name the throwaway tmux session. */
+  /** ConclaveHub session id (kept for callers and logs; the runner needs no name). */
   sessionId: string;
   /** The assembled context prompt (readmymind-context.ts). */
   prompt: string;
@@ -124,117 +118,50 @@ export interface PredictOptions {
 }
 
 async function runPrediction(options: PredictOptions): Promise<PredictionResult> {
-  const { sessionId, prompt, model } = options;
+  const { prompt, model } = options;
   const timeoutMs = options.timeoutMs ?? READMYMIND_TIMEOUT_MS;
 
   if (!isValidModelName(model)) {
     throw new Error(`Invalid model name: ${String(model).substring(0, 50)}`);
   }
 
-  const shortId = sessionId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 8) || 'rmm';
-  const timestamp = Date.now();
-  const outFile = join(tmpdir(), `conclavehub-rmm-${shortId}-${timestamp}.txt`);
-  const stderrFile = join(tmpdir(), `conclavehub-rmm-stderr-${shortId}-${timestamp}.txt`);
-  const promptFile = join(tmpdir(), `conclavehub-rmm-prompt-${shortId}-${timestamp}.txt`);
-  const muxName = `conclavehub-rmm-${shortId}`;
-  if (!isValidMuxName(muxName)) {
-    throw new Error(`Invalid mux name generated: ${muxName.substring(0, 50)}`);
-  }
-
-  writeFileSync(outFile, '');
-  writeFileSync(stderrFile, '');
-  // Prompt via file + stdin: ~30 KB exceeds argv comfort (E2BIG).
-  writeFileSync(promptFile, prompt, { mode: 0o600 });
-
-  const modelArg = `--model "${model.replace(/"/g, '\\"')}"`;
-  const claudeCmd = `cat "${promptFile}" | claude -p ${modelArg} --output-format text`;
-  const fullCmd = `export PATH="${getAugmentedPath()}"; ${claudeCmd} > "${outFile}" 2> "${stderrFile}"; echo "${DONE_MARKER}" >> "${outFile}"; rm -f "${promptFile}"`;
-
   const startTime = Date.now();
-  let pollTimer: NodeJS.Timeout | null = null;
-  let timeoutTimer: NodeJS.Timeout | null = null;
-
-  const cleanup = (): void => {
-    if (pollTimer) clearInterval(pollTimer);
-    if (timeoutTimer) clearTimeout(timeoutTimer);
-    pollTimer = null;
-    timeoutTimer = null;
-    try {
-      execSync(`tmux kill-session -t "${muxName}" 2>/dev/null`, { timeout: 2000 });
-    } catch {
-      // Session already gone.
-    }
-    for (const file of [outFile, stderrFile, promptFile]) {
-      try {
-        if (existsSync(file)) unlinkSync(file);
-      } catch {
-        // Best-effort cleanup.
-      }
-    }
-  };
-
+  let run: ClaudePrintRun;
   try {
-    try {
-      execSync(`tmux kill-session -t "${muxName}" 2>/dev/null`, { timeout: 3000 });
-    } catch {
-      // No leftover session: fine.
-    }
-    const muxProcess = childSpawn('tmux', ['new-session', '-d', '-s', muxName, 'bash', '-c', fullCmd], {
-      detached: true,
-      stdio: 'ignore',
-    });
-    muxProcess.unref();
+    run = runClaudePrint({ prompt, model });
   } catch (err) {
-    cleanup();
-    throw new Error(`Failed to spawn prediction tmux session: ${getErrorMessage(err)}`);
+    throw new Error(`Failed to spawn prediction process: ${getErrorMessage(err)}`);
   }
 
   return new Promise<PredictionResult>((resolve, reject) => {
     let settled = false;
 
-    pollTimer = setInterval(() => {
-      if (settled) return;
-      try {
-        if (!existsSync(outFile)) return;
-        const content = readFileSync(outFile, 'utf-8');
-        if (!content.includes(DONE_MARKER)) return;
-        settled = true;
-        const durationMs = Date.now() - startTime;
-        const output = content.replace(DONE_MARKER, '').trim();
-        if (!output) {
-          const stderr = readStderr(stderrFile);
-          cleanup();
-          reject(new Error(`Predictor produced no output${stderr ? `: ${stderr}` : ''}`));
-          return;
-        }
-        try {
-          const suggestions = parsePredictionOutput(output);
-          cleanup();
-          resolve({ suggestions, durationMs });
-        } catch (err) {
-          cleanup();
-          reject(err instanceof Error ? err : new Error(getErrorMessage(err)));
-        }
-      } catch {
-        // Output file mid-write or already removed: keep polling.
-      }
-    }, POLL_INTERVAL_MS);
-
-    timeoutTimer = setTimeout(() => {
+    const timeoutTimer = setTimeout(() => {
       if (settled) return;
       settled = true;
-      cleanup();
+      run.kill();
       reject(new Error(`Prediction timed out after ${timeoutMs}ms`));
     }, timeoutMs);
-  });
-}
 
-function readStderr(stderrFile: string): string {
-  try {
-    return existsSync(stderrFile) ? readFileSync(stderrFile, 'utf-8').trim().substring(0, 200) : '';
-  } catch {
-    return '';
-  }
+    void run.result.then(({ stdout, stderr: stderrRaw }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeoutTimer);
+      const durationMs = Date.now() - startTime;
+      const output = stdout.trim();
+      if (!output) {
+        const stderr = stderrRaw.trim().substring(0, 200);
+        reject(new Error(`Predictor produced no output${stderr ? `: ${stderr}` : ''}`));
+        return;
+      }
+      try {
+        const suggestions = parsePredictionOutput(output);
+        resolve({ suggestions, durationMs });
+      } catch (err) {
+        reject(err instanceof Error ? err : new Error(getErrorMessage(err)));
+      }
+    });
+  });
 }
 
 /**

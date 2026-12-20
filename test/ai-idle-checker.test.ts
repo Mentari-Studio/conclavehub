@@ -1,32 +1,32 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { AiIdleChecker, AiCheckVerdict } from '../src/ai-idle-checker.js';
+import { AiIdleChecker } from '../src/ai-idle-checker.js';
+import type { ClaudePrintOutput } from '../src/claude-print-runner.js';
 
-// Mock child_process
-vi.mock('node:child_process', () => ({
-  execSync: vi.fn(),
-  spawn: vi.fn(() => ({
-    unref: vi.fn(),
-    pid: 12345,
-    on: vi.fn(),
-  })),
+vi.mock('../src/claude-print-runner.js', () => ({
+  runClaudePrint: vi.fn(),
 }));
 
-// Mock fs
-vi.mock('node:fs', () => ({
-  existsSync: vi.fn(() => true),
-  readFileSync: vi.fn(() => ''),
-  unlinkSync: vi.fn(),
-  writeFileSync: vi.fn(),
-}));
+import { runClaudePrint } from '../src/claude-print-runner.js';
 
-import { execSync, spawn } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+const mockedRunClaudePrint = vi.mocked(runClaudePrint);
 
-const mockedExecSync = vi.mocked(execSync);
-const mockedSpawn = vi.mocked(spawn);
-const mockedExistsSync = vi.mocked(existsSync);
-const mockedReadFileSync = vi.mocked(readFileSync);
-const mockedWriteFileSync = vi.mocked(writeFileSync);
+function mockCompletedRun(stdout: string, stderr = '') {
+  const kill = vi.fn();
+  mockedRunClaudePrint.mockReturnValueOnce({
+    result: Promise.resolve({ stdout, stderr }),
+    kill,
+  });
+  return { kill };
+}
+
+function mockPendingRun() {
+  const kill = vi.fn();
+  mockedRunClaudePrint.mockReturnValueOnce({
+    result: new Promise<ClaudePrintOutput>(() => {}),
+    kill,
+  });
+  return { kill };
+}
 
 describe('AiIdleChecker', () => {
   let checker: AiIdleChecker;
@@ -70,166 +70,95 @@ describe('AiIdleChecker', () => {
 
   describe('Output Parsing', () => {
     it('should parse IDLE verdict', async () => {
-      // Set up mock to return IDLE result after polling
-      mockedReadFileSync
-        .mockReturnValueOnce('') // writeFileSync creates empty file
-        .mockReturnValueOnce('IDLE\nSession shows completion message and prompt.\n__AICHECK_DONE__');
+      mockCompletedRun('IDLE\nSession shows completion message and prompt.');
 
-      const checkPromise = checker.check('some terminal output');
-
-      // First poll - empty
-      await vi.advanceTimersByTimeAsync(500);
-      // Second poll - has result
-      await vi.advanceTimersByTimeAsync(500);
-
-      const result = await checkPromise;
+      const result = await checker.check('some terminal output');
       expect(result.verdict).toBe('IDLE');
       expect(result.reasoning).toContain('completion message');
     });
 
     it('should parse WORKING verdict', async () => {
-      mockedReadFileSync
-        .mockReturnValueOnce('')
-        .mockReturnValueOnce('WORKING\nSpinner characters detected, still processing.\n__AICHECK_DONE__');
+      mockCompletedRun('WORKING\nSpinner characters detected, still processing.');
 
-      const checkPromise = checker.check('some terminal output');
-      await vi.advanceTimersByTimeAsync(500);
-      await vi.advanceTimersByTimeAsync(500);
-
-      const result = await checkPromise;
+      const result = await checker.check('some terminal output');
       expect(result.verdict).toBe('WORKING');
       expect(result.reasoning).toContain('Spinner');
     });
 
     it('should handle lowercase verdict', async () => {
-      mockedReadFileSync.mockReturnValueOnce('').mockReturnValueOnce('idle\nDone.\n__AICHECK_DONE__');
+      mockCompletedRun('idle\nDone.');
 
-      const checkPromise = checker.check('output');
-      await vi.advanceTimersByTimeAsync(500);
-      await vi.advanceTimersByTimeAsync(500);
-
-      const result = await checkPromise;
+      const result = await checker.check('output');
       expect(result.verdict).toBe('IDLE');
     });
 
     it('should return ERROR for unparseable output', async () => {
-      mockedReadFileSync
-        .mockReturnValueOnce('')
-        .mockReturnValueOnce('Something unexpected happened.\n__AICHECK_DONE__');
+      mockCompletedRun('Something unexpected happened.');
 
-      const checkPromise = checker.check('output');
-      await vi.advanceTimersByTimeAsync(500);
-      await vi.advanceTimersByTimeAsync(500);
-
-      const result = await checkPromise;
+      const result = await checker.check('output');
       expect(result.verdict).toBe('ERROR');
       expect(result.reasoning).toContain('Could not parse');
     });
 
     it('should return ERROR for empty output', async () => {
-      mockedReadFileSync.mockReturnValueOnce('').mockReturnValueOnce('__AICHECK_DONE__');
+      mockCompletedRun('');
 
-      const checkPromise = checker.check('output');
-      await vi.advanceTimersByTimeAsync(500);
-      await vi.advanceTimersByTimeAsync(500);
-
-      const result = await checkPromise;
+      const result = await checker.check('output');
       expect(result.verdict).toBe('ERROR');
       expect(result.reasoning).toContain('Empty output');
     });
   });
 
-  describe('Tmux Spawn', () => {
-    it('should spawn a tmux session for the check', async () => {
-      mockedReadFileSync.mockReturnValue('IDLE\n__AICHECK_DONE__');
+  describe('Child Process Spawn', () => {
+    it('should run claude -p with configured model and prompt', async () => {
+      mockCompletedRun('IDLE\nReady.');
 
-      const checkPromise = checker.check('terminal output');
-      await vi.advanceTimersByTimeAsync(500);
-      await checkPromise;
+      await checker.check('terminal output');
 
-      // Verify tmux was spawned with correct args
-      expect(mockedSpawn).toHaveBeenCalledWith(
-        'tmux',
-        expect.arrayContaining(['new-session', '-d', '-s', expect.stringContaining('conclavehub-aicheck-')]),
-        expect.objectContaining({ detached: true, stdio: 'ignore' })
-      );
-    });
-
-    it('should kill existing tmux session with same name before spawning', async () => {
-      mockedReadFileSync.mockReturnValue('IDLE\n__AICHECK_DONE__');
-
-      const checkPromise = checker.check('output');
-      await vi.advanceTimersByTimeAsync(500);
-      await checkPromise;
-
-      // First call should try to kill existing session
-      expect(mockedExecSync).toHaveBeenCalledWith(
-        expect.stringContaining('tmux kill-session -t "conclavehub-aicheck-'),
-        expect.any(Object)
-      );
-    });
-
-    it('should create temp file for output capture', async () => {
-      mockedReadFileSync.mockReturnValue('IDLE\n__AICHECK_DONE__');
-
-      const checkPromise = checker.check('output');
-      await vi.advanceTimersByTimeAsync(500);
-      await checkPromise;
-
-      expect(mockedWriteFileSync).toHaveBeenCalledWith(expect.stringContaining('conclavehub-aicheck-'), '');
+      expect(mockedRunClaudePrint).toHaveBeenCalledWith({
+        model: checker.getConfig().model,
+        prompt: expect.stringContaining('terminal output'),
+      });
     });
 
     it('should keep Claude stderr separate from verdict output', async () => {
-      mockedReadFileSync.mockReturnValue('IDLE\n__AICHECK_DONE__');
+      mockCompletedRun('IDLE\nDone.', 'noisy warning on stderr');
 
-      const checkPromise = checker.check('output');
-      await vi.advanceTimersByTimeAsync(500);
-      await checkPromise;
-
-      const spawnArgs = mockedSpawn.mock.calls[0]?.[1];
-      const command = spawnArgs?.[spawnArgs.length - 1];
-      expect(command).toEqual(expect.any(String));
-      expect(command).toContain(' 2> "');
-      expect(command).not.toContain('2>&1');
+      const result = await checker.check('output');
+      expect(result.verdict).toBe('IDLE');
+      expect(result.reasoning).toBe('Done.');
     });
 
     it('should include Claude stderr when no verdict is produced', async () => {
-      mockedReadFileSync.mockImplementation((path) =>
-        String(path).includes('-stderr-') ? 'Claude CLI failed to load settings' : '__AICHECK_DONE__'
-      );
+      mockCompletedRun('', 'Claude CLI failed to load settings');
 
-      const checkPromise = checker.check('output');
-      await vi.advanceTimersByTimeAsync(500);
-
-      const result = await checkPromise;
+      const result = await checker.check('output');
       expect(result.verdict).toBe('ERROR');
       expect(result.reasoning).toContain('Claude CLI failed to load settings');
     });
   });
 
   describe('Timeout', () => {
-    it('should timeout after checkTimeoutMs', async () => {
-      // Never return a result
-      mockedReadFileSync.mockReturnValue('');
+    it('should timeout after checkTimeoutMs and kill the child run', async () => {
+      const { kill } = mockPendingRun();
 
       const checkPromise = checker.check('output');
 
-      // Advance past timeout
       await vi.advanceTimersByTimeAsync(5100);
 
       const result = await checkPromise;
       expect(result.verdict).toBe('ERROR');
       expect(result.reasoning).toContain('timed out');
+      expect(kill).toHaveBeenCalledTimes(1);
     });
   });
 
   describe('Cancellation', () => {
     it('should cancel an in-progress check', async () => {
-      mockedReadFileSync.mockReturnValue(''); // Never complete
+      mockPendingRun();
 
       const checkPromise = checker.check('output');
 
-      // Cancel immediately - the resolve callback will be called synchronously
       checker.cancel();
       expect(checker.status).toBe('ready');
 
@@ -238,35 +167,28 @@ describe('AiIdleChecker', () => {
       expect(result.reasoning).toBe('Cancelled');
     });
 
-    it('should clean up tmux session on cancel', async () => {
-      mockedReadFileSync.mockReturnValue('');
+    it('should kill the child run on cancel', async () => {
+      const { kill } = mockPendingRun();
 
       const checkPromise = checker.check('output');
 
       checker.cancel();
       await checkPromise;
 
-      // Should have tried to kill the tmux session (initial kill + cleanup kill)
-      const killCalls = mockedExecSync.mock.calls.filter(
-        (call) => typeof call[0] === 'string' && call[0].includes('kill-session')
-      );
-      expect(killCalls.length).toBeGreaterThan(0);
+      expect(kill).toHaveBeenCalledTimes(1);
     });
 
     it('should be a no-op if not checking', () => {
-      checker.cancel(); // Should not throw
+      checker.cancel();
       expect(checker.status).toBe('ready');
     });
   });
 
   describe('Cooldown', () => {
     it('should start cooldown after WORKING verdict', async () => {
-      mockedReadFileSync.mockReturnValueOnce('').mockReturnValueOnce('WORKING\nStill processing.\n__AICHECK_DONE__');
+      mockCompletedRun('WORKING\nStill processing.');
 
-      const checkPromise = checker.check('output');
-      await vi.advanceTimersByTimeAsync(500);
-      await vi.advanceTimersByTimeAsync(500);
-      await checkPromise;
+      await checker.check('output');
 
       expect(checker.status).toBe('cooldown');
       expect(checker.isOnCooldown()).toBe(true);
@@ -274,15 +196,11 @@ describe('AiIdleChecker', () => {
     });
 
     it('should return to ready after cooldown expires', async () => {
-      mockedReadFileSync.mockReturnValueOnce('').mockReturnValueOnce('WORKING\nBusy.\n__AICHECK_DONE__');
+      mockCompletedRun('WORKING\nBusy.');
 
-      const checkPromise = checker.check('output');
-      await vi.advanceTimersByTimeAsync(1000);
-      await checkPromise;
-
+      await checker.check('output');
       expect(checker.status).toBe('cooldown');
 
-      // Advance past cooldown
       await vi.advanceTimersByTimeAsync(3100);
 
       expect(checker.status).toBe('ready');
@@ -290,13 +208,10 @@ describe('AiIdleChecker', () => {
     });
 
     it('should not start new check during cooldown', async () => {
-      mockedReadFileSync.mockReturnValueOnce('').mockReturnValueOnce('WORKING\nBusy.\n__AICHECK_DONE__');
+      mockCompletedRun('WORKING\nBusy.');
 
-      const firstCheck = checker.check('output');
-      await vi.advanceTimersByTimeAsync(1000);
-      await firstCheck;
+      await checker.check('output');
 
-      // Try to check during cooldown
       const result = await checker.check('output');
       expect(result.verdict).toBe('ERROR');
       expect(result.reasoning).toBe('On cooldown');
@@ -305,31 +220,20 @@ describe('AiIdleChecker', () => {
 
   describe('Error Handling', () => {
     it('should start error cooldown after parse error', async () => {
-      mockedReadFileSync.mockReturnValueOnce('').mockReturnValueOnce('garbage output\n__AICHECK_DONE__');
+      mockCompletedRun('garbage output');
 
-      const checkPromise = checker.check('output');
-      await vi.advanceTimersByTimeAsync(1000);
-      await checkPromise;
+      await checker.check('output');
 
       expect(checker.status).toBe('cooldown');
       expect(checker.getState().consecutiveErrors).toBe(1);
     });
 
     it('should disable after maxConsecutiveErrors', async () => {
-      // With P1-005 exponential backoff, cooldowns increase:
-      // Error 1: 1000ms * 2^0 = 1000ms
-      // Error 2: 1000ms * 2^1 = 2000ms
-      // Error 3: disabled (no cooldown)
-      const cooldowns = [1100, 2100]; // Wait slightly longer than each cooldown
+      const cooldowns = [1100, 2100];
 
       for (let i = 0; i < 3; i++) {
-        mockedReadFileSync.mockReturnValueOnce('').mockReturnValueOnce('garbage\n__AICHECK_DONE__');
-
-        const checkPromise = checker.check('output');
-        await vi.advanceTimersByTimeAsync(1000);
-        await checkPromise;
-
-        // Clear cooldown for next check (except after the last one which disables)
+        mockCompletedRun('garbage');
+        await checker.check('output');
         if (i < 2) {
           await vi.advanceTimersByTimeAsync(cooldowns[i]);
         }
@@ -340,21 +244,14 @@ describe('AiIdleChecker', () => {
     });
 
     it('should reset error counter on successful check', async () => {
-      // First check: error
-      mockedReadFileSync.mockReturnValueOnce('').mockReturnValueOnce('garbage\n__AICHECK_DONE__');
-      const firstCheck = checker.check('output');
-      await vi.advanceTimersByTimeAsync(1000);
-      await firstCheck;
+      mockCompletedRun('garbage');
+      await checker.check('output');
       expect(checker.getState().consecutiveErrors).toBe(1);
 
-      // Wait for cooldown
       await vi.advanceTimersByTimeAsync(1100);
 
-      // Second check: success
-      mockedReadFileSync.mockReturnValueOnce('').mockReturnValueOnce('IDLE\nDone.\n__AICHECK_DONE__');
-      const secondCheck = checker.check('output');
-      await vi.advanceTimersByTimeAsync(1000);
-      await secondCheck;
+      mockCompletedRun('IDLE\nDone.');
+      await checker.check('output');
 
       expect(checker.getState().consecutiveErrors).toBe(0);
     });
@@ -370,28 +267,25 @@ describe('AiIdleChecker', () => {
 
   describe('Buffer Handling', () => {
     it('should strip ANSI codes from terminal buffer', async () => {
-      mockedReadFileSync.mockReturnValueOnce('').mockReturnValueOnce('IDLE\n__AICHECK_DONE__');
+      mockCompletedRun('IDLE');
 
       const ansiBuffer = '\x1b[1mBold\x1b[0m \x1b[32mGreen\x1b[0m text';
-      const checkPromise = checker.check(ansiBuffer);
-      await vi.advanceTimersByTimeAsync(1000);
-      await checkPromise;
+      await checker.check(ansiBuffer);
 
-      // Verify the spawn command was called (which means the prompt was built)
-      expect(mockedSpawn).toHaveBeenCalled();
+      const prompt = mockedRunClaudePrint.mock.calls[0]?.[0].prompt ?? '';
+      expect(prompt).toContain('Bold Green text');
+      expect(prompt).not.toContain('\x1b[');
     });
 
     it('should trim buffer to maxContextChars', async () => {
-      mockedReadFileSync.mockReturnValueOnce('').mockReturnValueOnce('IDLE\n__AICHECK_DONE__');
+      mockCompletedRun('IDLE');
 
-      // Create buffer longer than maxContextChars (1000)
       const longBuffer = 'x'.repeat(2000);
-      const checkPromise = checker.check(longBuffer);
-      await vi.advanceTimersByTimeAsync(1000);
-      await checkPromise;
+      await checker.check(longBuffer);
 
-      // The check should complete successfully (trimming happened internally)
-      expect(mockedSpawn).toHaveBeenCalled();
+      const prompt = mockedRunClaudePrint.mock.calls[0]?.[0].prompt ?? '';
+      expect(prompt).toContain('x'.repeat(1000));
+      expect(prompt).not.toContain('x'.repeat(1001));
     });
   });
 
@@ -417,16 +311,11 @@ describe('AiIdleChecker', () => {
 
   describe('Reset', () => {
     it('should clear all state on reset', async () => {
-      // Trigger a WORKING verdict to set state
-      mockedReadFileSync.mockReturnValueOnce('').mockReturnValueOnce('WORKING\nBusy.\n__AICHECK_DONE__');
+      mockCompletedRun('WORKING\nBusy.');
 
-      const checkPromise = checker.check('output');
-      await vi.advanceTimersByTimeAsync(1000);
-      await checkPromise;
-
+      await checker.check('output');
       expect(checker.status).toBe('cooldown');
 
-      // Reset
       checker.reset();
 
       expect(checker.status).toBe('ready');
@@ -442,11 +331,8 @@ describe('AiIdleChecker', () => {
       const handler = vi.fn();
       checker.on('checkStarted', handler);
 
-      mockedReadFileSync.mockReturnValue('IDLE\n__AICHECK_DONE__');
-
-      const checkPromise = checker.check('output');
-      await vi.advanceTimersByTimeAsync(500);
-      await checkPromise;
+      mockCompletedRun('IDLE');
+      await checker.check('output');
 
       expect(handler).toHaveBeenCalled();
     });
@@ -455,11 +341,8 @@ describe('AiIdleChecker', () => {
       const handler = vi.fn();
       checker.on('checkCompleted', handler);
 
-      mockedReadFileSync.mockReturnValueOnce('').mockReturnValueOnce('IDLE\nAll done.\n__AICHECK_DONE__');
-
-      const checkPromise = checker.check('output');
-      await vi.advanceTimersByTimeAsync(1000);
-      await checkPromise;
+      mockCompletedRun('IDLE\nAll done.');
+      await checker.check('output');
 
       expect(handler).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -472,11 +355,8 @@ describe('AiIdleChecker', () => {
       const handler = vi.fn();
       checker.on('cooldownStarted', handler);
 
-      mockedReadFileSync.mockReturnValueOnce('').mockReturnValueOnce('WORKING\nBusy.\n__AICHECK_DONE__');
-
-      const checkPromise = checker.check('output');
-      await vi.advanceTimersByTimeAsync(1000);
-      await checkPromise;
+      mockCompletedRun('WORKING\nBusy.');
+      await checker.check('output');
 
       expect(handler).toHaveBeenCalledWith(expect.any(Number));
     });
@@ -485,17 +365,11 @@ describe('AiIdleChecker', () => {
       const handler = vi.fn();
       checker.on('disabled', handler);
 
-      // With exponential backoff (P1-005), cooldown increases:
-      // Error 1: 1000ms * 2^0 = 1000ms
-      // Error 2: 1000ms * 2^1 = 2000ms
-      // Error 3: disabled (no cooldown needed)
-      const cooldowns = [1100, 2100]; // Wait longer than exponential backoff
+      const cooldowns = [1100, 2100];
 
       for (let i = 0; i < 3; i++) {
-        mockedReadFileSync.mockReturnValueOnce('').mockReturnValueOnce('garbage\n__AICHECK_DONE__');
-        const checkPromise = checker.check('output');
-        await vi.advanceTimersByTimeAsync(1000);
-        await checkPromise;
+        mockCompletedRun('garbage');
+        await checker.check('output');
         if (i < 2) await vi.advanceTimersByTimeAsync(cooldowns[i]);
       }
 
@@ -505,7 +379,7 @@ describe('AiIdleChecker', () => {
 
   describe('Concurrent Check Prevention', () => {
     it('should reject if already checking', async () => {
-      mockedReadFileSync.mockReturnValue(''); // Never complete
+      mockPendingRun();
 
       const firstCheck = checker.check('output');
 
@@ -513,7 +387,6 @@ describe('AiIdleChecker', () => {
       expect(secondResult.verdict).toBe('ERROR');
       expect(secondResult.reasoning).toBe('Already checking');
 
-      // Clean up first check
       checker.cancel();
       await firstCheck;
     });

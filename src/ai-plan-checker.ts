@@ -1,22 +1,21 @@
 /**
  * @fileoverview AI-Powered Plan Mode Checker for Auto-Accept
  *
- * Spawns a fresh Claude CLI session in a tmux session to analyze terminal output
- * and determine if Claude Code is showing a plan mode approval prompt.
- * Used as a confirmation gate before auto-accepting prompts.
+ * Runs a one-shot `claude -p` child process (`claude-print-runner`) to analyze
+ * terminal output and determine if Claude Code is showing a plan mode approval
+ * prompt. Used as a confirmation gate before auto-accepting prompts.
  *
  * ## How It Works
  *
- * 1. Generate temp file path for output capture
- * 2. Spawn tmux: `tmux new-session -d -s conclavehub-plancheck-<short> bash -c 'claude -p ...'`
- * 3. Poll the temp file every 500ms for `__PLANCHECK_DONE__` marker
- * 4. Parse the file content for PLAN_MODE/NOT_PLAN_MODE on the first line
- * 5. Kill tmux session and delete temp file
+ * 1. Build prompt from the last ~8 KB of terminal output
+ * 2. Spawn `claude -p --model <model> --output-format text` and write prompt to stdin
+ * 3. Collect stdout/stderr in memory until process exit
+ * 4. Parse stdout for PLAN_MODE/NOT_PLAN_MODE on the first line
  *
  * ## Error Handling
  *
- * - Tmux spawn fails: 30s cooldown, increment error counter
- * - Check times out (60s): Kill session, 30s cooldown
+ * - Spawn fails / empty output: 30s cooldown, increment error counter
+ * - Check times out (60s): Kill child process, 30s cooldown
  * - Can't parse verdict: Treat as NOT_PLAN_MODE, 30s cooldown
  * - 3 consecutive errors: Disable AI plan check
  *
@@ -106,9 +105,6 @@ export class AiPlanChecker extends AiCheckerBase<
   AiPlanCheckResult,
   AiPlanCheckState
 > {
-  protected readonly muxNamePrefix = 'conclavehub-plancheck-';
-  protected readonly doneMarker = '__PLANCHECK_DONE__';
-  protected readonly tempFilePrefix = 'conclavehub-plancheck';
   protected readonly logPrefix = '[AiPlanChecker]';
   protected readonly checkDescription = 'AI plan check';
 
