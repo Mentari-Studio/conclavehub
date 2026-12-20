@@ -11,6 +11,7 @@ import { createRequire } from 'node:module';
 import * as pty from 'node-pty';
 import xtermHeadless from '@xterm/headless';
 import { spawnPtyWithHelperRepair } from '../utils/node-pty-repair.js';
+import { killProcessTree } from '../utils/proc-list.js';
 import type { DaemonSessionInfo } from './protocol.js';
 
 const { Terminal } = xtermHeadless;
@@ -284,14 +285,7 @@ export class SessionHost {
     const proc = this.ptyProc;
     this.ptyProc = null;
     if (!proc) return;
-    const pid = proc.pid;
-    if (process.platform !== 'win32' && pid > 0) {
-      try {
-        process.kill(-pid, 'SIGTERM');
-      } catch {
-        // Process group may not exist or already exited.
-      }
-    }
+    killProcessTree(proc.pid);
     try {
       proc.kill();
     } catch {

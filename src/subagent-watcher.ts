@@ -33,7 +33,7 @@ import { createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { homedir } from 'node:os';
 import { join, basename, dirname } from 'node:path';
-import { execFile } from 'node:child_process';
+import { findPidsByPattern } from './utils/proc-list.js';
 import { readFile, readdir, stat as statAsync } from 'node:fs/promises';
 import { PENDING_TOOL_CALL_TTL_MS, MAX_PENDING_TOOL_CALLS, MAX_TRACKED_AGENTS } from './config/map-limits.js';
 import { STALE_DATA_MAX_AGE_MS } from './config/server-timing.js';
@@ -412,18 +412,7 @@ export class SubagentWatcher extends EventEmitter {
   private async getClaudePids(): Promise<Map<number, { environ: string; cmdline: string }>> {
     const result = new Map<number, { environ: string; cmdline: string }>();
     try {
-      const pgrepOutput = await new Promise<string>((resolve, reject) => {
-        execFile('pgrep', ['-f', 'claude'], { encoding: 'utf8' }, (err, stdout) => {
-          if (err) return reject(err);
-          resolve(stdout);
-        });
-      });
-      const pids = pgrepOutput
-        .trim()
-        .split('\n')
-        .filter(Boolean)
-        .map((s) => parseInt(s, 10))
-        .filter((n) => !Number.isNaN(n));
+      const pids = await findPidsByPattern('claude');
 
       // Read /proc for all PIDs in parallel
       await Promise.all(
@@ -801,19 +790,9 @@ export class SubagentWatcher extends EventEmitter {
    */
   private async findSubagentProcess(sessionId: string): Promise<number | null> {
     try {
-      // Find all claude processes (async to avoid blocking event loop)
-      const pgrepOutput = await new Promise<string>((resolve, reject) => {
-        execFile('pgrep', ['-f', 'claude'], { encoding: 'utf8' }, (err, stdout) => {
-          if (err) return reject(err);
-          resolve(stdout);
-        });
-      });
-      const pids = pgrepOutput.trim().split('\n').filter(Boolean);
+      const pids = await findPidsByPattern('claude');
 
-      for (const pidStr of pids) {
-        const pid = parseInt(pidStr, 10);
-        if (Number.isNaN(pid)) continue;
-
+      for (const pid of pids) {
         let environ = '';
         try {
           environ = await readFile(`/proc/${pid}/environ`, 'utf8');

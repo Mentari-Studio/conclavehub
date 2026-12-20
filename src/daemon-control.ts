@@ -26,12 +26,12 @@
  * @module daemon-control
  */
 
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { appendFileSync, closeSync, existsSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import { dataPath } from './config/instance.js';
-import { EXEC_TIMEOUT_MS } from './config/exec-timeout.js';
+import { readProcessCommandLine } from './utils/proc-list.js';
 
 /** How long to wait for a freshly spawned server to answer `/api/status`. */
 const START_TIMEOUT_MS = 30_000;
@@ -170,18 +170,9 @@ export function isProcessAlive(pid: number): boolean {
   }
 }
 
-/** Full command line of a pid, or null. `-o command=` is portable to macOS. */
+/** Full command line of a pid, or null. */
 export function readProcessCommand(pid: number): string | null {
-  try {
-    const out = execFileSync('ps', ['-o', 'command=', '-p', String(pid)], {
-      encoding: 'utf-8',
-      timeout: EXEC_TIMEOUT_MS,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
-    return out.trim() || null;
-  } catch {
-    return null;
-  }
+  return readProcessCommandLine(pid);
 }
 
 /** Read the pidfile, returning null when it is missing, empty or malformed. */

@@ -18,6 +18,7 @@ import type {
   CreateSessionOptions,
   MuxAttachOptions,
   MuxCapabilities,
+  MuxChildProcess,
   MuxSession,
   MuxSessionWithStats,
   PaneCaptureOptions,
@@ -28,6 +29,7 @@ import { CLEAN_EXIT_CONFIRMING_READS } from '../pane-exit-sweep.js';
 import { loadSecurityPolicy } from '../security/policy.js';
 import type { PaneExit, ProcessStats, SessionMode } from '../types.js';
 import { resolveCliBinDir } from '../utils/cli-resolver.js';
+import { computeProcessStats, listProcesses, type ProcessRow } from '../utils/proc-list.js';
 import { formatDaemonCaptureBuffer } from './capture-format.js';
 import { PtyDaemonClient } from './client.js';
 import { dispatchPtyInput, normalizeSendInput } from './input.js';
@@ -35,6 +37,7 @@ import { defaultPtyDaemonEndpoint, type DaemonEvent, type DaemonSessionInfo } fr
 import type { SessionCaptureResult, SessionFrameResult } from './session-host.js';
 
 const CAPTURE_CACHE_TTL_MS = 100;
+const PROC_SNAPSHOT_TTL_MS = 5000;
 
 interface CachedCapture {
   plain: string;
@@ -78,6 +81,8 @@ export class PtyDaemonMux extends MuxBase implements TerminalMultiplexer {
   private readonly mirror = new Map<string, DaemonSessionInfo>();
   private readonly captureCache = new Map<string, CachedCapture>();
   private readonly captureInFlight = new Set<string>();
+  private procSnapshot: { rows: ProcessRow[]; at: number } | null = null;
+  private procSnapshotInFlight: Promise<ProcessRow[]> | null = null;
 
   constructor(options: PtyDaemonMuxOptions = {}) {
     super('PtyDaemonMux');
@@ -227,14 +232,54 @@ export class PtyDaemonMux extends MuxBase implements TerminalMultiplexer {
   }
 
   async getSessionsWithStats(): Promise<MuxSessionWithStats[]> {
-    return Array.from(this.sessions.values()).map((session) => ({
+    const sessions = Array.from(this.sessions.values());
+    if (this.testMode || sessions.length === 0) {
+      return sessions.map((session) => ({ ...session, stats: zeroStats() }));
+    }
+    const rows = await this.getProcessSnapshot();
+    return sessions.map((session) => ({
       ...session,
-      stats: zeroStats(),
+      stats: computeProcessStats(session.pid, rows),
     }));
   }
 
   async getProcessStats(sessionId: string): Promise<ProcessStats | null> {
-    return this.sessions.has(sessionId) ? zeroStats() : null;
+    const session = this.sessions.get(sessionId);
+    if (!session) return null;
+    if (this.testMode) return zeroStats();
+    const rows = await this.getProcessSnapshot();
+    return computeProcessStats(session.pid, rows);
+  }
+
+  getChildProcesses(panePid: number): MuxChildProcess[] {
+    if (this.testMode || !Number.isInteger(panePid) || panePid <= 0 || !this.procSnapshot) {
+      return [];
+    }
+    const children: MuxChildProcess[] = [];
+    for (const row of this.procSnapshot.rows) {
+      if (row.ppid !== panePid) continue;
+      const lower = row.name.toLowerCase();
+      if (lower === 'claude' || lower === 'claude.exe') continue;
+      children.push({ pid: row.pid, command: row.name });
+    }
+    return children;
+  }
+
+  private async getProcessSnapshot(): Promise<ProcessRow[]> {
+    if (this.procSnapshot && Date.now() - this.procSnapshot.at < PROC_SNAPSHOT_TTL_MS) {
+      return this.procSnapshot.rows;
+    }
+    if (!this.procSnapshotInFlight) {
+      this.procSnapshotInFlight = listProcesses()
+        .then((rows) => {
+          this.procSnapshot = { rows, at: Date.now() };
+          return rows;
+        })
+        .finally(() => {
+          this.procSnapshotInFlight = null;
+        });
+    }
+    return this.procSnapshotInFlight;
   }
 
   async sendInput(sessionId: string, input: string, options?: { beforeDispatch?: () => boolean }): Promise<boolean> {
