@@ -4136,7 +4136,7 @@ function inferBrowserSttLanguage() {
 const CUSTOM_STT_SAMPLE_RATE = 16000;
 const CUSTOM_STT_MIN_START_SAMPLES = 16000; // 1.0s initial buffer for fast first word
 const CUSTOM_STT_MIN_HOP_SAMPLES = 11200; // 0.7s hop between live updates
-const CUSTOM_STT_MAX_BUF_SEC = 5.0;
+const CUSTOM_STT_MAX_BUF_SEC = 10.0;
 const CUSTOM_STT_MAX_BUF_SAMPLES = CUSTOM_STT_SAMPLE_RATE * CUSTOM_STT_MAX_BUF_SEC;
 const CUSTOM_STT_PREROLL_SAMPLES = 4096; // keep tiny pre-roll when trimming silence/noise
 

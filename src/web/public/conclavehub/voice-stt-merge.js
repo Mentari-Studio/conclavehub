@@ -59,7 +59,7 @@ export function createLocalAgreementState() {
  * @param {number} maxBufSec Buffer trim threshold in seconds
  * @returns {{ confirmedDelta: string, tentative: string, fullText: string, trimSec: number, prompt: string }}
  */
-export function stepLocalAgreement(state, result, bufSec, isFinal = false, maxBufSec = 6.0) {
+export function stepLocalAgreement(state, result, bufSec, isFinal = false, maxBufSec = 10.0) {
   const rawWordsMeta = Array.isArray(result?.words) && result.words.length > 0 ? result.words : null;
   const wordsMeta = rawWordsMeta ? stripRepetitionLoop(rawWordsMeta, (w) => w.word, state.confirmedBeforeAnchor) : null;
   const rawCurrWords = wordsMeta
@@ -89,7 +89,7 @@ export function stepLocalAgreement(state, result, bufSec, isFinal = false, maxBu
   for (let i = currWords.length - 1; i >= 0; i--) {
     if (/[.!?]$/.test(currWords[i])) {
       const prob = wordsMeta && typeof wordsMeta[i]?.probability === 'number' ? wordsMeta[i].probability : 1;
-      if (prob >= 0.8) {
+      if (prob >= 0.88) {
         punctIdx = i;
         break;
       }
@@ -156,6 +156,6 @@ export function stepLocalAgreement(state, result, bufSec, isFinal = false, maxBu
     tentative: tentativeWords.join(' '),
     fullText,
     trimSec,
-    prompt: state.confirmedBeforeAnchor.slice(-12).join(' '),
+    prompt: state.confirmedBeforeAnchor.slice(-25).join(' '),
   };
 }
