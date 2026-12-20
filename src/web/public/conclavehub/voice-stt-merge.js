@@ -23,11 +23,12 @@ function lcpLen(a, b) {
   return i;
 }
 
-/** Drop Whisper repetition loops (e.g. "gan gan gan gan..."). */
-function stripRepetitionLoop(items, getWord) {
+/** Drop Whisper repetition loops both within a response and across previous committed words. */
+function stripRepetitionLoop(items, getWord, prevCommitted = []) {
   const out = [];
-  let lastNorm = '';
-  let streak = 0;
+  let lastNorm = prevCommitted.length > 0 ? normWord(prevCommitted[prevCommitted.length - 1]) : '';
+  let streak =
+    prevCommitted.length >= 2 && lastNorm && normWord(prevCommitted[prevCommitted.length - 2]) === lastNorm ? 2 : 1;
   for (const item of items) {
     const n = normWord(getWord(item));
     if (n && n === lastNorm) {
@@ -60,14 +61,14 @@ export function createLocalAgreementState() {
  */
 export function stepLocalAgreement(state, result, bufSec, isFinal = false, maxBufSec = 6.0) {
   const rawWordsMeta = Array.isArray(result?.words) && result.words.length > 0 ? result.words : null;
-  const wordsMeta = rawWordsMeta ? stripRepetitionLoop(rawWordsMeta, (w) => w.word) : null;
+  const wordsMeta = rawWordsMeta ? stripRepetitionLoop(rawWordsMeta, (w) => w.word, state.confirmedBeforeAnchor) : null;
   const rawCurrWords = wordsMeta
     ? wordsMeta.map((w) => String(w.word || '').trim()).filter(Boolean)
     : String(result?.text || '')
         .trim()
         .split(/\s+/)
         .filter(Boolean);
-  const currWords = wordsMeta ? rawCurrWords : stripRepetitionLoop(rawCurrWords, (w) => w);
+  const currWords = wordsMeta ? rawCurrWords : stripRepetitionLoop(rawCurrWords, (w) => w, state.confirmedBeforeAnchor);
 
   if (isFinal) {
     const newlyConfirmed = currWords.slice(state.confirmedInBuf);
@@ -129,18 +130,23 @@ export function stepLocalAgreement(state, result, bufSec, isFinal = false, maxBu
   state.prevWords = currWords;
 
   let trimSec = 0;
-  if (bufSec >= maxBufSec && state.confirmedInBuf > 0) {
-    const cutIdx = Math.min(state.confirmedInBuf, currWords.length) - 1;
+  if (bufSec >= maxBufSec && currWords.length > 0) {
+    const commitCount = state.confirmedInBuf > 0 ? state.confirmedInBuf : Math.max(1, Math.floor(currWords.length / 2));
+    const cutIdx = Math.min(commitCount, currWords.length) - 1;
     let candidate = 0;
     if (wordsMeta && cutIdx >= 0 && wordsMeta[cutIdx] && Number.isFinite(wordsMeta[cutIdx].end)) {
       candidate = Number(wordsMeta[cutIdx].end);
-    } else if (currWords.length > 0) {
+    } else {
       candidate = (bufSec * (cutIdx + 1)) / currWords.length - 0.25;
     }
     if (candidate > 0.35) {
       trimSec = candidate;
-      state.confirmedBeforeAnchor.push(...currWords.slice(0, state.confirmedInBuf));
-      state.prevWords = currWords.slice(state.confirmedInBuf);
+      const forced = currWords.slice(state.confirmedInBuf, commitCount);
+      if (forced.length > 0) {
+        newlyConfirmed.push(...forced);
+      }
+      state.confirmedBeforeAnchor.push(...currWords.slice(0, commitCount));
+      state.prevWords = currWords.slice(commitCount);
       state.confirmedInBuf = 0;
     }
   }
