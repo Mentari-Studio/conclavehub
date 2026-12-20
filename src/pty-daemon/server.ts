@@ -190,6 +190,18 @@ export class PtyDaemonServer {
         const metadata = isPlainObject(p.metadata) ? p.metadata : undefined;
 
         const host = new SessionHost({ id, file, args, env, cwd, cols, rows, historyLimit, metadata });
+        host.subscribe(
+          () => {},
+          (exitInfo) => {
+            this.broadcast({
+              type: 'event',
+              event: 'exit',
+              id: host.id,
+              exitCode: exitInfo.exitCode,
+              signal: exitInfo.signal,
+            });
+          }
+        );
         this.sessions.set(id, host);
         return { session: host.info() };
       }
@@ -250,19 +262,7 @@ export class PtyDaemonServer {
               socket.write(encodeFrame({ type: 'event', event: 'data', id: host.id, data: chunk }));
             }
           },
-          (exitInfo) => {
-            if (!socket.destroyed) {
-              socket.write(
-                encodeFrame({
-                  type: 'event',
-                  event: 'exit',
-                  id: host.id,
-                  exitCode: exitInfo.exitCode,
-                  signal: exitInfo.signal,
-                })
-              );
-            }
-          }
+          () => {}
         );
         cleanups.push(unsub);
         const info = host.info();
