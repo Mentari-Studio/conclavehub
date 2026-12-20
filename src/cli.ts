@@ -947,6 +947,21 @@ program
 
 // ============ TUI ============
 
+export function tuiUnsupportedMessage(
+  platform: NodeJS.Platform = process.platform,
+  muxEnv: string | undefined = process.env.CONCLAVEHUB_MUX
+): string | null {
+  if (platform === 'win32' || muxEnv?.trim().toLowerCase() === 'pty') {
+    return 'conclavehub tui needs tmux, which is not available on native Windows or CONCLAVEHUB_MUX=pty. Use the web UI instead: conclavehub web';
+  }
+  return null;
+}
+
+export function windowsDoctorNote(platform: NodeJS.Platform = process.platform): string | null {
+  if (platform !== 'win32') return null;
+  return 'Note: Native Windows uses the built-in ConPTY daemon (tmux is not required). TUI, foreign tmux adoption, remote SSH, Docker, and agent-team split panes are unavailable on Windows v1 (use WSL if you need them).';
+}
+
 program
   .command('tui')
   .argument(
@@ -956,6 +971,12 @@ program
   .description('Terminal dashboard for your sessions (the web UI remains the primary surface)')
   .option('-l, --list', 'Print the numbered session list and exit, instead of opening the dashboard')
   .action(async (position: string | undefined, options: { list?: boolean }) => {
+    const tuiBlocked = tuiUnsupportedMessage();
+    if (tuiBlocked) {
+      console.error(palette.err(tuiBlocked));
+      process.exitCode = 1;
+      return;
+    }
     // Imported here, not at the top: the dashboard pulls in the whole TUI core,
     // and every other command would pay for it at startup.
     const { runTui, runTuiAttach, runTuiList } = await import('./tui/tui-app.js');
@@ -1492,6 +1513,8 @@ program
           ? `\nSafety Net: ACTIVE (${sn.wrappers.length} universal CLI wrappers verified, fail-closed startup gate ON)`
           : `\nSafety Net: WARNING (${sn.error ?? 'not initialized'}) — run \`conclavehub security audit\` or start a session to repair`
       );
+      const winNote = windowsDoctorNote();
+      if (winNote) console.log(`\n${palette.muted(winNote)}`);
     }
     process.exit(computeExitCode(results));
   });

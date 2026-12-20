@@ -348,6 +348,14 @@ coding agent as free in the workspace's Cost settings.
 
 ---
 
+## ConclaveHub on Windows
+
+ConclaveHub runs natively on Windows 10 (1809+) and Windows 11 using a built-in ConPTY daemon — no tmux or WSL required.
+
+- **Install:** `iwr -useb https://conclavehub.com/install.ps1 | iex` (installs Node.js 22 LTS via `winget` if missing, installs `conclavehub`, and registers a Task Scheduler logon task).
+- **Service management:** `conclavehub service install`, `conclavehub service status`, `conclavehub service uninstall`.
+- **Local sessions only in v1:** `conclavehub tui`, foreign tmux session adoption, remote SSH sessions, Docker sessions, and agent-team split panes require tmux and are unavailable on native Windows (WSL remains supported if you need them).
+
 ## Status and roadmap
 
 ConclaveHub is **early**. It works day to day for its authors, on Linux, with Claude Code, OpenCode, Copilot,
