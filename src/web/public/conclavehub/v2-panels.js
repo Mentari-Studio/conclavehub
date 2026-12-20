@@ -4319,9 +4319,18 @@ export function VoiceDictationButton({ onTranscript, onLiveStart, onLiveText }) 
     }
   };
 
+  const micSvg = html`<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+    <path
+      d="M12 14a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v5a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"
+    />
+  </svg>`;
+  const stopSvg = html`<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
+    <rect x="6" y="6" width="12" height="12" rx="2" />
+  </svg>`;
+
   return html`<button
     type="button"
-    class=${'icon-btn' + (recording ? ' on' : '')}
+    class=${'icon-btn voice-mic-btn' + (recording ? ' on' : '')}
     disabled=${transcribing && !recording}
     aria-pressed=${recording}
     aria-label=${transcribing && !recording
@@ -4340,7 +4349,7 @@ export function VoiceDictationButton({ onTranscript, onLiveStart, onLiveText }) 
             : 'Voice dictation (Browser Speech)'}
     onClick=${toggle}
   >
-    ${transcribing && !recording ? '⏳' : recording ? '⏹' : '🎤'}
+    ${recording ? stopSvg : micSvg}
   </button>`;
 }
 

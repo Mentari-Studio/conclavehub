@@ -1654,6 +1654,23 @@ h2.sub {
 .send-later:disabled {
   border-left-color: var(--border);
 }
+.voice-mic-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: var(--ui-radius-sm);
+  color: var(--muted);
+}
+.voice-mic-btn:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--ui-hover);
+}
+.voice-mic-btn.on {
+  background: var(--error, #d93025);
+  color: var(--ui-white, #fff);
+}
 /* The meeting room keeps the plain composer (select + textarea + button). */
 .meet-chat .composer {
   display: flex;
