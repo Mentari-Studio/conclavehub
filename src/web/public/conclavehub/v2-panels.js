@@ -4110,6 +4110,8 @@ export function VoiceDictationButton({ onTranscript, onLiveStart, onLiveText }) 
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const stateRef = useRef({ ws: null, stream: null, ctx: null, proc: null, recog: null, flushTail: null });
+  const cbRef = useRef({ onTranscript, onLiveStart, onLiveText });
+  cbRef.current = { onTranscript, onLiveStart, onLiveText };
 
   const stopAudioCapture = () => {
     const s = stateRef.current;
@@ -4184,7 +4186,7 @@ export function VoiceDictationButton({ onTranscript, onLiveStart, onLiveText }) 
         let stopped = false;
         let prompt = '';
         const agreement = createLocalAgreementState();
-        onLiveStart?.();
+        cbRef.current.onLiveStart?.();
 
         const runStep = async (isFinal) => {
           if (inFlight || buf.length === 0) return;
@@ -4220,10 +4222,10 @@ export function VoiceDictationButton({ onTranscript, onLiveStart, onLiveText }) 
                 CUSTOM_STT_MAX_BUF_SEC
               );
               prompt = step.prompt;
-              if (onLiveText) {
-                if (step.fullText) onLiveText(step.fullText);
+              if (cbRef.current.onLiveText) {
+                if (step.fullText) cbRef.current.onLiveText(step.fullText);
               } else if (step.confirmedDelta) {
-                onTranscript?.(step.confirmedDelta);
+                cbRef.current.onTranscript?.(step.confirmedDelta);
               }
               if (step.trimSec > 0) {
                 const trimSamples = Math.min(sendLen, Math.floor(step.trimSec * CUSTOM_STT_SAMPLE_RATE));

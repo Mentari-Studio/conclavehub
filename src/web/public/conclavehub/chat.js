@@ -1934,15 +1934,24 @@ function Composer({
             box._voiceRange = { start, end, needsSpace: start > 0 && !/\s$/.test(text.slice(0, start)) };
           }}
           onLiveText=${(fullLive) => {
-            const r = box._voiceRange || {
-              start: text.length,
-              end: text.length,
-              needsSpace: text.length > 0 && !/\s$/.test(text),
-            };
-            const inserted = (r.needsSpace ? ' ' : '') + fullLive;
-            insertAt(r.start, r.end, inserted);
-            r.end = r.start + inserted.length;
-            box._voiceRange = r;
+            setText((prev) => {
+              const r = box._voiceRange || {
+                start: prev.length,
+                end: prev.length,
+                needsSpace: prev.length > 0 && !/\s$/.test(prev),
+              };
+              const inserted = (r.needsSpace ? ' ' : '') + fullLive;
+              const next = prev.slice(0, r.start) + inserted + prev.slice(r.end);
+              const sel = r.start + inserted.length;
+              r.end = sel;
+              box._voiceRange = r;
+              requestAnimationFrame(() => {
+                box.current?.focus();
+                box.current?.setSelectionRange(sel, sel);
+                setCaret(sel);
+              });
+              return next;
+            });
           }}
           onTranscript=${(spoken) => {
             const el = box.current;
