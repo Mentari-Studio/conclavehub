@@ -28,6 +28,8 @@ export function registerMuxRoutes(app: FastifyInstance, ctx: InfraPort & Session
     return {
       sessions,
       muxAvailable: ctx.mux.isAvailable(),
+      backend: ctx.mux.backend,
+      capabilities: ctx.mux.capabilities,
     };
   });
 
@@ -61,6 +63,15 @@ export function registerMuxRoutes(app: FastifyInstance, ctx: InfraPort & Session
    */
   app.get('/api/mux/foreign', async (req, reply) => {
     if (isMultiUserMode() && !requireAdmin(req, reply)) return;
+    if (ctx.mux.capabilities && !ctx.mux.capabilities.foreignAdopt) {
+      return {
+        sessions: [],
+        scannedAt: Date.now(),
+        notes: [],
+        pollIntervalMs: FOREIGN_POLL_INTERVAL_MS,
+        canScanWide: false,
+      };
+    }
     const q = (req.query ?? {}) as Record<string, string | undefined>;
     const wantDocker = q.docker === '1' || q.docker === 'true';
     const wantRemote = q.remote === '1' || q.remote === 'true';

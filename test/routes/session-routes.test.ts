@@ -28,16 +28,10 @@ import { ApiErrorCode, httpStatusForErrorCode } from '../../src/types.js';
 import { GuardedInputBusyError, Session } from '../../src/session.js';
 import { agentInbox } from '../../src/web/agent-inbox.js';
 
-// Mock execFile so the send-key route's `tmux` invocation is observable (not run for real).
-const { execFile } = vi.hoisted(() => ({ execFile: vi.fn() }));
 // The real converter spawns a worker thread (TS worker file — not loadable
 // under vitest); the conversion pipeline itself is covered by
 // test/heic-jpeg-core.test.ts against the real heic-decode WASM.
 const heicConvert = vi.hoisted(() => vi.fn(async () => Buffer.from('ffd8ffe000104a4649460001', 'hex')));
-vi.mock('node:child_process', async (orig) => {
-  const actual = await orig<typeof import('node:child_process')>();
-  return { ...actual, execFile };
-});
 vi.mock('../../src/web/heic-jpeg-converter.js', () => ({ convertHeicToJpeg: heicConvert }));
 // A tiny video cap so the streamed path's truncation branch is reachable in-process.
 vi.mock('../../src/config/buffer-limits.js', async (orig) => ({
@@ -174,13 +168,9 @@ describe('session-routes', () => {
   // ========== POST /api/sessions/:id/send-key ==========
 
   describe('POST /api/sessions/:id/send-key', () => {
-    it('routes tmux send-keys through the dedicated ConclaveHub socket (-L)', async () => {
-      // Regression guard: bare `tmux` would hit the user's default server and never
-      // find a session that lives only on the ConclaveHub socket (#80 regression class).
-      execFile.mockReset();
-      execFile.mockImplementation((_bin: string, _argv: string[], _opts: unknown, cb: (e: Error | null) => void) =>
-        cb(null)
-      );
+    it('routes send-key through ctx.mux.sendBytes', async () => {
+      const sendBytes = vi.mocked(harness.ctx.mux.sendBytes as ReturnType<typeof vi.fn>);
+      sendBytes.mockClear();
 
       const res = await harness.app.inject({
         method: 'POST',
@@ -189,20 +179,14 @@ describe('session-routes', () => {
       });
 
       expect(res.statusCode).toBe(200);
-      expect(execFile).toHaveBeenCalledTimes(1);
-      const [bin, argv] = execFile.mock.calls[0];
-      expect(bin).toBe('tmux');
-      expect((argv as string[]).slice(0, 2)).toEqual(['-L', 'conclavehub']);
-      expect(argv).toContain('send-keys');
-      expect(argv).toContain('-H');
+      expect(sendBytes).toHaveBeenCalledTimes(1);
+      expect(sendBytes).toHaveBeenCalledWith('conclavehub-test-test-ses', ['0a']);
     });
 
     describe('newline chord comes from the CLI registry (capabilities.newline)', () => {
       const sentHex = async (mode: string, key: string): Promise<string[]> => {
-        execFile.mockReset();
-        execFile.mockImplementation((_bin: string, _argv: string[], _opts: unknown, cb: (e: Error | null) => void) =>
-          cb(null)
-        );
+        const sendBytes = vi.mocked(harness.ctx.mux.sendBytes as ReturnType<typeof vi.fn>);
+        sendBytes.mockClear();
         const session = harness.ctx._session as unknown as { mode: string };
         const before = session.mode;
         session.mode = mode;
@@ -216,8 +200,7 @@ describe('session-routes', () => {
         } finally {
           session.mode = before;
         }
-        const argv = execFile.mock.calls[0][1] as string[];
-        return argv.slice(argv.indexOf('-H') + 3); // after "-H -t <pane>"
+        return sendBytes.mock.calls[0][1] as string[];
       };
 
       it('sends a line feed for Shift+Enter to a CLI that declares nothing', async () => {
@@ -266,7 +249,8 @@ describe('session-routes', () => {
     });
 
     it('answers 409 CONFLICT, without an error log, when a guarded submit cannot hold the key', async () => {
-      execFile.mockReset();
+      const sendBytes = vi.mocked(harness.ctx.mux.sendBytes as ReturnType<typeof vi.fn>);
+      sendBytes.mockClear();
       const session = harness.ctx._session as unknown as {
         performAuxiliaryInput: (op: () => Promise<void>) => Promise<void>;
       };
@@ -285,22 +269,23 @@ describe('session-routes', () => {
         expect(res.json()).toMatchObject({ success: false, errorCode: 'CONFLICT' });
         expect(res.json().error).toMatch(/guarded submit is in progress.*nothing was written/);
         expect(errors).not.toHaveBeenCalled();
-        expect(execFile).not.toHaveBeenCalled();
+        expect(sendBytes).not.toHaveBeenCalled();
       } finally {
         errors.mockRestore();
         session.performAuxiliaryInput = original;
       }
     });
 
-    it('rejects keys outside the hex allowlist without invoking tmux', async () => {
-      execFile.mockReset();
+    it('rejects keys outside the hex allowlist without invoking sendBytes', async () => {
+      const sendBytes = vi.mocked(harness.ctx.mux.sendBytes as ReturnType<typeof vi.fn>);
+      sendBytes.mockClear();
       const res = await harness.app.inject({
         method: 'POST',
         url: '/api/sessions/test-session-1/send-key',
         payload: { key: 'rm -rf' },
       });
       expect(JSON.parse(res.body).success).toBe(false);
-      expect(execFile).not.toHaveBeenCalled();
+      expect(sendBytes).not.toHaveBeenCalled();
     });
   });
 

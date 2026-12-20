@@ -43,6 +43,16 @@ describe('mux-routes', () => {
       expect(res.statusCode).toBe(200);
       const body = JSON.parse(res.body);
       expect(body.muxAvailable).toBe(true);
+      expect(body.backend).toBe('tmux');
+      expect(body.capabilities).toEqual({
+        attachClient: true,
+        foreignAdopt: true,
+        remote: true,
+        docker: true,
+        mouse: true,
+        teams: true,
+        paneCwd: true,
+      });
       expect(body.sessions).toHaveLength(1);
       expect(body.sessions[0].name).toBe('conclavehub-abc');
     });
@@ -136,6 +146,31 @@ describe('mux-routes', () => {
       const body = JSON.parse(res.body);
       expect(body).toEqual({});
       expect(harness.ctx.mux.stopStatsCollection).toHaveBeenCalled();
+    });
+  });
+
+  // ========== GET /api/mux/foreign ==========
+
+  describe('GET /api/mux/foreign', () => {
+    it('returns empty list without scanning when foreignAdopt capability is false', async () => {
+      harness.ctx.mux.capabilities = {
+        attachClient: false,
+        foreignAdopt: false,
+        remote: false,
+        docker: false,
+        mouse: false,
+        teams: false,
+        paneCwd: false,
+      };
+
+      const res = await harness.app.inject({
+        method: 'GET',
+        url: '/api/mux/foreign',
+      });
+      expect(res.statusCode).toBe(200);
+      const body = JSON.parse(res.body);
+      expect(body.sessions).toEqual([]);
+      expect(body.canScanWide).toBe(false);
     });
   });
 });

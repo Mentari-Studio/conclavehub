@@ -18,7 +18,6 @@ import { z } from 'zod';
 import { join, dirname, extname, basename, isAbsolute, resolve as resolvePath } from 'node:path';
 import { homedir } from 'node:os';
 import { existsSync, statSync, mkdirSync, writeFileSync } from 'node:fs';
-import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import { finished } from 'node:stream/promises';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -2844,25 +2843,15 @@ export function registerSessionRoutes(
         ? NEWLINE_HEX['line-feed']
         : NEWLINE_HEX[getCli(session.mode)?.capabilities.newline ?? 'line-feed'];
 
-    const muxSocket = ctx.mux.muxSocket;
-    if (!muxSocket) {
+    if (!ctx.mux.sendBytes) {
       return reply
         .code(501)
-        .send(createErrorResponse(ApiErrorCode.INTERNAL_ERROR, 'Mux backend does not support tmux send-keys'));
+        .send(createErrorResponse(ApiErrorCode.INTERNAL_ERROR, 'Mux backend does not support sendBytes'));
     }
+    const sendBytes = ctx.mux.sendBytes.bind(ctx.mux);
 
     try {
-      // Route through the dedicated ConclaveHub socket — bare `tmux` would target the
-      // user's default server and never find this session (same #80 regression class).
-      await session.performAuxiliaryInput(
-        () =>
-          new Promise<void>((resolve, reject) => {
-            execFile('tmux', ['-L', muxSocket, 'send-keys', '-H', '-t', muxName, ...hex], { timeout: 5000 }, (err) => {
-              if (err) reject(err);
-              else resolve();
-            });
-          })
-      );
+      await session.performAuxiliaryInput(() => sendBytes(muxName, hex));
     } catch (err) {
       // A guarded submit's lease holds the key until its Enter is out; only a full
       // hold queue refuses it, and that is a retryable conflict, not a tmux failure.

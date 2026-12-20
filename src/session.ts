@@ -32,7 +32,7 @@ import { sensitiveLaunchRefusal } from './agents/sensitive-data.js';
 import { EventEmitter } from 'node:events';
 import { basename, isAbsolute } from 'node:path';
 import { realpath } from 'node:fs/promises';
-import { execSync, execFileSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { v4 as uuidv4 } from 'uuid';
 import * as pty from 'node-pty';
 import {
@@ -133,7 +133,6 @@ import {
   MAX_LINE_BUFFER_SIZE,
 } from './config/buffer-limits.js';
 import { DEFAULT_TMUX_HISTORY_LIMIT } from './config/terminal-history.js';
-import { EXEC_TIMEOUT_MS } from './config/exec-timeout.js';
 import { getCli } from './config/cli-registry/registry.js';
 import { SubmitVerifier } from './session-submit-verifier.js';
 import {
@@ -1956,34 +1955,8 @@ export class Session extends EventEmitter {
    * Returns empty array if no mux session or on error (fail-open to avoid blocking respawn).
    */
   getActiveChildProcesses(): { pid: number; command: string }[] {
-    if (!this._muxSession) return [];
-
-    try {
-      const panePid = this._muxSession.pid;
-
-      // Single call: get direct children with their command names
-      const output = execSync(`ps -o pid=,comm= --ppid ${panePid} 2>/dev/null`, {
-        encoding: 'utf-8',
-        timeout: EXEC_TIMEOUT_MS,
-      }).trim();
-      if (!output) return [];
-
-      const activeProcesses: { pid: number; command: string }[] = [];
-      for (const line of output.split('\n')) {
-        const match = line.trim().match(/^(\d+)\s+(.+)/);
-        if (!match) continue;
-        const pid = parseInt(match[1], 10);
-        const command = match[2].trim();
-        // Skip the claude process itself (pane_pid may be bash wrapping claude)
-        if (command === 'claude') continue;
-        activeProcesses.push({ pid, command });
-      }
-
-      return activeProcesses;
-    } catch {
-      // ps returns exit code 1 when no matches — normal (no children)
-      return [];
-    }
+    if (!this._muxSession || !this._mux?.getChildProcesses) return [];
+    return this._mux.getChildProcesses(this._muxSession.pid);
   }
 
   get lastPromptTime(): number {
@@ -2748,35 +2721,32 @@ export class Session extends EventEmitter {
       // size; accepted ConclaveHub resize events update it explicitly below.
       mux.setManualWindowSize?.(this._muxSession!.muxName);
     }
-    // Query existing tmux window size so re-attach matches (avoids flicker from 120x40 default).
-    // MUST go through the dedicated socket (mux.muxSocket); a bare `tmux display` hits the
-    // default server, always fails for our socketed sessions, and silently falls back to 120x40.
-    let ptyCols = DEFAULT_PTY_COLS;
-    let ptyRows = DEFAULT_PTY_ROWS;
-    let attachCommand = process.execPath;
-    let attachArgs: string[] = ['-e', TEST_PTY_SCRIPT];
-    if (!IS_TEST_MODE) {
-      if (!mux.muxSocket || !mux.getAttachCommand || !mux.getAttachArgs) {
-        throw new Error(`Mux backend ${mux.backend} does not support external tmux attach`);
-      }
-      ({ cols: ptyCols, rows: ptyRows } = queryTmuxWindowSize(this._muxSession!.muxName, mux.muxSocket));
-      attachCommand = mux.getAttachCommand();
-      attachArgs = mux.getAttachArgs(this._muxSession!.muxName);
-    }
+    const { cols: ptyCols, rows: ptyRows } = IS_TEST_MODE
+      ? { cols: DEFAULT_PTY_COLS, rows: DEFAULT_PTY_ROWS }
+      : (mux.getWindowSize?.(this._muxSession!.muxName) ?? { cols: DEFAULT_PTY_COLS, rows: DEFAULT_PTY_ROWS });
+    const attachCwd = resolveMuxAttachCwd(this.workingDir, this._remote, this._docker, this._adopt);
+    // COD-75: a CLI that declares `export COLORTERM=truecolor` gets it on the ATTACH
+    // client too. Both sides read the same registry entry, which is what stops the
+    // attach client and the tmux session from disagreeing — they used to be two
+    // hand-maintained lists of mode names that had to be edited in lockstep.
+    const attachEnv = buildMuxAttachEnv(cliExportsTruecolor(this.mode));
     try {
-      this.ptyProcess = spawnPtyWithHelperRepair(() =>
-        pty.spawn(attachCommand, attachArgs, {
-          name: 'xterm-256color',
-          cols: ptyCols,
-          rows: ptyRows,
-          cwd: resolveMuxAttachCwd(this.workingDir, this._remote, this._docker, this._adopt),
-          // COD-75: a CLI that declares `export COLORTERM=truecolor` gets it on the ATTACH
-          // client too. Both sides read the same registry entry, which is what stops the
-          // attach client and the tmux session from disagreeing — they used to be two
-          // hand-maintained lists of mode names that had to be edited in lockstep.
-          env: buildMuxAttachEnv(cliExportsTruecolor(this.mode)),
-        })
-      );
+      this.ptyProcess = IS_TEST_MODE
+        ? spawnPtyWithHelperRepair(() =>
+            pty.spawn(process.execPath, ['-e', TEST_PTY_SCRIPT], {
+              name: 'xterm-256color',
+              cols: ptyCols,
+              rows: ptyRows,
+              cwd: attachCwd,
+              env: attachEnv,
+            })
+          )
+        : mux.attach(this._muxSession!.muxName, {
+            cols: ptyCols,
+            rows: ptyRows,
+            cwd: attachCwd,
+            env: attachEnv,
+          });
       this._notePtySpawnGeometry(ptyCols, ptyRows);
     } catch (spawnErr) {
       console.error(`[Session] Failed to spawn PTY for ${options.spawnErrLabel}:`, spawnErr);

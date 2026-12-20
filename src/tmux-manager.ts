@@ -4826,12 +4826,18 @@ export class TmuxManager extends MuxBase implements TerminalMultiplexer {
     return { cols: 120, rows: 40 };
   }
 
+  protected execFileRunner(): ((file: string, args: string[], opts: { timeout: number }) => Promise<unknown>) | null {
+    if (IS_TEST_MODE) return null;
+    return (file, args, opts) => execFileAsync(file, args, opts);
+  }
+
   async sendKeys(muxName: string, keys: string[]): Promise<void> {
     if (!isValidMuxName(muxName)) {
       throw new Error(`Invalid session name in sendKeys: ${muxName}`);
     }
-    if (IS_TEST_MODE) return;
-    await execFileAsync('tmux', ['-L', this.tmuxSocket, 'send-keys', '-t', muxName, ...keys], {
+    const run = this.execFileRunner();
+    if (!run) return;
+    await run('tmux', ['-L', this.tmuxSocket, 'send-keys', '-t', muxName, ...keys], {
       timeout: EXEC_TIMEOUT_MS,
     });
   }
@@ -4840,8 +4846,9 @@ export class TmuxManager extends MuxBase implements TerminalMultiplexer {
     if (!isValidMuxName(muxName)) {
       throw new Error(`Invalid session name in sendBytes: ${muxName}`);
     }
-    if (IS_TEST_MODE) return;
-    await execFileAsync('tmux', ['-L', this.tmuxSocket, 'send-keys', '-H', '-t', muxName, ...hex], {
+    const run = this.execFileRunner();
+    if (!run) return;
+    await run('tmux', ['-L', this.tmuxSocket, 'send-keys', '-H', '-t', muxName, ...hex], {
       timeout: EXEC_TIMEOUT_MS,
     });
   }

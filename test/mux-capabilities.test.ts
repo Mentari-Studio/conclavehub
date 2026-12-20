@@ -3,7 +3,7 @@
  * added to TmuxManager in S2.
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { TmuxManager } from '../src/tmux-manager.js';
 
 describe('TmuxManager capabilities and S2 methods', () => {
@@ -53,5 +53,31 @@ describe('TmuxManager capabilities and S2 methods', () => {
     expect(manager.getChildProcesses(0)).toEqual([]);
     expect(manager.getChildProcesses(-1)).toEqual([]);
     expect(manager.getChildProcesses(1.5)).toEqual([]);
+  });
+
+  it('sendKeys and sendBytes route through the dedicated ConclaveHub socket (-L)', async () => {
+    const runner = vi.fn(async () => undefined);
+    class TestTmuxManager extends TmuxManager {
+      protected override execFileRunner() {
+        return runner;
+      }
+    }
+    const manager = new TestTmuxManager();
+
+    await manager.sendKeys('conclavehub-12345678', ['C-c']);
+    await manager.sendBytes('conclavehub-12345678', ['1b', '0d']);
+
+    expect(runner).toHaveBeenNthCalledWith(
+      1,
+      'tmux',
+      ['-L', manager.muxSocket, 'send-keys', '-t', 'conclavehub-12345678', 'C-c'],
+      expect.objectContaining({ timeout: expect.any(Number) })
+    );
+    expect(runner).toHaveBeenNthCalledWith(
+      2,
+      'tmux',
+      ['-L', manager.muxSocket, 'send-keys', '-H', '-t', 'conclavehub-12345678', '1b', '0d'],
+      expect.objectContaining({ timeout: expect.any(Number) })
+    );
   });
 });

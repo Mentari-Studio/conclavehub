@@ -305,7 +305,7 @@ export interface MuxAttachOptions {
   rows: number;
   /** Local cwd of the attach client. */
   cwd: string;
-  env: Record<string, string>;
+  env: Record<string, string | undefined>;
 }
 
 /** A direct child process of a pane, as reported by {@link TerminalMultiplexer.getChildProcesses}. */

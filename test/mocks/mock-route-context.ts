@@ -153,6 +153,16 @@ export function createMockRouteContext(options?: {
 
     // -- InfraPort --
     mux: {
+      backend: 'tmux',
+      capabilities: {
+        attachClient: true,
+        foreignAdopt: true,
+        remote: true,
+        docker: true,
+        mouse: true,
+        teams: true,
+        paneCwd: true,
+      },
       muxSocket: 'conclavehub',
       createSession: vi.fn(),
       killSession: vi.fn(),
@@ -168,6 +178,8 @@ export function createMockRouteContext(options?: {
       updateRespawnConfig: vi.fn(),
       setHistoryLimit: vi.fn(async () => {}),
       startStatsCollection: vi.fn(),
+      sendKeys: vi.fn(async () => {}),
+      sendBytes: vi.fn(async () => {}),
     },
     runSummaryTrackers: new Map(),
     activePlanOrchestrators: new Map(),
