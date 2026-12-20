@@ -4095,6 +4095,7 @@ const CUSTOM_STT_MIN_START_SAMPLES = 16000; // 1.0s initial buffer for fast firs
 const CUSTOM_STT_MIN_HOP_SAMPLES = 11200; // 0.7s hop between live updates
 const CUSTOM_STT_MAX_BUF_SEC = 5.0;
 const CUSTOM_STT_PREROLL_SAMPLES = 4096; // keep tiny pre-roll when trimming silence/noise
+const CUSTOM_STT_CONTEXT_PAUSE_SAMPLES = 10400; // ~650ms pause ends current Whisper context cleanly
 
 function chunkStats(int16) {
   let sum = 0;
@@ -4188,6 +4189,8 @@ export function VoiceDictationButton({ onTranscript, onLiveStart, onLiveText, on
         let buf = new Int16Array(0);
         let newSamplesSinceSend = 0;
         let hopHasSpeech = false;
+        let hadSpeechInBuf = false;
+        let silentSamplesSinceSpeech = 0;
         let noiseFloorRms = 0.008;
         let speechStreak = 0;
         let inFlight = false;
@@ -4198,10 +4201,12 @@ export function VoiceDictationButton({ onTranscript, onLiveStart, onLiveText, on
 
         const runStep = async (isFinal) => {
           if (inFlight || buf.length === 0) return;
-          if (
-            !hopHasSpeech &&
-            (!isFinal || (agreement.prevWords.length === 0 && agreement.confirmedBeforeAnchor.length === 0))
-          ) {
+          if (!hopHasSpeech && !isFinal) {
+            newSamplesSinceSend = 0;
+            return;
+          }
+          if (isFinal && !hadSpeechInBuf && agreement.prevWords.length === 0) {
+            buf = new Int16Array(0);
             newSamplesSinceSend = 0;
             return;
           }
@@ -4238,7 +4243,11 @@ export function VoiceDictationButton({ onTranscript, onLiveStart, onLiveText, on
               } else if (step.confirmedDelta) {
                 cbRef.current.onTranscript?.(step.confirmedDelta);
               }
-              if (step.trimSec > 0) {
+              if (isFinal) {
+                buf = new Int16Array(0);
+                hadSpeechInBuf = false;
+                silentSamplesSinceSpeech = 0;
+              } else if (step.trimSec > 0) {
                 const trimSamples = Math.min(sendLen, Math.floor(step.trimSec * CUSTOM_STT_SAMPLE_RATE));
                 if (trimSamples > 0 && trimSamples <= buf.length) {
                   buf = buf.subarray(trimSamples).slice();
@@ -4262,13 +4271,18 @@ export function VoiceDictationButton({ onTranscript, onLiveStart, onLiveText, on
           const speechThreshold = Math.max(0.015, noiseFloorRms * 2.5);
           if (rms >= speechThreshold && peak >= 0.04) {
             speechStreak++;
-            if (speechStreak >= 2) hopHasSpeech = true;
+            silentSamplesSinceSpeech = 0;
+            if (speechStreak >= 2) {
+              hopHasSpeech = true;
+              hadSpeechInBuf = true;
+            }
           } else {
             speechStreak = 0;
+            silentSamplesSinceSpeech += pcm.length;
             noiseFloorRms = Math.min(0.03, Math.max(0.005, noiseFloorRms * 0.9 + rms * 0.1));
           }
 
-          if (!hopHasSpeech && agreement.prevWords.length === 0 && agreement.confirmedBeforeAnchor.length === 0) {
+          if (!hadSpeechInBuf && agreement.prevWords.length === 0) {
             // Keep only a tiny pre-roll while waiting for real voice (drops pure silence/noise)
             const keep = buf.subarray(Math.max(0, buf.length - CUSTOM_STT_PREROLL_SAMPLES));
             const next = new Int16Array(keep.length + pcm.length);
@@ -4283,6 +4297,12 @@ export function VoiceDictationButton({ onTranscript, onLiveStart, onLiveText, on
           next.set(pcm, buf.length);
           buf = next;
           newSamplesSinceSend += pcm.length;
+
+          // Brief pause (~650ms) ends the current Whisper context quickly so phrases never bleed
+          if (!inFlight && silentSamplesSinceSpeech >= CUSTOM_STT_CONTEXT_PAUSE_SAMPLES && hadSpeechInBuf) {
+            void runStep(true);
+            return;
+          }
 
           const readyThreshold =
             agreement.prevWords.length === 0 && agreement.confirmedBeforeAnchor.length === 0
