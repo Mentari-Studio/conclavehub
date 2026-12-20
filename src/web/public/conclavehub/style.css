@@ -2275,32 +2275,39 @@ h2.sub {
   outline-offset: 2px;
 }
 
-/* @mention picker */
+/* @mention and /command picker */
 .mention-pop {
   position: absolute;
-  bottom: calc(100% + 6px);
+  bottom: calc(100% + 8px);
   left: 8px;
   z-index: 20;
   list-style: none;
   margin: 0;
-  padding: 4px;
-  min-width: 260px;
+  padding: 6px;
+  min-width: 280px;
+  max-width: min(460px, calc(100vw - 32px));
+  max-height: 280px;
+  overflow-y: auto;
   background: var(--surface);
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md, 10px);
+  box-shadow: var(--ui-shadow-pop, 0 8px 24px rgba(0, 0, 0, 0.14));
 }
 .mention-pop li {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
+  gap: 10px;
+  padding: 8px 10px;
   border-radius: 6px;
   cursor: pointer;
   font-size: 14px;
 }
+.mention-pop li:hover:not(.on) {
+  background: var(--ui-hover);
+}
 .mention-pop li .meta {
   font-size: 12px;
+  margin-left: auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -5253,24 +5260,66 @@ button.composer-hint:hover {
   font-weight: 700;
 }
 .later-pop {
-  min-width: 240px;
+  min-width: 280px;
+  padding: 8px;
+  gap: 2px;
+  border-radius: var(--ui-radius-md, 10px);
+}
+.later-pop button[role='menuitem'] {
+  padding: 8px 12px;
+  border-radius: 6px;
+  justify-content: space-between;
 }
 .later-pop .meta {
-  margin-left: 6px;
+  margin-left: auto;
+  font-size: 12px;
 }
 .later-custom {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 6px 12px;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 10px 12px 6px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.later-custom input[type='datetime-local'] {
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
   font-size: 13px;
 }
+.later-pop > button:last-child {
+  margin-top: 6px;
+  justify-content: center;
+  font-weight: 600;
+  background: var(--accent);
+  color: var(--ui-white);
+}
+.later-pop > button:last-child:hover:not(:disabled) {
+  opacity: 0.92;
+  background: var(--accent);
+  color: var(--ui-white);
+}
+.later-pop > button:last-child:disabled {
+  opacity: 0.5;
+  background: var(--ui-hover);
+  color: var(--muted);
+  cursor: not-allowed;
+}
 .prio-pop {
-  min-width: 220px;
-  padding: 10px 12px;
+  min-width: 256px;
+  padding: 14px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
+  border-radius: var(--ui-radius-md, 10px);
 }
 .prio-pop fieldset {
   border: 0;
@@ -5278,11 +5327,38 @@ button.composer-hint:hover {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
 }
 .prio-pop legend {
+  font-size: 11px;
   font-weight: 700;
-  margin-bottom: 4px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+.prio-pop fieldset label,
+.prio-ack {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.prio-pop fieldset label:hover,
+.prio-ack:hover {
+  background: var(--ui-hover);
+}
+.prio-ack {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+  margin-top: 2px;
+}
+.prio-pop .btn {
+  width: 100%;
+  justify-content: center;
 }
 .prio-chip {
   margin: 0 0 6px;
@@ -5313,7 +5389,13 @@ button.composer-hint:hover {
   min-height: 60px;
   max-height: 260px;
   overflow-y: auto;
-  padding: 4px 2px;
+  padding: 10px 14px;
+  margin: 4px 0 8px;
+  border-radius: 8px;
+  background: var(--surface-2, #f6f8f9);
+  border: 1px solid var(--border);
+  font-size: 14px;
+  line-height: 1.5;
 }
 .composer-note {
   margin: 4px 0 0;
