@@ -1560,6 +1560,8 @@ function Composer({
   const [showFmt, setShowFmt] = useState(() => lsGet(FMT_BAR_KEY) !== '0');
   const [ctrlEnter, setCtrlEnter] = useState(() => lsGet(CTRL_ENTER_KEY) === '1');
   const [custom, setCustom] = useState('');
+  const [voiceState, setVoiceState] = useState({ recording: false, transcribing: false });
+  const isDictating = voiceState.recording || voiceState.transcribing;
   const picker = useRef(null);
   const box = useRef(null);
   const formRef = useRef(null);
@@ -1847,11 +1849,17 @@ function Composer({
           : html`<p class="meta">Nothing to preview.</p>`}
       </div>`}
       <label class="sr-only" for=${id}>${placeholder}</label>
+      ${isDictating &&
+      html`<div class="voice-status-bar" role="status" aria-live="polite">
+        <span class=${'voice-dot' + (voiceState.transcribing ? ' busy' : '')} aria-hidden="true"></span>
+        <span>${voiceState.transcribing ? 'Transcribing…' : 'Listening…'}</span>
+      </div>`}
       <textarea
         id=${id}
         rows="1"
         hidden=${preview}
-        placeholder=${placeholder}
+        disabled=${isDictating}
+        placeholder=${isDictating ? 'Dictating into chatbox…' : placeholder}
         value=${text}
         maxlength=${MAX_CHARS}
         ref=${box}
@@ -2041,6 +2049,7 @@ function Composer({
         ${left <= 1000 &&
         html`<span class=${'chars-left' + (left < 100 ? ' low' : '')} aria-live="polite">${left} left</span>`}
         <${VoiceDictationButton}
+          onLiveState=${setVoiceState}
           onLiveStart=${() => {
             const el = box.current;
             const start = el?.selectionStart ?? text.length;

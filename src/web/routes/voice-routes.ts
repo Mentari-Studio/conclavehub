@@ -226,11 +226,10 @@ export function registerVoiceRoutes(app: FastifyInstance, ctx: ConfigPort, getHo
       const form = new FormData();
       form.append('file', new Blob([new Uint8Array(wavBuf)], { type: 'audio/wav' }), 'audio.wav');
       form.append('model', stt?.model || 'Systran/faster-whisper-base');
+      form.append('vad_filter', 'true');
       if (wantTimestamps) {
         form.append('response_format', 'verbose_json');
         form.append('timestamp_granularities[]', 'word');
-      } else {
-        form.append('vad_filter', 'true');
       }
       if (reqPrompt) {
         form.append('prompt', reqPrompt.slice(-400));

@@ -4094,24 +4094,30 @@ const CUSTOM_STT_SAMPLE_RATE = 16000;
 const CUSTOM_STT_MIN_START_SAMPLES = 16000; // 1.0s initial buffer for fast first word
 const CUSTOM_STT_MIN_HOP_SAMPLES = 11200; // 0.7s hop between live updates
 const CUSTOM_STT_MAX_BUF_SEC = 5.0;
-const CUSTOM_STT_SILENCE_RMS = 0.004;
+const CUSTOM_STT_PREROLL_SAMPLES = 4096; // keep tiny pre-roll when trimming silence/noise
 
-function chunkRms(int16) {
+function chunkStats(int16) {
   let sum = 0;
+  let peak = 0;
   for (let i = 0; i < int16.length; i++) {
-    const f = int16[i] / 32768;
+    const f = Math.abs(int16[i] / 32768);
     sum += f * f;
+    if (f > peak) peak = f;
   }
-  return Math.sqrt(sum / Math.max(1, int16.length));
+  return { rms: Math.sqrt(sum / Math.max(1, int16.length)), peak };
 }
 
-export function VoiceDictationButton({ onTranscript, onLiveStart, onLiveText }) {
+export function VoiceDictationButton({ onTranscript, onLiveStart, onLiveText, onLiveState }) {
   const [status] = useFetch('api/voice/status');
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const stateRef = useRef({ ws: null, stream: null, ctx: null, proc: null, recog: null, flushTail: null });
-  const cbRef = useRef({ onTranscript, onLiveStart, onLiveText });
-  cbRef.current = { onTranscript, onLiveStart, onLiveText };
+  const cbRef = useRef({ onTranscript, onLiveStart, onLiveText, onLiveState });
+  cbRef.current = { onTranscript, onLiveStart, onLiveText, onLiveState };
+
+  useEffect(() => {
+    cbRef.current.onLiveState?.({ recording, transcribing });
+  }, [recording, transcribing]);
 
   const stopAudioCapture = () => {
     const s = stateRef.current;
@@ -4182,6 +4188,8 @@ export function VoiceDictationButton({ onTranscript, onLiveStart, onLiveText }) 
         let buf = new Int16Array(0);
         let newSamplesSinceSend = 0;
         let hopHasSpeech = false;
+        let noiseFloorRms = 0.008;
+        let speechStreak = 0;
         let inFlight = false;
         let stopped = false;
         let prompt = '';
@@ -4190,7 +4198,10 @@ export function VoiceDictationButton({ onTranscript, onLiveStart, onLiveText }) 
 
         const runStep = async (isFinal) => {
           if (inFlight || buf.length === 0) return;
-          if (!isFinal && !hopHasSpeech) {
+          if (
+            !hopHasSpeech &&
+            (!isFinal || (agreement.prevWords.length === 0 && agreement.confirmedBeforeAnchor.length === 0))
+          ) {
             newSamplesSinceSend = 0;
             return;
           }
@@ -4247,9 +4258,26 @@ export function VoiceDictationButton({ onTranscript, onLiveStart, onLiveText }) 
 
         proc.onaudioprocess = (ev) => {
           const pcm = downsampleTo16kPcm(ev.inputBuffer.getChannelData(0), ctx.sampleRate);
-          if (chunkRms(pcm) >= CUSTOM_STT_SILENCE_RMS) {
-            hopHasSpeech = true;
+          const { rms, peak } = chunkStats(pcm);
+          const speechThreshold = Math.max(0.015, noiseFloorRms * 2.5);
+          if (rms >= speechThreshold && peak >= 0.04) {
+            speechStreak++;
+            if (speechStreak >= 2) hopHasSpeech = true;
+          } else {
+            speechStreak = 0;
+            noiseFloorRms = Math.min(0.03, Math.max(0.005, noiseFloorRms * 0.9 + rms * 0.1));
           }
+
+          if (!hopHasSpeech && agreement.prevWords.length === 0 && agreement.confirmedBeforeAnchor.length === 0) {
+            // Keep only a tiny pre-roll while waiting for real voice (drops pure silence/noise)
+            const keep = buf.subarray(Math.max(0, buf.length - CUSTOM_STT_PREROLL_SAMPLES));
+            const next = new Int16Array(keep.length + pcm.length);
+            next.set(keep, 0);
+            next.set(pcm, keep.length);
+            buf = next;
+            return;
+          }
+
           const next = new Int16Array(buf.length + pcm.length);
           next.set(buf, 0);
           next.set(pcm, buf.length);

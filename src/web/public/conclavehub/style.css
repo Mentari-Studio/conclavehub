@@ -1671,6 +1671,43 @@ h2.sub {
   background: var(--error, #d93025);
   color: var(--ui-white, #fff);
 }
+.voice-status-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--ui-info-bg, #e8f1fb);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+.voice-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--error, #d93025);
+  animation: voice-pulse 1s ease-in-out infinite;
+}
+.voice-dot.busy {
+  background: var(--accent);
+}
+@keyframes voice-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.4;
+    transform: scale(0.8);
+  }
+}
+.composer-box textarea:disabled {
+  opacity: 0.72;
+  cursor: not-allowed;
+}
 /* The meeting room keeps the plain composer (select + textarea + button). */
 .meet-chat .composer {
   display: flex;
