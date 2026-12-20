@@ -1713,14 +1713,29 @@ h2.sub {
   font-weight: 500;
 }
 .voice-feedback-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  padding: 6px 10px;
+  border-radius: 6px;
   background: var(--surface-2, #f6f8f9);
   border: 1px solid var(--border);
   color: var(--text);
+  font-size: 12px;
 }
-.voice-feedback-bar .icon-btn.tiny {
-  width: 22px;
-  height: 22px;
-  font-size: 13px;
+.voice-feedback-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.voice-feedback-actions .btn.small {
+  height: 26px;
+  min-height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
 }
 .voice-lang-pop {
   display: flex;

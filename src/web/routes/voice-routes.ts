@@ -92,6 +92,43 @@ export function encodePcm16Wav(pcm16: Buffer, sampleRate = 16000, channels = 1):
   return Buffer.concat([header, pcm16]);
 }
 
+const CF_COUNTRY_TO_LANG: Record<string, string> = {
+  ID: 'id',
+  MY: 'ms',
+  JP: 'ja',
+  KR: 'ko',
+  CN: 'zh',
+  TW: 'zh',
+  HK: 'zh',
+  TH: 'th',
+  VN: 'vi',
+  DE: 'de',
+  FR: 'fr',
+  ES: 'es',
+  IT: 'it',
+  NL: 'nl',
+  PT: 'pt',
+  BR: 'pt',
+  RU: 'ru',
+  TR: 'tr',
+  IN: 'hi',
+  SA: 'ar',
+  AE: 'ar',
+  EG: 'ar',
+  US: 'en',
+  GB: 'en',
+  AU: 'en',
+  CA: 'en',
+  NZ: 'en',
+  IE: 'en',
+};
+
+/** Infer Whisper language code from Cloudflare CF-IPCountry header when user left language on auto. */
+export function inferLanguageFromCountryHeader(rawCountry: unknown): string {
+  const code = typeof rawCountry === 'string' ? rawCountry.trim().toUpperCase() : '';
+  return CF_COUNTRY_TO_LANG[code] || '';
+}
+
 /** Probe custom OpenAI-compatible STT server reachability (`/health`, fallback `/v1/models`). */
 export async function probeCustomSttHealth(transcriptionsUrl: string, apiKey?: string): Promise<boolean> {
   const headers = apiKey ? { authorization: `Bearer ${apiKey}` } : undefined;
@@ -188,7 +225,7 @@ export function registerVoiceRoutes(app: FastifyInstance, ctx: ConfigPort, getHo
     );
 
     sttScope.post<{
-      Querystring: { sampleRate?: string; language?: string; prompt?: string; timestamps?: string };
+      Querystring: { sampleRate?: string; language?: string; langHint?: string; prompt?: string; timestamps?: string };
       Body: Buffer | { audioBase64?: string; sampleRate?: number; language?: string; prompt?: string };
     }>('/api/voice/transcribe', { bodyLimit: 16 * 1024 * 1024 }, async (req, reply) => {
       const stt = await ctx.getVoiceSttConfig?.();
@@ -201,6 +238,7 @@ export function registerVoiceRoutes(app: FastifyInstance, ctx: ConfigPort, getHo
       let rawBuf: Buffer;
       let sampleRate = Number(req.query?.sampleRate) || 16000;
       let reqLanguage = typeof req.query?.language === 'string' ? req.query.language.trim() : '';
+      const langHint = typeof req.query?.langHint === 'string' ? req.query.langHint.trim() : '';
       let reqPrompt = typeof req.query?.prompt === 'string' ? req.query.prompt.trim() : '';
       const wantTimestamps = req.query?.timestamps === '1';
 
@@ -235,8 +273,12 @@ export function registerVoiceRoutes(app: FastifyInstance, ctx: ConfigPort, getHo
       if (reqPrompt) {
         form.append('prompt', reqPrompt.slice(-400));
       }
-      const language = reqLanguage || stt?.language || '';
-      if (language && language !== 'auto') {
+      const explicitLang =
+        (reqLanguage && reqLanguage !== 'auto' ? reqLanguage : '') ||
+        (stt?.language && stt.language !== 'auto' ? stt.language : '');
+      const cfLang = inferLanguageFromCountryHeader(req.headers['cf-ipcountry']);
+      const language = explicitLang || cfLang || (langHint && langHint !== 'auto' ? langHint : '');
+      if (language) {
         form.append('language', language);
       }
 

@@ -1902,39 +1902,31 @@ function Composer({
       </div>`}
       ${!isDictating &&
       voiceFeedback &&
-      html`<div class="voice-status-bar voice-feedback-bar" role="status">
-        <span>Language: <strong>${voiceFeedback.language}</strong> · Accurate?</span>
-        <button
-          type="button"
-          class="icon-btn tiny"
-          aria-label="Language was accurate"
-          title="Good"
-          onClick=${() => setVoiceFeedback(null)}
-        >
-          👍
-        </button>
-        <button
-          type="button"
-          class="icon-btn tiny"
-          aria-label="Wrong language — change STT language"
-          title="Wrong language"
-          onClick=${() => {
-            setVoiceLangVal(voiceFeedback.language === 'auto' ? '' : voiceFeedback.language);
-            setVoiceLangOpen(true);
-          }}
-        >
-          👎
-        </button>
-        <button
-          type="button"
-          class="linkish small"
-          onClick=${() => {
-            setVoiceLangVal(voiceFeedback.language === 'auto' ? '' : voiceFeedback.language);
-            setVoiceLangOpen(true);
-          }}
-        >
-          Change
-        </button>
+      html`<div class="voice-feedback-bar" role="status">
+        <span class="voice-feedback-label">
+          Detected: <strong>${voiceFeedback.language}</strong> · Right language?
+        </span>
+        <span class="voice-feedback-actions">
+          <button
+            type="button"
+            class="btn small"
+            aria-label="Language was accurate"
+            onClick=${() => setVoiceFeedback(null)}
+          >
+            👍 Yes
+          </button>
+          <button
+            type="button"
+            class="btn small"
+            aria-label="Wrong language — change STT language"
+            onClick=${() => {
+              setVoiceLangVal(voiceFeedback.language === 'auto' ? '' : voiceFeedback.language);
+              setVoiceLangOpen(true);
+            }}
+          >
+            👎 Change
+          </button>
+        </span>
       </div>`}
       ${voiceLangOpen &&
       html`<form class="voice-lang-pop" onSubmit=${saveVoiceLang}>

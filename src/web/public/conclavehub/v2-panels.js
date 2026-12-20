@@ -4114,6 +4114,25 @@ export const STT_LANGUAGES = [
   ['vi', 'Vietnamese'],
 ];
 
+const ID_TIMEZONES = new Set(['Asia/Jakarta', 'Asia/Pontianak', 'Asia/Makassar', 'Asia/Jayapura']);
+
+function inferBrowserSttLanguage() {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+    if (ID_TIMEZONES.has(tz)) return 'id';
+    const langs = navigator.languages?.length ? navigator.languages : [navigator.language || ''];
+    for (const raw of langs) {
+      const base = String(raw || '')
+        .toLowerCase()
+        .split('-')[0];
+      if (base && base !== 'en') return base;
+    }
+  } catch {
+    /* ignore */
+  }
+  return '';
+}
+
 const CUSTOM_STT_SAMPLE_RATE = 16000;
 const CUSTOM_STT_MIN_START_SAMPLES = 16000; // 1.0s initial buffer for fast first word
 const CUSTOM_STT_MIN_HOP_SAMPLES = 11200; // 0.7s hop between live updates
@@ -4246,6 +4265,8 @@ export function VoiceDictationButton({ onTranscript, onLiveStart, onLiveText, on
               sampleRate: String(CUSTOM_STT_SAMPLE_RATE),
               timestamps: '1',
             });
+            const hint = inferBrowserSttLanguage();
+            if (hint) qs.set('langHint', hint);
             if (prompt) qs.set('prompt', prompt);
             const res = await fetch(`${BASE}api/voice/transcribe?${qs.toString()}`, {
               method: 'POST',
