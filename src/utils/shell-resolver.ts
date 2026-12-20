@@ -20,11 +20,13 @@
  * @module utils/shell-resolver
  */
 
-import { accessSync, constants } from 'node:fs';
+import { accessSync, constants, existsSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
 import { userInfo } from 'node:os';
 
 /** Last-resort shells, in preference order. `/bin/sh` exists on every POSIX host. */
 const FALLBACK_SHELLS = ['/bin/bash', '/bin/zsh', '/bin/sh'];
+const WIN_FALLBACK_SHELLS = ['pwsh.exe', 'powershell.exe', 'cmd.exe'];
 
 /**
  * Shells that exist and are executable but immediately exit — a service account's
@@ -57,14 +59,42 @@ function isUsableShell(candidate: string): boolean {
   }
 }
 
+function findWindowsExecutableOnPath(binary: string): string | null {
+  if (binary.includes('\\') || binary.includes('/')) {
+    return existsSync(binary) ? binary : null;
+  }
+  const dirs = (process.env.PATH ?? '').split(delimiter).filter(Boolean);
+  for (const dir of dirs) {
+    const candidate = join(dir, binary);
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+function resolveWindowsShell(): string {
+  const candidates: string[] = [];
+  const comspec = process.env.COMSPEC?.trim() || process.env.ComSpec?.trim();
+  for (const shell of WIN_FALLBACK_SHELLS) candidates.push(shell);
+  if (comspec) candidates.push(comspec);
+
+  for (const candidate of candidates) {
+    const found = findWindowsExecutableOnPath(candidate);
+    if (found) return found;
+  }
+  return comspec || 'cmd.exe';
+}
+
 /**
  * Resolve an absolute path to an interactive shell, preferring the user's own.
  *
- * Order: `$SHELL` -> the passwd entry -> `/bin/bash` -> `/bin/zsh` -> `/bin/sh`.
- * Every candidate must be an absolute path to an executable that is not a
- * nologin-style stub. Always returns a non-empty string.
+ * POSIX order: `$SHELL` -> the passwd entry -> `/bin/bash` -> `/bin/zsh` -> `/bin/sh`.
+ * Windows order: `pwsh.exe` -> `powershell.exe` -> `cmd.exe` / `%COMSPEC%`.
  */
-export function resolveLocalShell(): string {
+export function resolveLocalShell(platform: NodeJS.Platform = process.platform): string {
+  if (platform === 'win32') {
+    return resolveWindowsShell();
+  }
+
   const candidates: string[] = [];
 
   const envShell = process.env.SHELL?.trim();
@@ -106,6 +136,8 @@ export function resolveLocalShell(): string {
  * Returns a string ready to append to an already-escaped shell path.
  */
 export function loginShellArgs(shellPath: string): string {
+  const lower = shellPath.toLowerCase();
+  if (lower.endsWith('.exe') || lower.includes('\\')) return '';
   const base = shellPath.slice(shellPath.lastIndexOf('/') + 1);
   return LOGIN_FLAG_SHELLS.has(base) ? ' -i -l' : '';
 }

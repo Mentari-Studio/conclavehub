@@ -32,6 +32,7 @@ import { sensitiveLaunchRefusal } from './agents/sensitive-data.js';
 import { EventEmitter } from 'node:events';
 import { basename, isAbsolute } from 'node:path';
 import { realpath } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { v4 as uuidv4 } from 'uuid';
 import * as pty from 'node-pty';
@@ -458,7 +459,7 @@ export function resolveMuxAttachCwd(
   // `pid: null` and a blank terminal while the wrapper tmux session and the
   // in-container grouped view had both been created successfully, so it looked
   // half-alive rather than failed.
-  return remote || docker || adopt ? '/tmp' : workingDir;
+  return remote || docker || adopt ? tmpdir() : workingDir;
 }
 
 /**

@@ -19,13 +19,20 @@ const MIN_NODE_VERSION = 18;
 
 // Claude CLI search paths (must match src/session.ts)
 const home = homedir();
-const CLAUDE_SEARCH_PATHS = [
-    join(home, '.local/bin/claude'),
-    join(home, '.claude/local/claude'),
-    '/usr/local/bin/claude',
-    join(home, '.npm-global/bin/claude'),
-    join(home, 'bin/claude'),
-];
+const CLAUDE_SEARCH_PATHS =
+    platform() === 'win32'
+        ? [
+              join(process.env.APPDATA || join(home, 'AppData', 'Roaming'), 'npm', 'claude.cmd'),
+              join(home, '.local', 'bin', 'claude.exe'),
+              join(home, '.claude', 'local', 'claude.exe'),
+          ]
+        : [
+              join(home, '.local/bin/claude'),
+              join(home, '.claude/local/claude'),
+              '/usr/local/bin/claude',
+              join(home, '.npm-global/bin/claude'),
+              join(home, 'bin/claude'),
+          ];
 
 // ============================================================================
 // Colors (with fallback for no-color environments)

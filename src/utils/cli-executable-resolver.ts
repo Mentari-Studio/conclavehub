@@ -146,7 +146,7 @@ export interface ProductionCliResolverHostOptions {
 export function isExecutableRegularFile(path: string): boolean {
   try {
     if (!statSync(path).isFile()) return false;
-    accessSync(path, constants.X_OK);
+    accessSync(path, process.platform === 'win32' ? constants.F_OK : constants.X_OK);
     return true;
   } catch {
     return false;
@@ -210,14 +210,26 @@ export function createProductionCliResolverHost(options: ProductionCliResolverHo
     shellArgs: [...shellArgs],
     findOnProcessPath: (binary) => {
       if (!SAFE_BINARY_NAME.test(binary)) return null;
+      const exts =
+        process.platform === 'win32'
+          ? [
+              '',
+              ...(process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD')
+                .split(';')
+                .map((e) => e.trim())
+                .filter(Boolean),
+            ]
+          : [''];
       for (const directory of processPath.split(delimiter).filter(Boolean)) {
-        const candidate = join(directory, binary);
-        if (isAbsolute(candidate) && isExecutableFile(candidate)) return candidate;
+        for (const ext of exts) {
+          const candidate = join(directory, `${binary}${ext}`);
+          if (isAbsolute(candidate) && isExecutableFile(candidate)) return candidate;
+        }
       }
       return null;
     },
     findInLoginShell: (binary) => {
-      if (!SAFE_BINARY_NAME.test(binary)) return null;
+      if (process.platform === 'win32' || !SAFE_BINARY_NAME.test(binary)) return null;
       const candidate = parseLoginShellResult(run(shellPath, [...shellArgs, '-c', loginShellCommand(binary)]), binary);
       return candidate && isExecutableFile(candidate) ? candidate : null;
     },

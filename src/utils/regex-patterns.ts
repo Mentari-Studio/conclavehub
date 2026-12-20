@@ -78,7 +78,7 @@ export const SPINNER_PATTERN = /[⠋⠙⠹⠸⠼⠴⠦⠧]/;
  */
 export const CLAUDE_WORKING_LINE_PATTERN = /…\s*\((?:\d+h\s+)?(?:\d+m\s+)?\d+s\b|esc to interrupt/;
 
-export const SAFE_PATH_PATTERN = /^[\p{L}\p{N}_/\-. ~]+$/u;
+export const SAFE_PATH_PATTERN = /^(?:[A-Za-z]:)?[\p{L}\p{N}_/\-. ~\\]+$/u;
 
 /**
  * Execute a global regex pattern against data, calling the callback for each match.

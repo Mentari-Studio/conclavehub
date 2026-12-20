@@ -12,6 +12,7 @@ import * as pty from 'node-pty';
 import xtermHeadless from '@xterm/headless';
 import { spawnPtyWithHelperRepair } from '../utils/node-pty-repair.js';
 import { killProcessTree } from '../utils/proc-list.js';
+import { resolveWindowsCommand } from './win-spawn.js';
 import type { DaemonSessionInfo } from './protocol.js';
 
 const { Terminal } = xtermHeadless;
@@ -246,8 +247,9 @@ export class SessionHost {
       COLORTERM: env?.COLORTERM || 'truecolor',
     };
 
+    const { file: spawnFile, argsPrefix } = resolveWindowsCommand(file, spawnEnv);
     const proc = spawnPtyWithHelperRepair(() =>
-      pty.spawn(file, args, {
+      pty.spawn(spawnFile, [...argsPrefix, ...args], {
         name: 'xterm-256color',
         cols: this.cols,
         rows: this.rows,

@@ -16,7 +16,7 @@ import { claudeProjectDirName } from '../../case-rename.js';
 import { FastifyInstance, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { join, dirname, extname, basename, isAbsolute, resolve as resolvePath } from 'node:path';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { existsSync, statSync, mkdirSync, writeFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import { finished } from 'node:stream/promises';
@@ -1430,7 +1430,7 @@ export function registerSessionRoutes(
     // "No conversation found" errors from Claude CLI.
     let validatedResumeId = body.resumeSessionId;
     if (validatedResumeId) {
-      const projectsDir = join(process.env.HOME || '/tmp', '.claude', 'projects');
+      const projectsDir = join(process.env.HOME || homedir() || tmpdir(), '.claude', 'projects');
       let found = false;
       try {
         const projectDirs = await fs.readdir(projectsDir);
@@ -1578,7 +1578,7 @@ export function registerSessionRoutes(
    * so it needs no workspace, and must not borrow the foreign one. Same value
    * `resolveMuxAttachCwd()` gives remote and docker panes.
    */
-  const ADOPTED_WRAPPER_WORKING_DIR = '/tmp';
+  const ADOPTED_WRAPPER_WORKING_DIR = tmpdir();
 
   /**
    * Targets with a wrapper being created right now. The live-session check alone
@@ -3529,7 +3529,7 @@ export function registerSessionRoutes(
     lastSubmitAt?: number;
     codexConfig?: { resumeSessionId?: string };
   }): Promise<string | null> {
-    const codexHome = process.env.CODEX_HOME || join(process.env.HOME || '/tmp', '.codex');
+    const codexHome = process.env.CODEX_HOME || join(process.env.HOME || homedir() || tmpdir(), '.codex');
     const sessionsDir = join(codexHome, 'sessions');
 
     const files: Array<{ path: string; mtimeMs: number }> = [];
@@ -5652,7 +5652,7 @@ export function registerSessionRoutes(
       .access(current)
       .then(() => true)
       .catch(() => false);
-    return finalExists ? current : process.env.HOME || '/tmp';
+    return finalExists ? current : process.env.HOME || homedir() || tmpdir();
   }
 
   /** Read the first `buf.length` bytes of a file for content sniffing. */
@@ -5863,7 +5863,7 @@ export function registerSessionRoutes(
 
   app.get('/api/history/sessions', async (req) => {
     const query = req.query as { projectKey?: string; offset?: string; limit?: string };
-    const projectsDir = join(process.env.HOME || '/tmp', '.claude', 'projects');
+    const projectsDir = join(process.env.HOME || homedir() || tmpdir(), '.claude', 'projects');
     // scanProjectDir tries smallHeadBuf (16KB, the original size) first for every
     // file and only escalates to headBuf (128KB) when that wasn't enough — see the
     // comment at the escalation site in scanProjectDir for why unconditional 128KB
@@ -5987,7 +5987,7 @@ export function registerSessionRoutes(
     // Transcript history (~/.claude/projects) — reuse the same scanner as the overview.
     const history: HistoryInput[] = [];
     try {
-      const projectsDir = join(process.env.HOME || '/tmp', '.claude', 'projects');
+      const projectsDir = join(process.env.HOME || homedir() || tmpdir(), '.claude', 'projects');
       // See the sibling allocation above for why there are two sizes.
       const smallHeadBuf = Buffer.alloc(16384);
       const headBuf = Buffer.alloc(131072);
