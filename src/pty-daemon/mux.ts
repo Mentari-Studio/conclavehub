@@ -20,6 +20,7 @@ import type {
   MuxCapabilities,
   MuxSession,
   MuxSessionWithStats,
+  PaneCaptureOptions,
   RespawnPaneOptions,
   TerminalMultiplexer,
 } from '../mux-interface.js';
@@ -27,8 +28,21 @@ import { CLEAN_EXIT_CONFIRMING_READS } from '../pane-exit-sweep.js';
 import { loadSecurityPolicy } from '../security/policy.js';
 import type { PaneExit, ProcessStats, SessionMode } from '../types.js';
 import { resolveCliBinDir } from '../utils/cli-resolver.js';
+import { formatDaemonCaptureBuffer } from './capture-format.js';
 import { PtyDaemonClient } from './client.js';
+import { dispatchPtyInput, normalizeSendInput } from './input.js';
 import { defaultPtyDaemonEndpoint, type DaemonEvent, type DaemonSessionInfo } from './protocol.js';
+import type { SessionCaptureResult, SessionFrameResult } from './session-host.js';
+
+const CAPTURE_CACHE_TTL_MS = 100;
+
+interface CachedCapture {
+  plain: string;
+  styled: string;
+  visible: SessionCaptureResult;
+  full: SessionCaptureResult;
+  at: number;
+}
 
 export interface PtyDaemonMuxOptions {
   endpoint?: string;
@@ -62,6 +76,8 @@ export class PtyDaemonMux extends MuxBase implements TerminalMultiplexer {
   private readonly testMode: boolean;
   private readonly client: PtyDaemonClient;
   private readonly mirror = new Map<string, DaemonSessionInfo>();
+  private readonly captureCache = new Map<string, CachedCapture>();
+  private readonly captureInFlight = new Set<string>();
 
   constructor(options: PtyDaemonMuxOptions = {}) {
     super('PtyDaemonMux');
@@ -193,6 +209,7 @@ export class PtyDaemonMux extends MuxBase implements TerminalMultiplexer {
     }
 
     this.mirror.delete(session.muxName);
+    this.captureCache.delete(session.muxName);
     this.sessions.delete(sessionId);
     this.saveSessions();
     this.emit('sessionKilled', { sessionId });
@@ -223,12 +240,34 @@ export class PtyDaemonMux extends MuxBase implements TerminalMultiplexer {
   async sendInput(sessionId: string, input: string, options?: { beforeDispatch?: () => boolean }): Promise<boolean> {
     const session = this.sessions.get(sessionId);
     if (!session) return false;
-    if (options?.beforeDispatch && !options.beforeDispatch()) {
-      return false;
+    if (this.testMode) {
+      return options?.beforeDispatch?.() ?? true;
     }
-    if (this.testMode) return true;
-    await this.client.request('write', { id: session.muxName, data: input });
-    return true;
+
+    const { hasCarriageReturn, textPart } = normalizeSendInput(input);
+    const needsPasteCheck =
+      (Boolean(textPart) && hasCarriageReturn && [...textPart].length > 1) || textPart.includes('\n');
+
+    let bracketedPasteMode = this.mirror.get(session.muxName)?.bracketedPasteMode ?? false;
+    if (needsPasteCheck) {
+      try {
+        const frame = await this.client.request<SessionFrameResult>('frame', { id: session.muxName, styles: false });
+        bracketedPasteMode = frame.bracketedPasteMode;
+        const info = this.mirror.get(session.muxName);
+        if (info) info.bracketedPasteMode = frame.bracketedPasteMode;
+      } catch {
+        // Fall back to mirrored mode if frame query fails.
+      }
+    }
+
+    return dispatchPtyInput({
+      input,
+      bracketedPasteMode,
+      beforeDispatch: options?.beforeDispatch,
+      write: async (data) => {
+        await this.client.request('write', { id: session.muxName, data });
+      },
+    });
   }
 
   async sendKeys(muxName: string, keys: string[]): Promise<void> {
@@ -379,6 +418,55 @@ export class PtyDaemonMux extends MuxBase implements TerminalMultiplexer {
     // No-op: daemon pushes exit events.
   }
 
+  async refreshCapture(muxName: string): Promise<void> {
+    if (this.testMode || this.captureInFlight.has(muxName)) return;
+    this.captureInFlight.add(muxName);
+    try {
+      const [plainFrame, styledFrame, visible, full] = await Promise.all([
+        this.client.request<SessionFrameResult>('frame', { id: muxName, styles: false }),
+        this.client.request<SessionFrameResult>('frame', { id: muxName, styles: true }),
+        this.client.request<SessionCaptureResult>('capture', { id: muxName, fullHistory: false }),
+        this.client.request<SessionCaptureResult>('capture', { id: muxName, fullHistory: true }),
+      ]);
+      const info = this.mirror.get(muxName);
+      if (info) info.bracketedPasteMode = plainFrame.bracketedPasteMode;
+      this.captureCache.set(muxName, {
+        plain: plainFrame.text,
+        styled: styledFrame.text,
+        visible,
+        full,
+        at: Date.now(),
+      });
+    } finally {
+      this.captureInFlight.delete(muxName);
+    }
+  }
+
+  capturePaneText(muxName: string, _paneTarget?: string, opts?: { styles?: boolean }): string | null {
+    if (this.testMode) return '';
+    const cached = this.captureCache.get(muxName);
+    if (!cached || Date.now() - cached.at > CAPTURE_CACHE_TTL_MS) {
+      void this.refreshCapture(muxName).catch(() => {});
+    }
+    if (!cached) return null;
+    return opts?.styles ? cached.styled : cached.plain;
+  }
+
+  capturePaneBuffer(muxName: string, _paneTarget?: string, opts?: PaneCaptureOptions): string | null {
+    if (this.testMode) return '';
+    const cached = this.captureCache.get(muxName);
+    if (!cached || Date.now() - cached.at > CAPTURE_CACHE_TTL_MS) {
+      void this.refreshCapture(muxName).catch(() => {});
+    }
+    if (!cached) return null;
+    const cap = opts?.fullHistory === true ? cached.full : cached.visible;
+    return formatDaemonCaptureBuffer(cap, opts);
+  }
+
+  captureActivePaneBuffer(muxName: string, opts?: PaneCaptureOptions): string | null {
+    return this.capturePaneBuffer(muxName, undefined, opts);
+  }
+
   async respawnPane(options: RespawnPaneOptions): Promise<number | null> {
     const session = this.sessions.get(options.sessionId);
     if (!session) return null;
@@ -458,6 +546,7 @@ export class PtyDaemonMux extends MuxBase implements TerminalMultiplexer {
       }
     } else if (ev.event === 'killed') {
       this.mirror.delete(ev.id);
+      this.captureCache.delete(ev.id);
     }
   }
 

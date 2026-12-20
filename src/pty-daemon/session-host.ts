@@ -179,7 +179,9 @@ export class SessionHost {
   async getFrame(styles = false): Promise<SessionFrameResult> {
     await this.flushTerminal();
     const alternateOn = this.terminal.buffer.active.type === 'alternate';
-    const text = styles ? this.serializeAddon.serialize({ scrollback: 0 }) : this.readVisibleText();
+    const text = styles
+      ? this.serializeAddon.serialize({ scrollback: 0 }).replace(/\r\n/g, '\n')
+      : this.readVisibleText();
     return {
       text,
       cols: this.cols,
