@@ -36,6 +36,88 @@ export const ChatFileSchema = z
   })
   .strict();
 
+export const LeadWorkflowOptionSchema = z
+  .object({
+    value: z.string().min(1).max(200),
+    desc: z.string().max(300).optional(),
+  })
+  .strict();
+
+export const LeadWorkflowQuestionSchema = z
+  .object({
+    id: z.string().min(1).max(40),
+    question: z.string().min(1).max(400),
+    multiSelect: z.boolean().optional(),
+    recommended: z.array(z.string().max(200)).max(8).optional(),
+    options: z.array(LeadWorkflowOptionSchema).min(1).max(8),
+  })
+  .strict();
+
+export const LeadWorkflowAnswerSchema = z
+  .object({
+    selected: z.array(z.string().max(200)).max(8),
+    other: z.string().max(500).optional(),
+  })
+  .strict();
+
+export const LeadWorkflowStepSchema = z
+  .object({
+    title: z.string().min(1).max(240),
+    detail: z.string().max(500).optional(),
+    worker: z.string().max(80).optional(),
+  })
+  .strict();
+
+export const LeadWorkflowTaskSchema = z
+  .object({
+    id: z.string().min(1).max(40),
+    label: z.string().min(1).max(300),
+    status: z.enum(['pending', 'running', 'done']),
+  })
+  .strict();
+
+export const LeadResearchNoteSchema = z
+  .object({
+    source: z.string().min(1).max(500),
+    summary: z.string().min(1).max(600),
+  })
+  .strict();
+
+export const LeadWorkflowSchema = z
+  .object({
+    title: z.string().min(1).max(200),
+    stage: z.enum(['clarify', 'researching', 'thinking', 'plan', 'goal', 'verifying', 'completed']),
+    workflowMode: z.enum(['strict', 'fast']).optional(),
+    requireCitations: z.boolean().optional(),
+    researchNotes: z.array(LeadResearchNoteSchema).max(15).optional(),
+    questions: z.array(LeadWorkflowQuestionSchema).max(8).optional(),
+    answers: z.record(z.string().max(40), LeadWorkflowAnswerSchema).optional(),
+    plan: z
+      .object({
+        subtitle: z.string().max(300).optional(),
+        steps: z.array(LeadWorkflowStepSchema).min(1).max(20),
+      })
+      .strict()
+      .optional(),
+    tasks: z.array(LeadWorkflowTaskSchema).max(20).optional(),
+    planning: z
+      .object({
+        channel: z.string().max(44),
+        thread: z.string().max(40),
+        round: z.number().int().min(1).max(3),
+        maxRounds: z.number().int().min(1).max(3),
+        participants: z.array(z.string().max(64)).max(50),
+        status: z.enum(['running', 'done']),
+      })
+      .strict()
+      .optional(),
+    autoApprove: z.boolean().optional(),
+    editedAt: z.number().optional(),
+    editedBy: z.string().max(80).optional(),
+  })
+  .strict();
+export type LeadWorkflow = z.infer<typeof LeadWorkflowSchema>;
+
 export const MessageSchema = z
   .object({
     id: z.string().regex(MESSAGE_ID_PATTERN),
@@ -90,6 +172,8 @@ export const MessageSchema = z
     /** The author asked readers to acknowledge it; `acks` holds who did. */
     requestAck: z.boolean().optional(),
     acks: z.array(z.string().max(64)).max(200).optional(),
+    /** Lead delegation workflow card (Clarify -> Plan -> Locked Checklist). */
+    leadWorkflow: LeadWorkflowSchema.optional(),
   })
   .strict();
 export type ChatMessage = z.infer<typeof MessageSchema>;
@@ -98,6 +182,8 @@ export type ChatAuthor = ChatMessage['author'];
 /** A top-level message with its thread summary. */
 export interface ChannelItem extends ChatMessage {
   replies?: { count: number; lastTs: number; authors: ChatAuthor[] };
+  /** Latest Lead Workflow state posted inside this thread (for Channel LiveCard). */
+  threadWorkflow?: { messageId: string; workflow: LeadWorkflow };
 }
 
 export function dmChannel(agentId: string): string {
@@ -237,13 +323,15 @@ export async function readChannel(
   const more = top.length > limit;
   const page = more ? top.slice(1) : top;
   const threadMeta = new Map<string, { count: number; lastTs: number; authors: ChatAuthor[] }>();
+  const threadWorkflows = new Map<string, { messageId: string; workflow: LeadWorkflow }>();
   if (page.length > 0) {
     const placeholders = page.map(() => '?').join(',');
+    const rootIds = page.map((m) => m.id);
     const tRows = db()
       .prepare(
         `SELECT root_id, reply_count, last_reply_at, participants FROM threads WHERE root_id IN (${placeholders})`
       )
-      .all(...page.map((m) => m.id)) as Array<{
+      .all(...rootIds) as Array<{
       root_id: string;
       reply_count: number;
       last_reply_at: number;
@@ -256,10 +344,30 @@ export async function readChannel(
         authors: JSON.parse(r.participants) as ChatAuthor[],
       });
     }
+    const wfRows = db()
+      .prepare(
+        `SELECT thread, doc FROM messages WHERE ws = ? AND channel = ? AND thread IN (${placeholders}) AND doc LIKE '%"leadWorkflow"%' ORDER BY ts ASC, seq ASC`
+      )
+      .all(wsId, channel, ...rootIds) as Array<{ thread: string; doc: string }>;
+    for (const row of wfRows) {
+      try {
+        const parsed = MessageSchema.safeParse(JSON.parse(row.doc));
+        if (parsed.success && parsed.data.leadWorkflow && !parsed.data.deleted) {
+          threadWorkflows.set(row.thread, { messageId: parsed.data.id, workflow: parsed.data.leadWorkflow });
+        }
+      } catch {
+        // Ignore malformed row
+      }
+    }
   }
   const items = page.map((m): ChannelItem => {
     const replies = threadMeta.get(m.id);
-    return replies && replies.count > 0 ? { ...m, replies } : m;
+    const threadWorkflow = threadWorkflows.get(m.id);
+    return {
+      ...m,
+      ...(replies && replies.count > 0 ? { replies } : {}),
+      ...(threadWorkflow ? { threadWorkflow } : {}),
+    };
   });
   return { messages: items, more };
 }

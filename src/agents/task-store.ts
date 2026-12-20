@@ -45,6 +45,12 @@ export interface Task {
   parentTaskId?: string;
   /** DAG dependency task ids that must reach `done` before this task enters `queued`. */
   dependsOn?: string[];
+  /** Lead workflow checklist step ID bound to this task (e.g. `step-1`). */
+  planStepId?: string;
+  /** Target files/modules this task owns. */
+  scope?: string;
+  /** Explicit acceptance criteria for the task. */
+  acceptanceCriteria?: string;
   origin?: TaskOrigin;
   /** 0 = created by the user; each agent hand-off adds one. */
   depth: number;
@@ -260,6 +266,9 @@ export interface NewTask {
   caseName?: string;
   parentTaskId?: string;
   dependsOn?: string[];
+  planStepId?: string;
+  scope?: string;
+  acceptanceCriteria?: string;
   initialState?: 'blocked' | 'queued';
   origin?: TaskOrigin;
   depth: number;

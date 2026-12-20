@@ -25,7 +25,7 @@ import { AgentPanel } from './agent-panel.js';
 import { SafetyNetPill } from './safety.js';
 import { LiveCard, ThreadTokenBudget, liveRoomId, threadKey, useThreadLive } from './thread-live.js';
 import { LivePip, LiveRoom } from './live-room.js';
-import { DiscussBar } from './thread-discuss.js';
+import { LeadWorkflowCard, ThreadGoalMiniBar } from './lead-workflow.js';
 import {
   DecisionGatesBanner,
   STT_LANGUAGES,
@@ -1036,17 +1036,29 @@ function Message({ m, c, inThread, grouped, root }) {
                   compact=${inThread && !m.discussionSummary}
                 />${m.editedAt && html`<${Edited} m=${m} />`} <${LinkCard} text=${m.text} />`}
       ${m.files?.length > 0 && html`<${Files} m=${m} c=${c} />`}
+      ${m.leadWorkflow &&
+      !m.deleted &&
+      html`<${LeadWorkflowCard}
+        workflow=${m.leadWorkflow}
+        onAction=${(action, payload) => c.onLeadWorkflowAction?.(m, action, payload)}
+        onOpenDiscussion=${c.onOpenDiscussion}
+        onWatchMeeting=${c.onWatchMeeting}
+      />`}
       ${m.requestAck && !m.deleted && html`<${AckBar} m=${m} c=${c} />`}
       <${Reactions} m=${m} c=${c} />
       ${!inThread && m.replies?.count > 0 && html`<${Replies} m=${m} c=${c} />`}
       ${!m.thread &&
       !m.deleted &&
-      c.live?.has(threadKey({ workspace: c.wsId, channel: m.channel, thread: m.id })) &&
+      (c.live?.has(threadKey({ workspace: c.wsId, channel: m.channel, thread: m.id })) ||
+        c.threadWorkflows?.has(m.id)) &&
       html`<${LiveCard}
-        summary=${c.live.get(threadKey({ workspace: c.wsId, channel: m.channel, thread: m.id }))}
+        summary=${c.live?.get(threadKey({ workspace: c.wsId, channel: m.channel, thread: m.id }))}
+        workflow=${c.threadWorkflows?.get(m.id)}
         agents=${c.agents}
         onAgent=${c.onAgent}
         onWatch=${c.onWatch && (() => c.onWatch(m.id))}
+        onThread=${c.onThread && (() => c.onThread(m.id))}
+        onOpenDiscussion=${c.onOpenDiscussion}
       />`}
     </div>
     ${!isEditing &&
@@ -1057,8 +1069,15 @@ function Message({ m, c, inThread, grouped, root }) {
 
 /** The channel's messages with this user's ephemeral answers merged in by time. */
 const withEphemeral = (messages, ephemeral, channel) => {
-  const mine = ephemeral.filter((e) => e.channel === channel);
+  const mine = ephemeral.filter((e) => e.channel === channel && !e.thread);
   return mine.length ? [...messages, ...mine].sort((a, b) => a.ts - b.ts) : messages;
+};
+
+/** Thread messages with ephemeral demo cards targeted to that thread appended in time order. */
+const withThreadEphemeral = (messages, ephemeral, channel, thread) => {
+  if (!thread) return messages;
+  const mine = ephemeral.filter((e) => e.channel === channel && e.thread === thread);
+  return mine.length ? [...messages, ...mine] : messages;
 };
 
 /**
@@ -1503,6 +1522,7 @@ const when = (t) =>
 function Composer({
   placeholder,
   onSend,
+  onTyping,
   id,
   wsId,
   agents,
@@ -1554,6 +1574,22 @@ function Composer({
   const [note, setNote] = useState('');
   const [caret, setCaret] = useState(0);
   const [pick, setPick] = useState(0);
+  const lastTypingPing = useRef(0);
+  const pingTyping = (val) => {
+    if (!onTyping) return;
+    if (!val.trim()) {
+      if (lastTypingPing.current) {
+        lastTypingPing.current = 0;
+        onTyping(false);
+      }
+      return;
+    }
+    const now = Date.now();
+    if (now - lastTypingPing.current >= 2500) {
+      lastTypingPing.current = now;
+      onTyping(true);
+    }
+  };
   const [acOff, setAcOff] = useState(false);
   const [pop, setPop] = useState(''); // '' | 'emoji' | 'prio' | 'later'
   const [prio, setPrio] = useState({}); // { priority?, requestAck? }
@@ -1786,6 +1822,10 @@ function Composer({
     setBusy(false);
     if (r.ok) {
       setText('');
+      if (lastTypingPing.current) {
+        lastTypingPing.current = 0;
+        onTyping?.(false);
+      }
       setFiles([]);
       setPrio({});
       setPreview(false);
@@ -1981,7 +2021,9 @@ function Composer({
         aria-autocomplete="list"
         aria-activedescendant=${options.length ? `${listId}-${pick}` : undefined}
         onInput=${(e) => {
-          setText(e.currentTarget.value);
+          const val = e.currentTarget.value;
+          setText(val);
+          pingTyping(val);
           setCaret(e.currentTarget.selectionStart);
           setAcOff(false);
         }}
@@ -4114,6 +4156,7 @@ export function ChatPage({ id, channel, me, shell, view }) {
   const [msgs, setMsgs] = useState({ messages: [], more: false, loaded: false });
   // Answers to `/` commands: shown in the channel to this user only, never stored (Mattermost's ephemeral posts).
   const [ephemeral, setEphemeral] = useState([]);
+  const [liveTypers, setLiveTypers] = useState(() => new Map());
   // Custom slash commands (Pro): an admin's /name that calls a URL. Community Edition lists none.
   const [commands, setCommands] = useState([]);
   useEffect(() => {
@@ -4458,6 +4501,53 @@ export function ChatPage({ id, channel, me, shell, view }) {
 
   useEffect(
     () =>
+      subscribe('chat:typing', ({ workspace, channel: chId, thread: thId, typers }) => {
+        if (workspace !== id) return;
+        const k = `${chId}:${thId || ''}`;
+        setLiveTypers((prev) => {
+          const next = new Map(prev);
+          if (typers?.length) next.set(k, typers);
+          else next.delete(k);
+          return next;
+        });
+      }),
+    [id]
+  );
+
+  const sendTyping = (chId, thId, active) => {
+    void api(`${base}/channels/${enc(chId)}/typing`, {
+      method: 'POST',
+      body: { ...(thId ? { thread: thId } : {}), active },
+    });
+  };
+
+  const renderTypingBar = (chId, thId = '', extraAgentIds = []) => {
+    const k = `${chId}:${thId || ''}`;
+    const sseTypers = (liveTypers.get(k) ?? []).filter((t) => !(t.kind === 'human' && t.id === meName));
+    const seen = new Set(sseTypers.map((t) => t.id));
+    const combined = [...sseTypers];
+    for (const aid of extraAgentIds) {
+      if (seen.has(aid)) continue;
+      seen.add(aid);
+      combined.push({ id: aid, name: agents.get(aid)?.name ?? aid, kind: 'agent' });
+    }
+    if (!combined.length) return null;
+    const label =
+      combined.length === 1
+        ? `${combined[0].name} is typing…`
+        : combined.length === 2
+          ? `${combined[0].name} and ${combined[1].name} are typing…`
+          : `${combined[0].name}, ${combined[1].name}, and ${combined.length - 2} ${
+              combined.length - 2 === 1 ? 'other' : 'others'
+            } are typing…`;
+    return html`<div class="typing-bar" aria-live="polite">
+      <span class="typing-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+      <span>${label}</span>
+    </div>`;
+  };
+
+  useEffect(
+    () =>
       subscribe('chat:message', ({ workspace, message: m }) => {
         if (workspace !== id) return;
         const known = [...listsRef.current.channels, ...listsRef.current.dms].some((c) => c.id === m.channel);
@@ -4671,9 +4761,23 @@ export function ChatPage({ id, channel, me, shell, view }) {
   }
 
   // What every message needs, in one object.
+  const threadWorkflows = new Map();
+  for (const m of msgs.messages) {
+    if (m.threadWorkflow?.workflow) threadWorkflows.set(m.id, m.threadWorkflow.workflow);
+  }
+  for (const m of threadMsgs) {
+    if (m.thread && m.leadWorkflow && !m.deleted) threadWorkflows.set(m.thread, m.leadWorkflow);
+  }
+  for (const e of ephemeral) {
+    if (e.channel === channel && e.thread && e.leadWorkflow) {
+      threadWorkflows.set(e.thread, e.leadWorkflow);
+    }
+  }
+
   const c = {
     agents,
     live,
+    threadWorkflows,
     wsId: id,
     me: meName,
     onThread: (tid) => setSide({ kind: 'thread', id: tid }),
@@ -4684,6 +4788,23 @@ export function ChatPage({ id, channel, me, shell, view }) {
       setSide({ kind: 'thread', id: r.thread, live: true, keep: r.channel !== channel });
     },
     onAgent: (aid) => setSide({ kind: 'agent', id: aid }),
+    onLeadWorkflowAction: async (m, action, payload = {}) => {
+      const r = await api(`${base}/channels/${enc(m.channel)}/messages/${enc(m.id)}/workflow`, {
+        method: 'POST',
+        body: { action, ...payload },
+      });
+      if (!r.ok) toast(errorText(r, 'Could not update workflow.'));
+    },
+    onOpenDiscussion: (ch, tid) => {
+      if (ch !== channel) navigate(`/w/${enc(id)}/c/${enc(ch)}?m=${enc(tid)}`);
+      setJumpTo(tid);
+      setSide({ kind: 'thread', id: tid, keep: ch !== channel });
+    },
+    onWatchMeeting: (ch, tid) => {
+      if (ch !== channel) navigate(`/w/${enc(id)}/c/${enc(ch)}?m=${enc(tid)}`);
+      setJumpTo(tid);
+      setSide({ kind: 'thread', id: tid, live: true, keep: ch !== channel });
+    },
     onImage: (url) => setViewer(images.findIndex((x) => x.url === url)),
     onDoc: (m, f) => setDoc({ url: fileUrl(id, f), name: f.name, size: f.size, author: m.author, ts: m.ts }),
     react: async (m, emoji) => {
@@ -5110,21 +5231,7 @@ export function ChatPage({ id, channel, me, shell, view }) {
       <a class="btn" href=${href('general')} onClick=${go('general')} style="align-self:flex-start">Open #general</a>
     </main>`;
   const threadControls = (mode = 'inline') =>
-    html`${!threadMsgs[0]?.taskId &&
-    html`<${DiscussBar}
-      key=${`d-${mode}-${thread}`}
-      mode=${mode}
-      wsId=${id}
-      channel=${channel}
-      thread=${thread}
-      rootText=${threadMsgs[0]?.text}
-      agentIds=${ws.agents}
-      agents=${agents}
-      lead=${ws.lead}
-      seen=${threadMsgs.length}
-      onWatch=${(discussion) => setSide({ kind: 'thread', id: thread, live: true, discussion })}
-    />`}
-    ${thread &&
+    html`${thread &&
     threadMsgs.length > 0 &&
     html`<${ThreadTokenBudget}
       key=${`tokens-${mode}-${thread}`}
@@ -5134,23 +5241,20 @@ export function ChatPage({ id, channel, me, shell, view }) {
       thread=${thread}
       canEdit=${amAdmin}
     />`}`;
-  const threadHeaderActions = () =>
-    html`${previewBtn(thread)}${!threadMsgs[0]?.taskId &&
-    html`<${DiscussBar}
-      key=${`d-header-${thread}`}
-      mode="header"
-      wsId=${id}
-      channel=${channel}
-      thread=${thread}
-      rootText=${threadMsgs[0]?.text}
-      agentIds=${ws.agents}
-      agents=${agents}
-      lead=${ws.lead}
-      seen=${threadMsgs.length}
-      onWatch=${(discussion) => setSide({ kind: 'thread', id: thread, live: true, discussion })}
-    />`}`;
+  const threadHeaderActions = () => html`${previewBtn(thread)}`;
+  const activeThreadGoal = thread
+    ? ([...threadMsgs].reverse().find((m) => !m.deleted && m.leadWorkflow?.stage === 'goal')?.leadWorkflow ??
+      [...ephemeral]
+        .reverse()
+        .find((e) => e.channel === channel && e.thread === thread && e.leadWorkflow?.stage === 'goal')?.leadWorkflow)
+    : null;
   const renderThread = ({ noteTo, clearNote, onPublished, inlineControls = true } = {}) =>
     html`${inlineControls && threadControls('inline')}
+      ${activeThreadGoal &&
+      html`<${ThreadGoalMiniBar}
+        workflow=${activeThreadGoal}
+        onWatch=${() => setSide({ kind: 'thread', id: thread, live: true })}
+      />`}
       <div class="thread-stage">
         ${!inlineControls &&
         thread &&
@@ -5163,12 +5267,20 @@ export function ChatPage({ id, channel, me, shell, view }) {
           thread=${thread}
           canEdit=${amAdmin}
         />`}
-        <${MessageList} messages=${threadMsgs} c=${c} inThread=${true} label="Thread messages" rootDivider=${true} />
+        <${MessageList}
+          messages=${withThreadEphemeral(threadMsgs, ephemeral, channel, thread)}
+          c=${c}
+          inThread=${true}
+          label="Thread messages"
+          rootDivider=${true}
+        />
       </div>
+      ${renderTypingBar(channel, thread)}
       <${Composer}
         id="compose-thread"
         key=${'t-' + thread + (noteTo ? '/note/' + noteTo : '')}
         draftKey=${draftPrefix(id) + channel + ':' + thread + (noteTo ? ':note:' + noteTo : '')}
+        onTyping=${noteTo ? undefined : (active) => sendTyping(channel, thread, active)}
         onEditLast=${noteTo
           ? undefined
           : () => {
@@ -5710,10 +5822,8 @@ export function ChatPage({ id, channel, me, shell, view }) {
                         type="button"
                         class=${cls}
                         disabled=${!canWatch}
-                        title=${canWatch
-                          ? 'Watch live agent sessions in this channel'
-                          : 'Nothing active to watch in this channel'}
-                        aria-label=${channelRoom?.needs ? 'Watch all, needs your approval' : 'Watch all'}
+                        title=${canWatch ? 'Watch live meeting in this channel' : 'Nothing active in this channel'}
+                        aria-label=${channelRoom?.needs ? 'Watch meeting, needs your approval' : 'Watch meeting'}
                         onClick=${() => canWatch && setSide({ kind: 'channel-live' })}
                       >
                         <span class="head-tool-icon" aria-hidden="true">
@@ -5731,7 +5841,7 @@ export function ChatPage({ id, channel, me, shell, view }) {
                             <circle cx="12" cy="12" r="3" />
                           </svg>
                         </span>
-                        <span class="head-tool-label">Watch all</span>
+                        <span class="head-tool-label">Watch meeting</span>
                         ${(channelRoom?.needs || canWatch) &&
                         html`<span class="head-tool-dot" aria-hidden="true"></span>`}
                       </button>`;
@@ -5905,20 +6015,7 @@ export function ChatPage({ id, channel, me, shell, view }) {
                           more=${msgs.more}
                           onTop=${older}
                         />`}
-                  ${typing.length > 0 &&
-                  html`<p class="typing typing-live" aria-live="polite">
-                    <span class="typing-dot" aria-hidden="true"></span>
-                    <span>
-                      ${typing
-                        .map((a) => {
-                          const ag = agents.get(a);
-                          const cli = status[a]?.cli || ag?.preferredCli;
-                          return (ag?.name ?? a) + (cli ? ` (${cli})` : '');
-                        })
-                        .join(', ')}
-                      ${typing.length === 1 ? ' is working on your request…' : ' are working on your request…'}
-                    </span>
-                  </p>`}
+                  ${renderTypingBar(channel, '', typing)}
                   ${ch?.archived
                     ? html`<p class="archived-note" role="status">
                         You are viewing an archived channel. New messages cannot be posted.
@@ -5948,6 +6045,7 @@ export function ChatPage({ id, channel, me, shell, view }) {
                         channels=${lists.channels.map((x) => x.id)}
                         slash=${slashList}
                         onSend=${(text, files, o) => send({ text, ...(files.length ? { files } : {}), ...o })}
+                        onTyping=${(active) => sendTyping(channel, '', active)}
                       />`}`}
                 </main>`}
         ${ask && html`<${AskText} ...${ask} onClose=${() => setAsk(null)} />`}

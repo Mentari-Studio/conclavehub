@@ -79,7 +79,7 @@ beforeEach(async () => {
 
 describe('chat store', () => {
   it('has #general, #agent-chat and one DM per agent; refuses others', async () => {
-    expect(ws.channels.map((c) => c.id)).toEqual(['general', 'agent-chat']);
+    expect(ws.channels.map((c) => c.id)).toEqual(['general', 'agent-chat', 'agent-discussion']);
     await appendMessage(ws, { channel: 'dm-coder', author: human, text: 'hi' });
     await expect(appendMessage(ws, { channel: 'random', author: human, text: 'x' })).rejects.toThrow(/No channel/);
     await expect(appendMessage(ws, { channel: 'dm-ghost', author: human, text: 'x' })).rejects.toThrow(/No channel/);

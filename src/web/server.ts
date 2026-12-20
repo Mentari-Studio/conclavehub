@@ -154,7 +154,7 @@ import { intentStore } from '../intent-store.js';
 import { agentInbox } from './agent-inbox.js';
 import { agentInboxPersistence } from './agent-inbox-persistence.js';
 import { AI_CHECK_MODEL } from '../config/ai-defaults.js';
-import { approvalInbox } from './approval-inbox.js';
+import { approvalInbox, type ApprovalItem } from './approval-inbox.js';
 import { SCREEN_BLOCKED_SOURCE } from './screen-blocked.js';
 import { PromptCacheKeepWarmService } from '../prompt-cache-keepwarm.js';
 import { fetchWorkspaceOnce } from '../git-fetch.js';
@@ -389,11 +389,12 @@ import { onSkillLearned } from '../agents/skill-store.js';
 import { isEstopActive } from '../agents/estop.js';
 import { stripAnsi as stripAnsiText } from '../utils/index.js';
 import { startCuratorScheduler, stopCuratorScheduler } from '../agents/learning.js';
-import { createChatService } from './chat-service.js';
+import { createChatService, type ChatService } from './chat-service.js';
 import { readDaemonConfig, recordDaemonRun } from '../agents/daemon-settings.js';
 import { registerChatRoutes } from './routes/chat-routes.js';
+import { answerApprovalItem } from './routes/approval-routes.js';
 import { readingsFromPlanUsage } from '../agents/usage-monitor.js';
-import { listTasks as listAgentTasks, type TaskOrigin } from '../agents/task-store.js';
+import { listTasks as listAgentTasks, taskForWorker, type TaskOrigin } from '../agents/task-store.js';
 import { tick as tickDelegation } from '../agents/delegation.js';
 import { threadTokens, THREAD_TOKEN_LIMIT } from '../agents/thread-tokens.js';
 import { createThreadTokenTracker } from './thread-token-tracker.js';
@@ -401,7 +402,7 @@ import { canWatchLiveRoom, loadLiveRoom, liveWorker, parseLiveRoomId } from './l
 import { createMeetingActivity } from './meeting-activity.js';
 import { isActivityFormat, resolveActivitySource } from './meeting-activity-readers.js';
 import { getMeeting } from '../agents/meeting-store.js';
-import { getWorkspace, listWorkspaces } from '../agents/workspace-store.js';
+import { getWorkspace, listWorkspaces, workspaceForCase } from '../agents/workspace-store.js';
 import { sweepOrphanChatFiles } from '../agents/chat-files.js';
 import { resolveCasePath } from './routes/case-routes.js';
 import { createMeetingService } from './meeting-service.js';
@@ -490,6 +491,7 @@ function warnEscapedWebviewAsset(path: string): void {
 export class WebServer extends EventEmitter {
   private app: FastifyInstance;
   private sessions: Map<string, Session> = new Map();
+  private chatService: ChatService | null = null;
   /**
    * The edit history panel's reader (edit-history-sync.ts). Reads only when the panel asks.
    * A local session's main transcript is the one the transcript watcher follows (hook-reported
@@ -869,9 +871,15 @@ export class WebServer extends EventEmitter {
     // Approvals Inbox → SSE. The singleton has no server reference; these
     // callbacks are its only way out. Broadcasts carry sessionId, so the
     // multi-user SSE scoping applies to them like any session event.
-    approvalInbox.onPending = (item) => this.broadcast(SseEvent.ApprovalPending, { ...item });
+    approvalInbox.onPending = (item) => {
+      this.broadcast(SseEvent.ApprovalPending, { ...item });
+      void this.forwardWorkerPromptToLead(item);
+    };
     approvalInbox.onUpdated = (item) => this.broadcast(SseEvent.ApprovalUpdated, { ...item });
-    approvalInbox.onResolved = (info) => this.broadcast(SseEvent.ApprovalResolved, { ...info });
+    approvalInbox.onResolved = (info) => {
+      this.broadcast(SseEvent.ApprovalResolved, { ...info });
+      this.chatService?.clearWorkerPromptTimer(info.id);
+    };
 
     // Set up mux event listeners
     this.mux.on('sessionCreated', (session) => {
@@ -1965,7 +1973,9 @@ export class WebServer extends EventEmitter {
         bench: rt.deps.bench,
         stopSession: rt.deps.stopSession,
         broadcast: (ws, message) => this.broadcast(SseEvent.ChatMessage, { workspace: ws.id, message }),
+        broadcastTyping: (event) => this.broadcast(SseEvent.ChatTyping, event),
         online: (username) => this.sse.isUserConnected(username),
+        approvalStillPending: (id) => Boolean(approvalInbox.getById(id)),
       });
       const notify = rt.deps.notify;
       rt.deps.notify = (task, change) => {
@@ -1984,6 +1994,7 @@ export class WebServer extends EventEmitter {
         () => chat.checkLimitFallbacks()
       );
       this.chatIdleListener = (sessionId) => chat.notifyIdle(sessionId);
+      this.chatService = chat;
       registerChatRoutes(
         this.app,
         chat,
@@ -1991,7 +2002,8 @@ export class WebServer extends EventEmitter {
         async (origin, crossed) => {
           if (crossed) await notifyTokenLimit(origin);
           await tickDelegation(rt.deps);
-        }
+        },
+        (item, answer) => answerApprovalItem(ctx, item, answer)
       );
       if (!this.testMode) {
         // Watch all active chat/Lead/DM agent sessions for quota hits on the same 15s cadence
@@ -3233,6 +3245,27 @@ export class WebServer extends EventEmitter {
   // user who has never seen this setting, and OFF for them would mean no tab
   // alerts, no Approvals Inbox and no respawn idle signals in every workspace
   // ConclaveHub did not scaffold itself.
+  /**
+   * Forward an interactive non-idle CLI prompt from a running delegated worker
+   * to the workspace Lead so the Lead can answer routine prompts or escalate to
+   * the human.
+   */
+  private async forwardWorkerPromptToLead(item: ApprovalItem): Promise<void> {
+    if (item.kind === 'idle' || !this.chatService) return;
+    const task = await taskForWorker(item.sessionId).catch(() => undefined);
+    if (!task) return;
+    const ws = task.origin
+      ? await getWorkspace(task.origin.workspace).catch(() => undefined)
+      : await workspaceForCase(task.caseName).catch(() => undefined);
+    if (!ws) return;
+    if (item.answerInTerminal) {
+      this.chatService.notifyWorkerTerminalPrompt(ws, item, task);
+      return;
+    }
+    if (!ws.lead || ws.lead === task.to) return;
+    this.chatService.notifyWorkerPrompt(ws, item, task);
+  }
+
   private async getWorkspaceHooksEnabled(): Promise<boolean> {
     const settings = await this.readSettings();
     return settings.workspaceHooksEnabled !== false;
@@ -3728,18 +3761,26 @@ export class WebServer extends EventEmitter {
     ) {
       return { adminOnly: true };
     }
-    // Chat: a read mark goes to its own user; a message to the workspace's members (Pro, `chat-access.ts`).
+    // Chat: a read mark goes to its own user; a message/typing event to the workspace's members (Pro, `chat-access.ts`).
     if (event.startsWith('chat:')) {
-      const d = (data ?? {}) as { user?: unknown; workspace?: unknown; message?: { channel?: unknown } };
+      const d = (data ?? {}) as {
+        user?: unknown;
+        workspace?: unknown;
+        channel?: unknown;
+        message?: { channel?: unknown };
+      };
       if (event === SseEvent.ChatRead && typeof d.user === 'string') return { username: d.user };
+      const ch =
+        typeof d.message?.channel === 'string'
+          ? d.message.channel
+          : typeof d.channel === 'string'
+            ? d.channel
+            : undefined;
       // An agent DM is the admin's own conversation, never a member's.
-      if (typeof d.message?.channel === 'string' && d.message.channel.startsWith('dm-')) return { adminOnly: true };
+      if (ch?.startsWith('dm-')) return { adminOnly: true };
       if (typeof d.workspace === 'string')
         return {
-          users:
-            typeof d.message?.channel === 'string'
-              ? channelAudience(d.workspace, d.message.channel)
-              : workspaceAudience(d.workspace),
+          users: ch ? channelAudience(d.workspace, ch) : workspaceAudience(d.workspace),
         };
       return { adminOnly: true };
     }

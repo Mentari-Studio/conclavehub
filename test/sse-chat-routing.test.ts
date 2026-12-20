@@ -24,4 +24,8 @@ describe('deriveSseHint: chat events', () => {
     });
     expect(hintFor('chat:other', {})).toEqual({ adminOnly: true });
   });
+  it('chat:typing routes channel typing to workspace audience and DM typing to admins only', () => {
+    expect(hintFor('chat:typing', { workspace: 'w', channel: 'general', typers: [] })).toEqual({ users: [] });
+    expect(hintFor('chat:typing', { workspace: 'w', channel: 'dm-mira', typers: [] })).toEqual({ adminOnly: true });
+  });
 });

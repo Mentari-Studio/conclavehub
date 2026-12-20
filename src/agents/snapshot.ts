@@ -123,7 +123,7 @@ export async function buildSnapshotWithMetrics({
       );
   const orgItems = !restrictedFree && org ? orgSliceItems(org, agent.id, (id) => names.get(id) ?? id) : [];
   const leadGuard =
-    isWorkspaceLead && memberIds.size >= 2
+    isWorkspaceLead && memberIds.size >= 2 && !ws?.leadMayCode
       ? [
           'Coordinator discipline: Do NOT write feature code, UI, or test suites yourself when teammates can own them. ' +
             'Define a concise shared contract, delegate non-overlapping tasks with delegate_task (worktree: true), ' +

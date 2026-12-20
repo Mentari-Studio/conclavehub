@@ -580,6 +580,21 @@ const AGENT_TOOL_DEFINITIONS: ToolDefinition[] = [
           maxItems: 20,
           description: 'Task DAG: upstream task ids that must reach done before this task starts.',
         },
+        plan_step_id: {
+          type: 'string',
+          maxLength: 40,
+          description: 'Checklist step ID from the locked Lead plan (e.g. "step-1"). Required in strict SOP mode.',
+        },
+        scope: {
+          type: 'string',
+          maxLength: 2000,
+          description: 'Target files/modules owned by this task. Required in strict SOP mode.',
+        },
+        acceptance_criteria: {
+          type: 'string',
+          maxLength: 2000,
+          description: 'Explicit acceptance criteria / verification check for this task. Required in strict SOP mode.',
+        },
         worktree: { type: 'boolean', description: 'Run in its own git worktree (code changes).' },
         deadline_minutes: { type: 'integer', minimum: 1, maximum: 1440 },
         budget_usd: { type: 'number', minimum: 0, maximum: 1000 },
@@ -712,6 +727,246 @@ const AGENT_TOOL_DEFINITIONS: ToolDefinition[] = [
         },
       },
       required: ['channel', 'text'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  {
+    name: 'edit_message',
+    title: 'Edit your own chat message or update a locked Plan checklist',
+    description:
+      'Edit a message you previously posted (update text and/or cross off completed items on your locked Lead Plan checklist). Only the original agent author can edit its own message.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        channel: { type: 'string', maxLength: 44 },
+        message_id: {
+          type: 'string',
+          maxLength: 40,
+          description: 'ID of your message returned by post_message / lead_clarify / lead_propose_plan',
+        },
+        text: { type: 'string', minLength: 1, maxLength: 8000 },
+        checklist_done: {
+          type: 'array',
+          items: { type: 'string', maxLength: 40 },
+          maxItems: 20,
+          description: 'Checklist step IDs (e.g. ["step-1"]) to cross off as done after reviewing worker output.',
+        },
+        checklist_undone: {
+          type: 'array',
+          items: { type: 'string', maxLength: 40 },
+          maxItems: 20,
+          description: 'Checklist step IDs to mark pending again if a check regresses.',
+        },
+      },
+      required: ['channel', 'message_id'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  {
+    name: 'lead_clarify',
+    title: 'Ask structured multiple-choice clarification questions (Lead)',
+    description:
+      'Post a compact 1-question-at-a-time clarification wizard in the thread before drafting a plan. Wait for the user to submit answers before proposing the plan.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        channel: { type: 'string', maxLength: 44 },
+        thread: { type: 'string', maxLength: 30, description: 'Thread root message ID' },
+        title: { type: 'string', minLength: 1, maxLength: 200 },
+        text: { type: 'string', maxLength: 2000, description: 'Short intro message shown above the wizard card' },
+        questions: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 8,
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', maxLength: 40 },
+              question: { type: 'string', maxLength: 400 },
+              multi_select: { type: 'boolean' },
+              recommended: { type: 'array', items: { type: 'string', maxLength: 200 }, maxItems: 8 },
+              options: {
+                type: 'array',
+                minItems: 1,
+                maxItems: 8,
+                items: {
+                  type: 'object',
+                  properties: {
+                    value: { type: 'string', maxLength: 200 },
+                    desc: { type: 'string', maxLength: 300 },
+                  },
+                  required: ['value'],
+                  additionalProperties: false,
+                },
+              },
+            },
+            required: ['id', 'question', 'options'],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ['channel', 'thread', 'title', 'questions'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  {
+    name: 'lead_propose_plan',
+    title: 'Propose an execution plan for user approval (Lead)',
+    description:
+      'Present a concise step-by-step Plan card in the thread awaiting user approval. Pass message_id to update your existing lead_clarify message in place, or omit it to post a new plan message.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        channel: { type: 'string', maxLength: 44 },
+        thread: { type: 'string', maxLength: 30 },
+        message_id: {
+          type: 'string',
+          maxLength: 40,
+          description: 'Existing workflow message ID to update in place (optional)',
+        },
+        title: { type: 'string', minLength: 1, maxLength: 200 },
+        subtitle: { type: 'string', maxLength: 300 },
+        text: { type: 'string', maxLength: 2000 },
+        steps: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 20,
+          items: {
+            type: 'object',
+            properties: {
+              title: { type: 'string', maxLength: 240 },
+              detail: { type: 'string', maxLength: 500 },
+              worker: { type: 'string', maxLength: 80 },
+            },
+            required: ['title'],
+            additionalProperties: false,
+          },
+        },
+        research_notes: {
+          type: 'array',
+          maxItems: 15,
+          description: 'Verified sources (URL, package version, or codebase path) grounding this plan.',
+          items: {
+            type: 'object',
+            properties: {
+              source: { type: 'string', minLength: 1, maxLength: 500 },
+              summary: { type: 'string', minLength: 1, maxLength: 600 },
+            },
+            required: ['source', 'summary'],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ['channel', 'thread', 'title', 'steps'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  {
+    name: 'lead_start_team_planning',
+    title: 'Start autonomous team planning in #agent-discussion (Lead)',
+    description:
+      'Open a bounded (max 3 rounds) team planning thread in #agent-discussion with all workspace agents before compiling the final Plan via lead_propose_plan.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        channel: { type: 'string', maxLength: 44 },
+        thread: { type: 'string', maxLength: 30, description: 'User thread root message ID' },
+        message_id: { type: 'string', maxLength: 40, description: 'Lead workflow message ID from lead_clarify' },
+        title: { type: 'string', minLength: 1, maxLength: 200 },
+        goal_context: { type: 'string', minLength: 1, maxLength: 6000, description: 'User request + Clarify answers' },
+        max_rounds: { type: 'integer', minimum: 1, maximum: 3, description: 'Default 3 rounds' },
+      },
+      required: ['channel', 'thread', 'message_id', 'title', 'goal_context'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  {
+    name: 'lead_start_research',
+    title: 'Enter Research & Grounding stage with mandatory citations (Lead)',
+    description:
+      'Transition an active Lead workflow to the researching stage (enabling Citation Gate) before running web_search/web_fetch and proposing the plan.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        channel: { type: 'string', maxLength: 44 },
+        message_id: { type: 'string', maxLength: 40, description: 'Lead workflow message ID' },
+        text: { type: 'string', maxLength: 2000, description: 'Optional status update message' },
+      },
+      required: ['channel', 'message_id'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  {
+    name: 'lead_sync_workers',
+    title: 'Start a bounded Blocker Huddle with specific workers (Lead)',
+    description:
+      'Open a bounded 1-2 round discussion in #agent-discussion between Lead and specific workers to resolve a mid-execution contract change or QA blocker.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        channel: { type: 'string', maxLength: 44 },
+        thread: { type: 'string', maxLength: 30, description: 'Origin thread root message ID' },
+        topic: { type: 'string', minLength: 1, maxLength: 400 },
+        workers: { type: 'array', items: { type: 'string', maxLength: 40 }, minItems: 1, maxItems: 5 },
+        rounds: { type: 'integer', minimum: 1, maximum: 2 },
+      },
+      required: ['channel', 'thread', 'topic', 'workers'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  {
+    name: 'lead_complete_workflow',
+    title: 'Complete and close a verified Lead workflow (Lead)',
+    description:
+      'Mark a locked Lead workflow as completed after all checklist items, worktree merges, downstream QA, and main-branch verification gates pass.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        channel: { type: 'string', maxLength: 44 },
+        message_id: { type: 'string', maxLength: 40, description: 'Lead workflow message ID' },
+        summary: { type: 'string', maxLength: 2000, description: 'Optional closing summary text' },
+      },
+      required: ['channel', 'message_id'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  {
+    name: 'answer_worker_prompt',
+    title: 'Answer or escalate a waiting worker CLI prompt (Lead)',
+    description:
+      'Answer a paused delegated worker CLI prompt (approve, deny, or option + option_index) when safe and covered by the plan, ' +
+      'or set escalate_to_human=true with a short reason for risky, irreversible, or ambiguous product choices.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        approval_id: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 120,
+          description: 'Pending approval ID from the notification',
+        },
+        action: { type: 'string', enum: ['approve', 'deny', 'option'] },
+        option_index: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 20,
+          description: '1-based option number when action is "option"',
+        },
+        escalate_to_human: {
+          type: 'boolean',
+          description: 'Set true to leave the prompt for the human and post a thread notice',
+        },
+        reason: { type: 'string', maxLength: 500, description: 'Short explanation when escalating to human' },
+      },
+      required: ['approval_id'],
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
@@ -1122,6 +1377,39 @@ const AGENT_TOOL_DEFINITIONS: ToolDefinition[] = [
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  // ── Lightweight Web Research Tools (Layer #9) ──
+  {
+    name: 'web_search',
+    title: 'Search the web for documentation or APIs',
+    description:
+      'Lightweight web search returning clean snippets and URLs (bounded per-session query budget). Use to verify external libraries, APIs, or best practices before proposing a plan.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', minLength: 1, maxLength: 400 },
+        max_results: { type: 'integer', minimum: 1, maximum: 10 },
+      },
+      required: ['query'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: 'web_fetch',
+    title: 'Fetch a web page as clean text',
+    description:
+      'Fetch an http(s) URL (subject to egress policy) and return clean text/markdown without spinning up a browser.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        url: { type: 'string', maxLength: 2000 },
+        max_chars: { type: 'integer', minimum: 200, maximum: 40000 },
+      },
+      required: ['url'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
   },
   {
     name: 'browser_screenshot',
@@ -1857,6 +2145,12 @@ export function createToolRunner(deps: ToolRunnerDeps) {
       };
       const message = readString(args, 'message', { max: 2000 });
       if (message) body.ask = message;
+      const planStepId = readString(args, 'plan_step_id', { max: 40 });
+      if (planStepId) body.planStepId = planStepId;
+      const scope = readString(args, 'scope', { max: 2000 });
+      if (scope) body.scope = scope;
+      const acceptanceCriteria = readString(args, 'acceptance_criteria', { max: 2000 });
+      if (acceptanceCriteria) body.acceptanceCriteria = acceptanceCriteria;
       if (args.worktree !== undefined) body.worktree = readBool(args, 'worktree', false);
       if (Array.isArray(args.depends_on)) {
         const depsList = args.depends_on.filter((x): x is string => typeof x === 'string' && x.length > 0).slice(0, 20);
@@ -1966,6 +2260,173 @@ export function createToolRunner(deps: ToolRunnerDeps) {
       if (Array.isArray(args.attachments) && args.attachments.length)
         body.attachments = await readAttachments(args.attachments);
       return agentCall({ method: 'POST', path: '/api/agents/self/post', body }, signal);
+    },
+    async edit_message(args, signal) {
+      const mid = readString(args, 'message_id', { required: true, max: 40 });
+      const text = readString(args, 'text', { max: 8000 });
+      const body: Record<string, unknown> = {
+        channel: readString(args, 'channel', { required: true, max: 44 }),
+        ...(text ? { text } : {}),
+        ...(Array.isArray(args.checklist_done) ? { checklistDone: args.checklist_done } : {}),
+        ...(Array.isArray(args.checklist_undone) ? { checklistUndone: args.checklist_undone } : {}),
+      };
+      return agentCall(
+        { method: 'PATCH', path: `/api/agents/self/messages/${encodeURIComponent(mid!)}`, body },
+        signal
+      );
+    },
+    async lead_clarify(args, signal) {
+      const channel = readString(args, 'channel', { required: true, max: 44 });
+      const thread = readString(args, 'thread', { required: true, max: 30 });
+      const title = readString(args, 'title', { required: true, max: 200 });
+      const text =
+        readString(args, 'text', { max: 2000 }) || `Clarification needed before drafting plan for "${title}":`;
+      const rawQuestions = Array.isArray(args.questions) ? args.questions : [];
+      const questions = rawQuestions.map((q: Record<string, unknown>, idx: number) => ({
+        id: typeof q.id === 'string' && q.id ? q.id : `q${idx + 1}`,
+        question: String(q.question || ''),
+        ...(q.multi_select === true ? { multiSelect: true } : {}),
+        ...(Array.isArray(q.recommended) ? { recommended: q.recommended } : {}),
+        options: Array.isArray(q.options) ? q.options : [],
+      }));
+      return agentCall(
+        {
+          method: 'POST',
+          path: '/api/agents/self/post',
+          body: {
+            channel,
+            thread,
+            text,
+            leadWorkflow: { title, stage: 'clarify', workflowMode: 'strict', questions },
+          },
+        },
+        signal
+      );
+    },
+    async lead_propose_plan(args, signal) {
+      const channel = readString(args, 'channel', { required: true, max: 44 });
+      const thread = readString(args, 'thread', { required: true, max: 30 });
+      const mid = readString(args, 'message_id', { max: 40 });
+      const title = readString(args, 'title', { required: true, max: 200 });
+      const subtitle = readString(args, 'subtitle', { max: 300 });
+      const text = readString(args, 'text', { max: 2000 }) || `Proposed execution plan for "${title}":`;
+      const steps = Array.isArray(args.steps) ? args.steps : [];
+      const rawNotes = Array.isArray(args.research_notes) ? args.research_notes : [];
+      const researchNotes = rawNotes
+        .filter((n): n is Record<string, unknown> => Boolean(n && typeof n === 'object'))
+        .map((n) => ({ source: String(n.source ?? ''), summary: String(n.summary ?? '') }))
+        .filter((n) => n.source && n.summary);
+      const tasks = steps.map((s: Record<string, unknown>, idx: number) => ({
+        id: `step-${idx + 1}`,
+        label: s.worker ? `${String(s.worker)} — ${String(s.title || '')}` : String(s.title || ''),
+        status: 'pending' as const,
+      }));
+      const leadWorkflow = {
+        title,
+        stage: 'plan',
+        plan: { ...(subtitle ? { subtitle } : {}), steps },
+        ...(researchNotes.length ? { researchNotes } : {}),
+        tasks,
+      };
+      if (mid) {
+        return agentCall(
+          {
+            method: 'PATCH',
+            path: `/api/agents/self/messages/${encodeURIComponent(mid)}`,
+            body: { channel, text, leadWorkflow },
+          },
+          signal
+        );
+      }
+      return agentCall(
+        {
+          method: 'POST',
+          path: '/api/agents/self/post',
+          body: { channel, thread, text, leadWorkflow },
+        },
+        signal
+      );
+    },
+    async lead_start_team_planning(args, signal) {
+      const channel = readString(args, 'channel', { required: true, max: 44 });
+      const thread = readString(args, 'thread', { required: true, max: 30 });
+      const messageId = readString(args, 'message_id', { required: true, max: 40 });
+      const title = readString(args, 'title', { required: true, max: 200 });
+      const goalContext = readString(args, 'goal_context', { required: true, max: 6000 });
+      const maxRounds = typeof args.max_rounds === 'number' ? args.max_rounds : undefined;
+      return agentCall(
+        {
+          method: 'POST',
+          path: '/api/agents/self/team-planning',
+          body: {
+            channel,
+            thread,
+            messageId,
+            title,
+            goalContext,
+            ...(maxRounds !== undefined ? { maxRounds } : {}),
+          },
+        },
+        signal
+      );
+    },
+    async lead_start_research(args, signal) {
+      const channel = readString(args, 'channel', { required: true, max: 44 })!;
+      const mid = readString(args, 'message_id', { required: true, max: 40 })!;
+      const text = readString(args, 'text', { max: 2000 });
+      return agentCall(
+        {
+          method: 'PATCH',
+          path: `/api/agents/self/messages/${encodeURIComponent(mid)}`,
+          body: { channel, startResearch: true, ...(text ? { text } : {}) },
+        },
+        signal
+      );
+    },
+    async lead_sync_workers(args, signal) {
+      const channel = readString(args, 'channel', { required: true, max: 44 })!;
+      const thread = readString(args, 'thread', { required: true, max: 30 })!;
+      const topic = readString(args, 'topic', { required: true, max: 400 })!;
+      const workers = Array.isArray(args.workers)
+        ? args.workers.filter((w): w is string => typeof w === 'string' && w.length > 0).slice(0, 5)
+        : [];
+      const body: Record<string, unknown> = { channel, thread, topic, workers };
+      if (args.rounds !== undefined) body.rounds = readInt(args, 'rounds', 1, 1, 2);
+      return agentCall({ method: 'POST', path: '/api/agents/self/sync-workers', body }, signal);
+    },
+    async lead_complete_workflow(args, signal) {
+      const channel = readString(args, 'channel', { required: true, max: 44 })!;
+      const mid = readString(args, 'message_id', { required: true, max: 40 })!;
+      const summary = readString(args, 'summary', { max: 2000 });
+      return agentCall(
+        {
+          method: 'PATCH',
+          path: `/api/agents/self/messages/${encodeURIComponent(mid)}`,
+          body: { channel, completeWorkflow: true, ...(summary ? { text: summary } : {}) },
+        },
+        signal
+      );
+    },
+    async answer_worker_prompt(args, signal) {
+      const approvalId = readString(args, 'approval_id', { required: true, max: 120 });
+      const action = readString(args, 'action', { max: 20 });
+      const optionIndex = typeof args.option_index === 'number' ? args.option_index : undefined;
+      const escalateToHuman = args.escalate_to_human === true;
+      const reason = readString(args, 'reason', { max: 500 });
+      return agentCall(
+        {
+          method: 'POST',
+          path: '/api/agents/self/answer-worker-prompt',
+          body: {
+            approvalId,
+            ...(action ? { action } : {}),
+            ...(optionIndex !== undefined ? { optionIndex } : {}),
+            ...(escalateToHuman ? { escalateToHuman: true } : {}),
+            ...(reason ? { reason } : {}),
+          },
+        },
+        signal
+      );
     },
     async meeting_say(args, signal) {
       const text = readString(args, 'text', { max: 8000 });
@@ -2241,6 +2702,22 @@ export function createToolRunner(deps: ToolRunnerDeps) {
       const text = readString(args, 'text', { required: true, max: 4000 })!;
       const submit = args.submit === true;
       const res = await call({ method: 'POST', path: '/api/browser/type', body: { selector, text, submit } }, signal);
+      ensureOk(res);
+      return structuredResult((res.json?.data ?? {}) as Record<string, unknown>);
+    },
+    async web_search(args, signal) {
+      const query = readString(args, 'query', { required: true, max: 400 })!;
+      const body: Record<string, unknown> = { query };
+      if (args.max_results !== undefined) body.maxResults = readInt(args, 'max_results', 5, 1, 10);
+      const res = await call({ method: 'POST', path: '/api/research/search', body }, signal);
+      ensureOk(res);
+      return structuredResult((res.json?.data ?? {}) as Record<string, unknown>);
+    },
+    async web_fetch(args, signal) {
+      const url = readString(args, 'url', { required: true, max: 2000 })!;
+      const body: Record<string, unknown> = { url };
+      if (args.max_chars !== undefined) body.maxChars = readInt(args, 'max_chars', 12000, 200, 40000);
+      const res = await call({ method: 'POST', path: '/api/research/fetch', body }, signal);
       ensureOk(res);
       return structuredResult((res.json?.data ?? {}) as Record<string, unknown>);
     },

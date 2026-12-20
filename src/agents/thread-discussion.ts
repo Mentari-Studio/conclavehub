@@ -20,6 +20,8 @@ export interface Discussion extends DiscussionOrigin {
   /** Who speaks after the current speaker this round, in order. */
   queue: string[];
   current?: string;
+  /** Participant IDs who replied "pass" in the current round (for early consensus). */
+  roundPasses?: string[];
   /** Speaks once after the last round to sum up (the lead if selected, otherwise the last participant). */
   summarizer?: string;
   phase: 'turns' | 'summary' | 'ended';
@@ -30,6 +32,42 @@ export interface Discussion extends DiscussionOrigin {
 }
 
 export const DISCUSSION_LIMITS = { minAgents: 2, maxAgents: 6, maxRounds: 3, turnTimeoutSec: 300 } as const;
+
+export function selectPlanningParticipants(
+  wsAgents: string[],
+  leadId: string,
+  max = DISCUSSION_LIMITS.maxAgents
+): string[] {
+  const unique = [...new Set(wsAgents)];
+  const others = unique.filter((id) => id !== leadId);
+  if (!unique.includes(leadId)) return others.slice(0, max);
+  const cappedOthers = others.slice(0, Math.max(0, max - 1));
+  return [...cappedOthers, leadId];
+}
+
+export function isPassReply(text: string): boolean {
+  const normalized = text.trim().toLowerCase();
+  return (
+    normalized === 'pass' ||
+    normalized === 'pass.' ||
+    normalized === 'lgtm' ||
+    normalized === 'agreed' ||
+    normalized.startsWith('pass:') ||
+    normalized.startsWith('stance: pass')
+  );
+}
+
+export function validateDiscussionReply(round: number, text: string): { ok: true } | { ok: false; reason: string } {
+  if (isPassReply(text)) return { ok: true };
+  if (round === 1 && text.trim().length < 25) {
+    return {
+      ok: false,
+      reason:
+        '[SHALLOW_DISCUSSION_REPLY] Round 1 requires concrete scope/proposal detail (owned_files, approach, or risks), or reply "pass" if your role has nothing to add.',
+    };
+  }
+  return { ok: true };
+}
 
 export const discussionKey = (o: DiscussionOrigin): string => `${o.workspace}:${o.channel}:${o.thread}`;
 
@@ -63,19 +101,36 @@ export function startDiscussion(
 }
 
 /** The state after the current speaker is done (spoke or was skipped). */
-export function nextTurn(d: Discussion, now: number): Discussion {
+export function nextTurn(d: Discussion, now: number, opts?: { passed?: boolean }): Discussion {
   if (d.phase === 'ended') return d;
   if (d.phase === 'turns') {
-    if (d.queue.length) return { ...d, current: d.queue[0], queue: d.queue.slice(1), turnStartedAt: now };
-    if (d.round < d.rounds)
+    const passes =
+      opts?.passed && d.current ? [...new Set([...(d.roundPasses ?? []), d.current])] : (d.roundPasses ?? []);
+    if (d.queue.length) {
+      return { ...d, current: d.queue[0], queue: d.queue.slice(1), roundPasses: passes, turnStartedAt: now };
+    }
+    if (d.round < d.rounds) {
+      const nonSummarizers = d.participants.filter((p) => p !== d.summarizer);
+      const earlyConsensus =
+        d.round >= 2 && nonSummarizers.length > 0 && nonSummarizers.every((p) => passes.includes(p));
+      if (earlyConsensus) {
+        if (d.summarizer) {
+          return { ...d, phase: 'summary', current: d.summarizer, queue: [], roundPasses: [], turnStartedAt: now };
+        }
+        return endDiscussion(d, 'finished');
+      }
       return {
         ...d,
         round: d.round + 1,
         current: d.participants[0],
         queue: d.participants.slice(1),
+        roundPasses: [],
         turnStartedAt: now,
       };
-    if (d.summarizer) return { ...d, phase: 'summary', current: d.summarizer, queue: [], turnStartedAt: now };
+    }
+    if (d.summarizer) {
+      return { ...d, phase: 'summary', current: d.summarizer, queue: [], roundPasses: [], turnStartedAt: now };
+    }
   }
   return endDiscussion(d, 'finished');
 }
@@ -94,12 +149,17 @@ export function turnPrompt(d: Discussion, wsName: string, name: (id: string) => 
       m.author.kind === 'human' ? `${m.author.name} (the user): ${clip(m.text, 1200)}` : `${m.author.name}: ${m.text}`
     );
   const where = `channel "${d.channel}", thread "${d.thread}"`;
+  const roundAgenda =
+    d.round === 1
+      ? `Round ${d.round} of ${d.rounds} (Scope & Proposal). State your owned_files, proposed_approach, shared_contract, and risks (or reply "pass" if nothing to add).`
+      : d.round === 2
+        ? `Round ${d.round} of ${d.rounds} (Critique & Interface Lock). Check for file/interface conflicts with Round 1 and lock shared contracts. Reply "pass" if fully aligned.`
+        : `Round ${d.round} of ${d.rounds} (Verification & DAG Sign-Off). Confirm dependsOn ordering and verification commands. Reply "pass" if ready.`;
   const head =
     d.phase === 'summary'
       ? 'Write the only user-facing summary in the user’s language. Start with the outcome, then list key decisions, open questions, ' +
         'or next steps if applicable. Aim for 120 words. Mention missing input or disagreement when it changes the outcome.'
-      : `Round ${d.round} of ${d.rounds}. This is an internal turn for the other participants. ` +
-        'Give the reasoning and technical detail they need.';
+      : `${roundAgenda} This is an internal turn for the other participants.`;
   return [
     `[ConclaveHub] Discussion in workspace "${wsName}", #${d.channel}, with ${d.participants.map(name).join(', ')}.`,
     `Topic: ${d.topic}`,

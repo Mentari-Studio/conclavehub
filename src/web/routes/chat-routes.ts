@@ -32,8 +32,12 @@ import { z } from 'zod';
 import { threadTokens, setThreadTokenLimit } from '../../agents/thread-tokens.js';
 import type { TaskOrigin } from '../../agents/task-store.js';
 import { AGENT_ID_PATTERN, AgentStoreError, getAgent } from '../../agents/agent-store.js';
+import { isToolAllowedInStage } from '../../agents/sop-stage-tools.js';
+import { recordSopViolation } from '../../agents/sop-telemetry.js';
 import { MAX_SCHEDULED, cancelScheduled, schedulePost, scheduledFor, takeDue } from '../../agents/scheduled-posts.js';
 import {
+  LeadWorkflowAnswerSchema,
+  LeadWorkflowSchema,
   MAX_MESSAGE_CHARS,
   MESSAGE_ID_PATTERN,
   ONE_EMOJI,
@@ -56,10 +60,12 @@ import {
   updateMessage,
 } from '../../agents/chat-store.js';
 import { withoutSensitive } from '../../agents/sensitive-data.js';
-import { TERMINAL, listTasks, runningWorkers } from '../../agents/task-store.js';
+import { TERMINAL, listTasks, runningWorkers, taskForWorker } from '../../agents/task-store.js';
+import { approvalInbox, type ApprovalItem } from '../approval-inbox.js';
 import { ORG_ROOT } from '../../agents/org-store.js';
 import {
   CHANNEL_ID_PATTERN,
+  DISCUSSION_CHANNEL,
   TASK_CHANNEL,
   getWorkspace,
   listWorkspaces,
@@ -67,7 +73,7 @@ import {
   workspaceForCase,
   type Workspace,
 } from '../../agents/workspace-store.js';
-import type { ChatService } from '../chat-service.js';
+import { buildThreadGoalSummary, type ChatService } from '../chat-service.js';
 import {
   CHAT_FILE_NAME,
   MAX_CHAT_FILE_BYTES,
@@ -160,6 +166,49 @@ const AgentPostSchema = PostSchema.omit({ files: true, priority: true, requestAc
       .array(z.object({ name: z.string().min(1).max(120), data: z.string().max(14_000_000) }).strict())
       .max(4)
       .optional(),
+    leadWorkflow: LeadWorkflowSchema.optional(),
+  })
+  .strict();
+
+const AgentEditSchema = z
+  .object({
+    channel: channelParam,
+    text: z.string().min(1).max(MAX_MESSAGE_CHARS).optional(),
+    leadWorkflow: LeadWorkflowSchema.optional(),
+    completeWorkflow: z.boolean().optional(),
+    startResearch: z.boolean().optional(),
+    checklistDone: z.array(z.string().min(1).max(40)).max(20).optional(),
+    checklistUndone: z.array(z.string().min(1).max(40)).max(20).optional(),
+  })
+  .strict()
+  .refine(
+    (b) =>
+      b.text !== undefined ||
+      b.leadWorkflow !== undefined ||
+      b.completeWorkflow === true ||
+      b.startResearch === true ||
+      (b.checklistDone?.length ?? 0) > 0 ||
+      (b.checklistUndone?.length ?? 0) > 0,
+    'Provide text, leadWorkflow, completeWorkflow, startResearch, checklistDone, or checklistUndone'
+  );
+
+const WorkflowRespondSchema = z
+  .object({
+    action: z.enum(['answer', 'skip', 'approve', 'revise', 'toggle_auto_approve']),
+    answers: z.record(z.string().max(40), LeadWorkflowAnswerSchema).optional(),
+    autoApprove: z.boolean().optional(),
+    note: z.string().max(500).optional(),
+  })
+  .strict();
+
+const TeamPlanningSchema = z
+  .object({
+    channel: channelParam,
+    thread: z.string().regex(MESSAGE_ID_PATTERN),
+    messageId: z.string().regex(MESSAGE_ID_PATTERN),
+    title: z.string().min(1).max(200),
+    goalContext: z.string().min(1).max(6000),
+    maxRounds: z.number().int().min(1).max(3).optional(),
   })
   .strict();
 const MAX_REMIND_AHEAD_MS = 365 * 24 * 3600_000;
@@ -276,11 +325,29 @@ async function rejectFreeTierHistoryRead(req: FastifyRequest): Promise<void> {
   }
 }
 
+export type WorkerPromptAnswerer = (
+  item: ApprovalItem,
+  answer: { action: 'approve' | 'deny' | 'option'; option?: number }
+) => Promise<
+  { ok: true; data: { id: string; sessionId: string; action: string } } | { ok: false; code: string; error: string }
+>;
+
+const AnswerWorkerPromptSchema = z
+  .object({
+    approvalId: z.string().min(1).max(120),
+    action: z.enum(['approve', 'deny', 'option']).optional(),
+    optionIndex: z.number().int().min(1).max(20).optional(),
+    escalateToHuman: z.boolean().optional(),
+    reason: z.string().max(500).optional(),
+  })
+  .strict();
+
 export function registerChatRoutes(
   app: FastifyInstance,
   chat: ChatService,
   broadcastRead: (e: { user: string; workspace: string; channel: string; ts: number }) => void = () => {},
-  tokenLimitChanged?: (origin: TaskOrigin, crossed: boolean) => Promise<void>
+  tokenLimitChanged?: (origin: TaskOrigin, crossed: boolean) => Promise<void>,
+  answerWorkerPrompt?: WorkerPromptAnswerer
 ): void {
   type P = { Params: { id: string; ch?: string }; Querystring: { before?: string; limit?: string; thread?: string } };
   registerChatAccessRoutes(app, chat);
@@ -690,9 +757,9 @@ export function registerChatRoutes(
       if (!ws.channels.some((c) => c.id === id)) throw new AgentStoreError(`No channel #${id}`, 'not_found');
       if ((b.archived !== undefined || b.readOnly !== undefined) && !isAdmin(req))
         throw new AgentStoreError('Only an admin archives a channel or makes it read-only', 'forbidden');
-      if (b.archived && (id === 'general' || id === TASK_CHANNEL))
+      if (b.archived && (id === 'general' || id === TASK_CHANNEL || id === DISCUSSION_CHANNEL))
         throw new AgentStoreError(`#${id} cannot be archived`, 'refused');
-      if (b.readOnly && (id === 'general' || id === TASK_CHANNEL))
+      if (b.readOnly && (id === 'general' || id === TASK_CHANNEL || id === DISCUSSION_CHANNEL))
         throw new AgentStoreError(`#${id} cannot be read-only: agents post there`, 'refused');
       const next = await updateWorkspace(ws.id, {
         channels: ws.channels.map((c) => {
@@ -847,6 +914,45 @@ export function registerChatRoutes(
       const { crossed, ...usage } = setThreadTokenLimit(origin, limit);
       void tokenLimitChanged?.(origin, crossed).catch((error) => req.log.warn(error, 'thread token limit update'));
       return { success: true, data: usage };
+    } catch (err) {
+      return agentErrorReply(reply, err);
+    }
+  });
+
+  app.get<D>('/api/workspaces/:id/channels/:ch/threads/:root/summary', async (req, reply) => {
+    if (!chatGate(req, reply)) return;
+    try {
+      humanOnly(req, 'reads thread goal summary');
+      const ws = await workspace(req.params.id);
+      const origin = discussionAt(req, ws);
+      const threadMsgs = await readThread(origin.workspace, origin.channel, origin.thread);
+      if (!threadMsgs.length) throw new AgentStoreError('Thread not found', 'not_found');
+      const tasks = (await listTasks()).filter(
+        (t) =>
+          t.origin?.workspace === origin.workspace &&
+          t.origin.channel === origin.channel &&
+          t.origin.thread === origin.thread
+      );
+      const budget = threadTokens(origin);
+      const agentIds = new Set<string>([
+        ...ws.agents,
+        ...tasks.map((t) => t.to),
+        ...tasks.map((t) => t.from).filter((id) => id !== 'human'),
+      ]);
+      const agentsById = new Map<string, { name: string; role?: string }>();
+      for (const aid of agentIds) {
+        const prof = await getAgent(aid);
+        if (prof) agentsById.set(aid, { name: prof.name, role: prof.role });
+      }
+      return {
+        success: true,
+        data: buildThreadGoalSummary({
+          threadMsgs,
+          tasks,
+          totalTokens: budget.tokens,
+          agentsById,
+        }),
+      };
     } catch (err) {
       return agentErrorReply(reply, err);
     }
@@ -1388,6 +1494,267 @@ export function registerChatRoutes(
         );
       reply.code(201);
       return { success: true, data: { id: msg.id, channel: msg.channel, thread: msg.thread } };
+    } catch (err) {
+      return agentErrorReply(reply, err);
+    }
+  });
+
+  app.patch<{ Params: { mid: string } }>('/api/agents/self/messages/:mid', async (req, reply) => {
+    if (!agentGate(req, reply)) return;
+    try {
+      const who = await asker(req);
+      if (who.id === ORG_ROOT)
+        throw new AgentStoreError('"self" needs the X-ConclaveHub-Parent-Session header', 'invalid');
+      const ws = await workspaceForCase(who.caseName);
+      if (!ws) throw new AgentStoreError('This session is not in a workspace', 'invalid');
+      if (!MESSAGE_ID_PATTERN.test(req.params.mid)) throw new AgentStoreError('Invalid message id', 'invalid');
+      const body = AgentEditSchema.parse(req.body ?? {});
+      const agent = await getAgent(who.id);
+      const updated = await chat.editAgentMessage(
+        ws,
+        { id: who.id, name: agent?.name ?? who.id },
+        {
+          channel: body.channel,
+          messageId: req.params.mid,
+          text: body.text,
+          leadWorkflow: body.leadWorkflow,
+          completeWorkflow: body.completeWorkflow,
+          startResearch: body.startResearch,
+          checklistDone: body.checklistDone,
+          checklistUndone: body.checklistUndone,
+        }
+      );
+      return { success: true, data: updated };
+    } catch (err) {
+      return agentErrorReply(reply, err);
+    }
+  });
+
+  app.post<{ Params: { id: string; ch: string; mid: string } }>(
+    '/api/workspaces/:id/channels/:ch/messages/:mid/workflow',
+    async (req, reply) => {
+      if (!chatGate(req, reply)) return;
+      try {
+        humanOnly(req, 'responds to a Lead workflow');
+        const ws = await workspace(req.params.id);
+        const { ch, mid } = messageParams(req);
+        const body = WorkflowRespondSchema.parse(req.body ?? {});
+        const authUser = getAuthUser(req);
+        const actor = { id: authUser.username, name: authUser.username };
+        const updated = await chat.respondLeadWorkflow(ws, actor, {
+          channel: ch,
+          messageId: mid,
+          action: body.action,
+          answers: body.answers,
+          autoApprove: body.autoApprove,
+          note: body.note,
+        });
+        return { success: true, data: updated };
+      } catch (err) {
+        return agentErrorReply(reply, err);
+      }
+    }
+  );
+
+  app.post('/api/agents/self/team-planning', async (req, reply) => {
+    if (!agentGate(req, reply)) return;
+    try {
+      const who = await asker(req);
+      if (who.id === ORG_ROOT)
+        throw new AgentStoreError('"self" needs the X-ConclaveHub-Parent-Session header', 'invalid');
+      const ws = await workspaceForCase(who.caseName);
+      if (!ws) throw new AgentStoreError('This session is not in a workspace', 'invalid');
+      const body = TeamPlanningSchema.parse(req.body ?? {});
+      const existing = await findMessage(ws.id, body.channel, body.messageId);
+      if (
+        existing?.leadWorkflow &&
+        !isToolAllowedInStage(
+          'lead_start_team_planning',
+          existing.leadWorkflow.stage,
+          existing.leadWorkflow.workflowMode
+        )
+      ) {
+        recordSopViolation({
+          code: 'WRONG_STAGE',
+          workspaceId: ws.id,
+          agentId: who.id,
+          stage: existing.leadWorkflow.stage,
+          detail: `Attempted lead_start_team_planning while stage=${existing.leadWorkflow.stage}`,
+        });
+        throw new AgentStoreError(
+          `[WRONG_STAGE] currentStage="${existing.leadWorkflow.stage}". Cannot run lead_start_team_planning in this stage.`,
+          'conflict'
+        );
+      }
+      const agent = await getAgent(who.id);
+      const data = await chat.startTeamPlanning(ws, { id: who.id, name: agent?.name ?? who.id }, body);
+      reply.code(201);
+      return { success: true, data };
+    } catch (err) {
+      return agentErrorReply(reply, err);
+    }
+  });
+
+  app.post('/api/agents/self/sync-workers', async (req, reply) => {
+    if (!agentGate(req, reply)) return;
+    try {
+      const who = await asker(req);
+      if (who.id === ORG_ROOT)
+        throw new AgentStoreError('"self" needs the X-ConclaveHub-Parent-Session header', 'invalid');
+      const ws = await workspaceForCase(who.caseName);
+      if (!ws) throw new AgentStoreError('This session is not in a workspace', 'invalid');
+      const body = z
+        .object({
+          channel: channelParam,
+          thread: z.string().regex(MESSAGE_ID_PATTERN),
+          topic: z.string().trim().min(1).max(400),
+          workers: z.array(z.string().regex(AGENT_ID_PATTERN)).min(1).max(5),
+          rounds: z.number().int().min(1).max(2).optional(),
+        })
+        .strict()
+        .parse(req.body ?? {});
+      const threadMsgs = await readThread(ws.id, body.channel, body.thread).catch(() => []);
+      const wf = [...threadMsgs].reverse().find((m) => !m.deleted && Boolean(m.leadWorkflow))?.leadWorkflow;
+      if (wf && !isToolAllowedInStage('lead_sync_workers', wf.stage, wf.workflowMode)) {
+        recordSopViolation({
+          code: 'WRONG_STAGE',
+          workspaceId: ws.id,
+          agentId: who.id,
+          stage: wf.stage,
+          detail: `Attempted lead_sync_workers while stage=${wf.stage}`,
+        });
+        throw new AgentStoreError(
+          `[WRONG_STAGE] currentStage="${wf.stage}". lead_sync_workers is only allowed during goal/verifying.`,
+          'conflict'
+        );
+      }
+      const agent = await getAgent(who.id);
+      const data = await chat.startBlockerHuddle(ws, { id: who.id, name: agent?.name ?? who.id }, body);
+      reply.code(201);
+      return { success: true, data };
+    } catch (err) {
+      return agentErrorReply(reply, err);
+    }
+  });
+
+  app.post<{ Params: { id: string; ch: string } }>('/api/workspaces/:id/channels/:ch/typing', async (req, reply) => {
+    if (!chatGate(req, reply)) return;
+    try {
+      humanOnly(req, 'sends typing state');
+      const ws = await workspace(req.params.id);
+      const ch = channelParam.parse(req.params.ch);
+      const body = z
+        .object({
+          thread: z.string().regex(MESSAGE_ID_PATTERN).optional(),
+          active: z.boolean().optional(),
+        })
+        .strict()
+        .parse(req.body ?? {});
+      const user = getAuthUser(req).username;
+      const typers = chat.setTyping(
+        ws,
+        { id: user, name: user, kind: 'human' },
+        { channel: ch, thread: body.thread },
+        body.active ?? true
+      );
+      return { success: true, data: { typers } };
+    } catch (err) {
+      return agentErrorReply(reply, err);
+    }
+  });
+
+  app.post('/api/agents/self/typing', async (req, reply) => {
+    if (!agentGate(req, reply)) return;
+    try {
+      const who = await asker(req);
+      if (who.id === ORG_ROOT)
+        throw new AgentStoreError('"self" needs the X-ConclaveHub-Parent-Session header', 'invalid');
+      const ws = await workspaceForCase(who.caseName);
+      if (!ws) throw new AgentStoreError('This session is not in a workspace', 'invalid');
+      const body = z
+        .object({
+          channel: channelParam,
+          thread: z.string().regex(MESSAGE_ID_PATTERN).optional(),
+          active: z.boolean().optional(),
+        })
+        .strict()
+        .parse(req.body ?? {});
+      const agent = await getAgent(who.id);
+      const typers = chat.setTyping(
+        ws,
+        { id: who.id, name: agent?.name ?? who.id, kind: 'agent' },
+        { channel: body.channel, thread: body.thread },
+        body.active ?? true
+      );
+      return { success: true, data: { typers } };
+    } catch (err) {
+      return agentErrorReply(reply, err);
+    }
+  });
+
+  app.post('/api/agents/self/answer-worker-prompt', async (req, reply) => {
+    if (!agentGate(req, reply)) return;
+    try {
+      const who = await asker(req);
+      if (who.id === ORG_ROOT)
+        throw new AgentStoreError('"self" needs the X-ConclaveHub-Parent-Session header', 'invalid');
+      const ws = await workspaceForCase(who.caseName);
+      if (!ws) throw new AgentStoreError('This session is not in a workspace', 'invalid');
+      if (ws.lead !== who.id) {
+        throw new AgentStoreError('Only the workspace Lead can answer worker prompts', 'forbidden');
+      }
+      const body = AnswerWorkerPromptSchema.parse(req.body ?? {});
+      const item = approvalInbox.getById(body.approvalId);
+      if (!item) {
+        throw new AgentStoreError('Approval not found or no longer pending', 'not_found');
+      }
+      const task = await taskForWorker(item.sessionId);
+      if (
+        !task ||
+        (task.origin?.workspace && task.origin.workspace !== ws.id) ||
+        (!task.origin?.workspace && task.caseName !== ws.caseName)
+      ) {
+        throw new AgentStoreError('Approval does not belong to a running worker in this workspace', 'forbidden');
+      }
+      if (body.escalateToHuman) {
+        chat.clearWorkerPromptTimer(item.id);
+        if (task.origin) {
+          const agent = await getAgent(who.id);
+          const reasonLine = body.reason?.trim() ? `\nReason: ${body.reason.trim()}` : '';
+          await chat.postAgent(
+            ws,
+            { id: who.id, name: agent?.name ?? who.id },
+            {
+              channel: task.origin.channel,
+              thread: task.origin.thread,
+              text: `Worker **@${task.to}** is paused on a CLI prompt that needs your decision.${reasonLine}`,
+            }
+          );
+        }
+        return { success: true, data: { escalated: true, approvalId: item.id, sessionId: item.sessionId } };
+      }
+      if (!body.action) {
+        throw new AgentStoreError('Provide action (approve|deny|option) or escalateToHuman: true', 'invalid');
+      }
+      if (!answerWorkerPrompt) {
+        throw new AgentStoreError('Worker prompt answering is unavailable', 'invalid');
+      }
+      const res = await answerWorkerPrompt(item, { action: body.action, option: body.optionIndex });
+      if (!res.ok) {
+        const status = res.code === 'CONFLICT' ? 409 : res.code === 'NOT_FOUND' ? 404 : 400;
+        return reply.code(status).send({ success: false, error: res.error });
+      }
+      chat.clearWorkerPromptTimer(item.id);
+      return {
+        success: true,
+        data: {
+          answered: true,
+          approvalId: item.id,
+          sessionId: item.sessionId,
+          action: body.action,
+          ...(body.optionIndex !== undefined ? { optionIndex: body.optionIndex } : {}),
+        },
+      };
     } catch (err) {
       return agentErrorReply(reply, err);
     }

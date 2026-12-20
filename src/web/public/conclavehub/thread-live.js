@@ -463,14 +463,101 @@ export async function stopAll(summary) {
   return results.filter((r) => !r.ok).length;
 }
 
-export function LiveCard({ summary, agents, onAgent, onWatch }) {
+function FinishedConfettiSvg() {
+  return html`<svg class="dash-confetti" viewBox="0 0 680 68" preserveAspectRatio="none" aria-hidden="true">
+    <path class="c-ribbon-teal" d="M-10,56 Q90,14 190,44 T390,26 T610,48 T700,18" fill="none" stroke-width="3" />
+    <path class="c-ribbon-amber" d="M-10,16 Q120,56 260,22 T520,46 T700,12" fill="none" stroke-width="2.5" />
+    <rect class="c-amber" x="38" y="10" width="7" height="4" rx="1" transform="rotate(24 38 10)" />
+    <circle class="c-teal" cx="118" cy="14" r="3" />
+    <rect class="c-cobalt" x="210" y="8" width="8" height="3.5" rx="1" transform="rotate(-18 210 8)" />
+    <polygon class="c-ok" points="310,10 315,18 305,18" />
+    <rect class="c-amber" x="372" y="14" width="7" height="4" rx="1" transform="rotate(35 372 14)" />
+    <circle class="c-cobalt" cx="430" cy="11" r="3" />
+    <rect class="c-teal" x="478" y="46" width="8" height="3.5" rx="1" transform="rotate(-25 478 46)" />
+    <circle class="c-ok" cx="525" cy="16" r="2.8" />
+    <rect class="c-amber" x="560" y="9" width="7" height="4" rx="1" transform="rotate(15 560 9)" />
+    <polygon class="c-cobalt" points="622,48 627,55 617,55" />
+    <circle class="c-amber" cx="652" cy="15" r="3.2" />
+  </svg>`;
+}
+
+export function LiveCard({ summary, workflow, agents, onAgent, onWatch, onThread, onOpenDiscussion }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const { live, needs, total, done, failed, open, startedAt } = summary;
-  const status = needs ? 'needs' : live ? 'live' : failed ? 'failed' : 'done';
+
+  // Pre-task Lead Workflow states (Clarify / Thinking / Pending Plan Approval)
+  if (!summary && workflow && workflow.stage !== 'goal') {
+    const isPlan = workflow.stage === 'plan';
+    const isThinking = workflow.stage === 'thinking';
+    const qCount = workflow.questions?.length || 0;
+    const stepCount = workflow.plan?.steps?.length || 0;
+    const p = workflow.planning;
+    const meta = isThinking
+      ? p
+        ? `· Round ${p.round}/${p.maxRounds} · #${p.channel}`
+        : '· Lead is drafting plan…'
+      : isPlan
+        ? `· Plan ready · ${stepCount} todos`
+        : `· Clarify · ${qCount} ${qCount === 1 ? 'question' : 'questions'} waiting`;
+    const note = isThinking
+      ? p
+        ? `All ${p.participants?.length || 0} workspace agents are planning in #${p.channel}.`
+        : `Drafting execution plan for ${workflow.title}…`
+      : isPlan
+        ? `${workflow.title} — review and approve the plan in thread.`
+        : `${workflow.title} — answer Lead's questions in thread to unlock the plan.`;
+    return html`<section
+      class=${'live-card ' + (isThinking ? 'st-live' : 'st-needs')}
+      aria-label="Lead workflow in this thread"
+    >
+      <header class="live-head">
+        ${isThinking
+          ? html`<span class="live-badge" aria-hidden="true">●</span>`
+          : html`<span class="live-amber-dot" aria-hidden="true"></span>`}
+        <strong>${isThinking ? 'Drafting plan' : 'Needs you'}</strong>
+        <span class="meta">${meta}</span>
+        <span class="live-space"></span>
+        ${onThread && html`<button type="button" class="btn small primary" onClick=${onThread}>Open thread</button>`}
+      </header>
+      <p class="live-wf-note">${note}</p>
+    </section>`;
+  }
+
+  // Build synthetic summary when only a Goal-stage workflow exists (e.g. demo mode)
+  const wfTasks = workflow?.tasks || [];
+  const wfDone = wfTasks.filter((t) => t.status === 'done').length;
+  const wfAllDone = wfTasks.length > 0 && wfDone === wfTasks.length;
+
+  const effSummary = summary ?? {
+    key: `wf-${workflow?.caseId || 'demo'}`,
+    tasks: [],
+    total: wfTasks.length,
+    done: wfDone,
+    failed: 0,
+    open: wfTasks.length - wfDone,
+    live: !wfAllDone,
+    needs: false,
+    startedAt: Date.now() - 4 * 60_000,
+    endedAt: wfAllDone ? Date.now() : undefined,
+    agents: wfTasks
+      .filter((t) => t.status !== 'done')
+      .map((t, idx) => ({ id: `worker-${idx}`, name: t.label.split('—')[0].trim(), state: 'working', doing: t.label })),
+  };
+
+  const { live, needs, total, done, failed, open, startedAt } = effSummary;
+  const useWfCounts = workflow?.stage === 'goal' && wfTasks.length > 0;
+  const showDone = useWfCounts ? wfDone : done;
+  const showTotal = useWfCounts ? wfTasks.length : total;
+  const isLive = useWfCounts ? !wfAllDone || live : live;
+  const status = needs ? 'needs' : isLive ? 'live' : failed ? 'failed' : 'done';
   const head = { needs: 'Needs you', live: 'Live', failed: 'Finished with failures', done: 'Finished' }[status];
+
   const stop = async () => {
+    if (!summary) {
+      setAsking(false);
+      return;
+    }
     setBusy(true);
     setError('');
     const failedStops = await stopAll(summary);
@@ -478,56 +565,454 @@ export function LiveCard({ summary, agents, onAgent, onWatch }) {
     setAsking(false);
     if (failedStops) setError(`${failedStops} task${failedStops === 1 ? '' : 's'} could not be stopped.`);
   };
+
+  // Celebratory Finished Mini-Dashboard
+  if (status === 'done') {
+    return html`<${FinishedDashboard}
+      summary=${effSummary}
+      workflow=${workflow}
+      agents=${agents}
+      onAgent=${onAgent}
+      onOpenDiscussion=${onOpenDiscussion}
+    />`;
+  }
+
+  const activeTodoIdx = wfTasks.findIndex((t) => t.status !== 'done');
+  const activeAgentCount = effSummary.agents.filter((a) => a.state === 'working' || a.state === 'needs').length;
+
   return html`<section class=${'live-card st-' + status} aria-label="Work in this thread">
     <header class="live-head">
       ${needs
-        ? html`<${ActionDot} />`
-        : html`<span class="live-badge" aria-hidden="true">${live ? '●' : failed ? '!' : '✓'}</span>`}
+        ? html`<span class="live-amber-dot" aria-hidden="true"></span>`
+        : html`<span class="live-badge" aria-hidden="true">${isLive ? '●' : failed ? '!' : '✓'}</span>`}
       <strong>${head}</strong>
       <span class="meta">
-        ${live ? `· ${elapsed(Date.now() - startedAt)} ` : ''}· ${done}/${total} tasks
-        done${failed ? ` · ${failed} failed` : ''}
+        ${isLive ? `· ${elapsed(Date.now() - startedAt)} ` : ''}· ${showDone}/${showTotal}
+        ${useWfCounts ? ' todos' : ' tasks'}
+        done${failed ? ` · ${failed} failed` : ''}${workflow?.editedLabel ? ` · ${workflow.editedLabel}` : ''}
       </span>
       <span class="live-space"></span>
       ${onWatch &&
-      (live || needs) &&
+      (isLive || needs) &&
       html`<button
         type="button"
         class="btn small primary live-watch"
-        aria-label=${needs ? 'Watch live, needs your approval' : undefined}
+        aria-label=${needs ? 'Watch meeting, needs your approval' : undefined}
         onClick=${onWatch}
       >
-        Watch live
+        Watch meeting
       </button>`}
       ${open > 0 &&
       !asking &&
       html`<button type="button" class="btn small live-stop" onClick=${() => setAsking(true)}>Stop all</button>`}
     </header>
-    ${asking &&
-    html`<div class="live-confirm" role="alertdialog" aria-label="Stop all work in this thread?">
-      <span>Stop ${open} open task${open === 1 ? '' : 's'} in this thread? Agents stop where they are.</span>
-      <button type="button" class="btn small" onClick=${() => setAsking(false)} disabled=${busy}>Keep working</button>
-      <button type="button" class="btn small danger" onClick=${stop} disabled=${busy}>
-        ${busy ? 'Stopping…' : 'Stop all'}
-      </button>
-    </div>`}
-    ${error && html`<p class="live-error" role="alert">${error}</p>`}
-    ${live
-      ? html`<ul class="live-agents">
-          ${summary.agents.map((a) => {
-            const agent = agents.get(a.id) ?? { id: a.id, name: a.id };
-            return html`<li key=${a.id} class=${'live-agent st-' + a.state}>
-              <img class="av" src=${agentAvatar(agent)} alt="" width="20" height="20" />
-              <button type="button" class="msg-who link live-name" onClick=${() => onAgent?.(a.id)}>
-                ${agent.name}
-              </button>
-              <span class=${'live-state st-' + a.state}>${STATE_LABEL[a.state]}</span>
-              ${a.doing && html`<span class="live-doing">${a.doing}</span>`}
+    <div class="live-body">
+      ${asking &&
+      html`<div class="live-confirm" role="alertdialog" aria-label="Stop all work in this thread?">
+        <span>Stop ${open} open task${open === 1 ? '' : 's'} in this thread? Agents stop where they are.</span>
+        <button type="button" class="btn small" onClick=${() => setAsking(false)} disabled=${busy}>Keep working</button>
+        <button type="button" class="btn small danger" onClick=${stop} disabled=${busy}>
+          ${busy ? 'Stopping…' : 'Stop all'}
+        </button>
+      </div>`}
+      ${error && html`<p class="live-error" role="alert">${error}</p>`}
+      ${useWfCounts &&
+      html`<div class="live-sec-title">Plan Checklist (Lead-managed)</div>
+        <ul class="live-todos">
+          ${wfTasks.map((t, idx) => {
+            const isDone = t.status === 'done';
+            const isActive = !isDone && idx === activeTodoIdx;
+            return html`<li
+              key=${t.id}
+              class=${'live-todo' + (isDone ? ' done' : isActive ? (needs ? ' wait' : ' active') : '')}
+            >
+              <span class="live-todo-ic" aria-hidden="true">${isDone ? '✓' : isActive ? (needs ? '?' : '●') : ''}</span>
+              <span class="live-todo-txt">${t.label}</span>
+              ${isActive &&
+              html`<span class=${'live-todo-pill ' + (needs ? 'wait' : 'now')}>
+                ${needs ? 'Waiting you' : activeAgentCount > 1 ? `Now · ${activeAgentCount} agents` : 'Now'}
+              </span>`}
             </li>`;
           })}
-        </ul>`
-      : html`<${Recap} summary=${summary} agents=${agents} onAgent=${onAgent} />`}
+        </ul>`}
+      ${isLive
+        ? html`${useWfCounts && effSummary.agents.length > 0 && html`<div class="live-sec-title">Agents Working</div>`}
+            <ul class="live-agents">
+              ${effSummary.agents.map((a) => {
+                const agent = agents.get(a.id) ?? { id: a.id, name: a.name || a.id };
+                return html`<li key=${a.id} class=${'live-agent st-' + a.state}>
+                  <img class="av" src=${agentAvatar(agent)} alt="" width="20" height="20" />
+                  <button type="button" class="msg-who link live-name" onClick=${() => onAgent?.(a.id)}>
+                    ${agent.name}
+                  </button>
+                  <span class=${'live-state st-' + a.state}>${STATE_LABEL[a.state]}</span>
+                  ${a.doing && html`<span class="live-doing">${a.doing}</span>`}
+                </li>`;
+              })}
+            </ul>`
+        : html`<${Recap} summary=${effSummary} agents=${agents} onAgent=${onAgent} />`}
+    </div>
   </section>`;
+}
+
+/**
+ * Celebratory Finished Mini-Dashboard with Aurora ribbon & confetti banner, KPI tiles,
+ * completed checklist chips, team avatars, Summary modal trigger, and Preview CTA.
+ */
+function FinishedDashboard({ summary, workflow, agents, onAgent, onOpenDiscussion }) {
+  const recap = threadRecap(summary);
+  const { tests, page, models, files } = recap;
+  const origin = summary.tasks[0]?.origin;
+  const workspace = origin?.workspace;
+  const [tokens, setTokens] = useState(null);
+  const [learned, setLearned] = useState(null);
+  const [summaryOpen, setSummaryOpen] = useState(false);
+
+  useEffect(() => {
+    if (!origin) return;
+    let alive = true;
+    const at = [origin.workspace, origin.channel, origin.thread].map(encodeURIComponent);
+    api(`api/workspaces/${at[0]}/channels/${at[1]}/threads/${at[2]}/token-budget`).then(
+      (r) => alive && r.ok && setTokens(r.json.data.tokens)
+    );
+    api('api/agents/learned?limit=200').then((r) => alive && r.ok && setLearned(learnedInThread(r.json.data, summary)));
+    return () => {
+      alive = false;
+    };
+  }, [summary.key, summary.endedAt]);
+
+  const wfTasks = workflow?.tasks || [];
+  const totalCount = wfTasks.length || summary.total || 0;
+  const doneCount = wfTasks.length ? wfTasks.filter((t) => t.status === 'done').length : summary.done || 0;
+  const headline = workflow?.title || 'Goal completed';
+  const subline = wfTasks.length
+    ? `All ${doneCount} todos crossed off${workflow?.editedLabel ? ` · ${workflow.editedLabel}` : ''}`
+    : `${doneCount}/${totalCount} tasks finished`;
+  const tokenVal = !origin
+    ? '—'
+    : tokens === null
+      ? '…'
+      : compactTokens(tokens) === 'Tokens'
+        ? '0'
+        : compactTokens(tokens);
+  const teamIds = recap.agents.length > 0 ? recap.agents : [...agents.keys()].slice(0, 3);
+  const modelText = models.length === 1 ? modelName(models[0]) : models.length > 1 ? `${models.length} models` : '';
+
+  return html`<section class="live-card st-done st-done-dash" aria-label="Finished work summary">
+    <div class="dash-banner">
+      <${FinishedConfettiSvg} />
+      <span class="dash-ribbon">✓ Goal Shipped</span>
+      <div class="dash-headline">
+        <strong>${headline}</strong>
+        <span>${subline}</span>
+      </div>
+      <div class="dash-banner-right">
+        <button type="button" class="btn small" onClick=${() => setSummaryOpen(true)}>Summary</button>
+        ${page &&
+        workspace &&
+        html`<button type="button" class="btn small primary" title=${page} onClick=${() => openPreview(origin)}>
+          Preview
+        </button>`}
+      </div>
+    </div>
+
+    <div class="dash-body">
+      <div class="dash-kpis">
+        <div class="dash-kpi ok">
+          <span class="dash-kpi-val">${doneCount} / ${totalCount}</span>
+          <span class="dash-kpi-lbl">${wfTasks.length ? 'Todos Done' : 'Tasks Done'}</span>
+        </div>
+        ${tests &&
+        html`<div class=${'dash-kpi ' + (tests.failed ? 'bad' : 'ok')}>
+          <span class="dash-kpi-val">${tests.passed}${tests.failed ? ` / ${tests.passed + tests.failed}` : ''}</span>
+          <span class="dash-kpi-lbl">${tests.failed ? `${tests.failed} Failed` : 'Tests Passed'}</span>
+        </div>`}
+        <div class="dash-kpi">
+          <span class="dash-kpi-val">${elapsed((summary.endedAt ?? Date.now()) - summary.startedAt)}</span>
+          <span class="dash-kpi-lbl">Total Time</span>
+        </div>
+        <div class="dash-kpi">
+          <span class="dash-kpi-val" title=${tokens?.toLocaleString() || undefined}>${tokenVal}</span>
+          <span class="dash-kpi-lbl">Tokens Used</span>
+        </div>
+        ${learned !== null &&
+        html`<div class="dash-kpi">
+          <span class="dash-kpi-val">${learned > 0 ? `+${learned}` : '0'}</span>
+          <span class="dash-kpi-lbl">${learned === 1 ? 'Skill Learned' : 'Skills Learned'}</span>
+        </div>`}
+      </div>
+
+      ${wfTasks.length > 0 &&
+      html`<div class="dash-chips">
+        ${wfTasks.map(
+          (t) =>
+            html`<span class="dash-chip" key=${t.id}>
+              <span class="dash-chip-ck" aria-hidden="true">✓</span> ${t.label}
+            </span>`
+        )}
+      </div>`}
+
+      <div class="dash-foot">
+        <span class="live-team" aria-label="Agents in this work">
+          ${teamIds.slice(0, 6).map((aid) => {
+            const agent = agents.get(aid) ?? { id: aid, name: aid };
+            return html`<button
+              type="button"
+              key=${aid}
+              class="live-team-av"
+              title=${agent.name}
+              onClick=${() => onAgent?.(aid)}
+            >
+              <img class="av" src=${agentAvatar(agent)} alt=${agent.name} width="22" height="22" />
+            </button>`;
+          })}
+          ${teamIds.length > 6 && html`<span class="meta">+${teamIds.length - 6}</span>`}
+        </span>
+        <span class="meta">
+          ${teamIds.length}
+          ${teamIds.length === 1 ? 'agent' : 'agents'}${modelText ? ` · ${modelText}` : ''}${files.length > 0
+            ? ` · ${files.length} ${files.length === 1 ? 'file' : 'files'}`
+            : ''}
+        </span>
+      </div>
+    </div>
+    ${summaryOpen &&
+    html`<${GoalSummaryModal}
+      origin=${origin}
+      summary=${summary}
+      workflow=${workflow}
+      agents=${agents}
+      tokens=${tokens}
+      learned=${learned}
+      previewPage=${page}
+      onClose=${() => setSummaryOpen(false)}
+      onOpenDiscussion=${onOpenDiscussion}
+      onPreview=${() => origin && openPreview(origin)}
+    />`}
+  </section>`;
+}
+
+function GoalSummaryModal({
+  origin,
+  summary,
+  workflow,
+  agents,
+  tokens,
+  learned,
+  previewPage,
+  onClose,
+  onOpenDiscussion,
+  onPreview,
+}) {
+  const dlgRef = useRef(null);
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(Boolean(origin));
+
+  useEffect(() => {
+    const dlg = dlgRef.current;
+    if (dlg && !dlg.open) dlg.showModal?.();
+  }, []);
+
+  useEffect(() => {
+    if (!origin) return;
+    let alive = true;
+    setLoading(true);
+    const at = [origin.workspace, origin.channel, origin.thread].map(encodeURIComponent);
+    api(`api/workspaces/${at[0]}/channels/${at[1]}/threads/${at[2]}/summary`)
+      .then((r) => {
+        if (alive && r.ok) setData(r.json.data);
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [origin?.workspace, origin?.channel, origin?.thread]);
+
+  const recap = threadRecap(summary);
+  const wfTasks = workflow?.tasks || [];
+  const title = data?.title || workflow?.title || 'Goal Summary';
+  const durationMs = data?.durationMs || Math.max(0, (summary.endedAt ?? Date.now()) - summary.startedAt);
+  const totalTokens = data?.totalTokens ?? tokens;
+  const tokenText =
+    totalTokens === null || totalTokens === undefined
+      ? '—'
+      : compactTokens(totalTokens) === 'Tokens'
+        ? '0'
+        : `${compactTokens(totalTokens)} tokens`;
+
+  const checklist = data?.checklist?.length
+    ? data.checklist
+    : wfTasks.length
+      ? wfTasks
+      : recap.rows.map((r) => ({
+          id: r.id,
+          label: r.title,
+          status: r.state === 'done' ? 'done' : 'pending',
+          agent: agents.get(r.agent)?.name ?? r.agent,
+          summary: r.text,
+        }));
+
+  const clarifyAnswers =
+    data?.clarifyAnswers ??
+    (workflow?.questions ?? []).map((q) => {
+      const a = workflow?.answers?.[q.id];
+      const parts = [...(a?.selected ?? []), ...(a?.other?.trim() ? [a.other.trim()] : [])];
+      return { question: q.question, answer: parts.length ? parts.join(', ') : '(skipped / default)' };
+    });
+
+  const planning = data?.planning ?? workflow?.planning ?? null;
+  const filesChanged = data?.filesChanged ?? recap.files;
+  const agentBreakdown =
+    data?.agentBreakdown ??
+    recap.agents.map((aid) => ({
+      id: aid,
+      name: agents.get(aid)?.name ?? aid,
+      role: agents.get(aid)?.role ?? 'Agent',
+      model: '—',
+      tasksDone: summary.tasks.filter((t) => t.to === aid && t.state === 'done').length,
+      tasksTotal: summary.tasks.filter((t) => t.to === aid).length,
+    }));
+
+  const doneCount = checklist.filter((i) => i.status === 'done').length;
+
+  return html`<dialog
+    ref=${dlgRef}
+    class="modal-sheet goal-summary-modal"
+    onCancel=${(e) => {
+      e.preventDefault();
+      onClose();
+    }}
+    onClick=${(e) => {
+      if (e.target === dlgRef.current) onClose();
+    }}
+  >
+    <div class="sum-banner">
+      <div class="sum-banner-left">
+        <span class="sum-ribbon">✓ Goal Shipped</span>
+        <div class="sum-title">
+          <strong>${title}</strong>
+          <span>${elapsed(durationMs)} · ${tokenText} · ${doneCount}/${checklist.length} checklist items</span>
+        </div>
+      </div>
+      <button type="button" class="icon-btn" aria-label="Close" onClick=${onClose}>×</button>
+    </div>
+
+    <div class="sum-body">
+      ${loading && !data && html`<p class="meta">Loading detailed summary…</p>`}
+
+      <div>
+        <h4 class="sum-sec-title">Executive Summary</h4>
+        <div class="sum-box">
+          ${data?.executiveSummary || `${title} completed (${doneCount}/${checklist.length} steps done).`}
+        </div>
+      </div>
+
+      <div class="sum-grid-2">
+        <div class="sum-box">
+          <h4 class="sum-sec-title">Decisions &amp; Research</h4>
+          <ul class="sum-list">
+            ${clarifyAnswers.length > 0
+              ? clarifyAnswers.map(
+                  (c, idx) => html`<li key=${idx}><strong>${c.question}</strong> <span>→ ${c.answer}</span></li>`
+                )
+              : html`<li>No clarification questions required.</li>`}
+            ${planning &&
+            html`<li>
+              <strong>Team Planning:</strong> ${planning.round}/${planning.maxRounds} rounds in${' '}
+              ${onOpenDiscussion
+                ? html`<button
+                    type="button"
+                    class="linkish"
+                    onClick=${() => {
+                      onClose();
+                      onOpenDiscussion(planning.channel, planning.thread);
+                    }}
+                  >
+                    #${planning.channel} →
+                  </button>`
+                : `#${planning.channel}`}
+            </li>`}
+          </ul>
+        </div>
+
+        <div class="sum-box">
+          <h4 class="sum-sec-title">Files Changed (${filesChanged.length})</h4>
+          ${filesChanged.length > 0
+            ? html`<div class="sum-file-chips">
+                ${filesChanged.map((f) => html`<span class="sum-file-chip" key=${f}>${f}</span>`)}
+              </div>`
+            : html`<span class="meta">No file changes recorded.</span>`}
+        </div>
+      </div>
+
+      <div class="sum-box">
+        <h4 class="sum-sec-title">Checklist &amp; Verification Evidence</h4>
+        <ul class="sum-list">
+          ${checklist.map(
+            (item) =>
+              html`<li class="sum-ev-row" key=${item.id}>
+                <div>
+                  <div class="sum-ev-title">${item.status === 'done' ? '✓ ' : ''}${item.label}</div>
+                  ${(item.agent || item.summary || item.evidence?.length) &&
+                  html`<div class="sum-ev-sub">
+                    ${item.agent ? `${item.agent} · ` : ''}${item.evidence?.[0] || item.summary || ''}
+                  </div>`}
+                </div>
+                <span class=${'sum-ev-badge ' + (item.status === 'done' ? 'ok' : '')}>
+                  ${item.status === 'done' ? 'Verified' : item.status}
+                </span>
+              </li>`
+          )}
+        </ul>
+      </div>
+
+      ${agentBreakdown.length > 0 &&
+      html`<div class="sum-box">
+        <h4 class="sum-sec-title">
+          Team Breakdown${learned ? ` (+${learned} ${learned === 1 ? 'skill' : 'skills'} learned)` : ''}
+        </h4>
+        <table class="sum-cost-table">
+          <thead>
+            <tr>
+              <th>Agent</th>
+              <th>Role</th>
+              <th>Model</th>
+              <th>Tasks</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${agentBreakdown.map(
+              (a) =>
+                html`<tr key=${a.id}>
+                  <td><strong>${a.name}</strong></td>
+                  <td>${a.role}</td>
+                  <td>${a.model}</td>
+                  <td>${a.tasksDone}/${a.tasksTotal}</td>
+                </tr>`
+            )}
+          </tbody>
+        </table>
+      </div>`}
+    </div>
+
+    <footer class="modal-foot">
+      <button type="button" class="btn small" onClick=${onClose}>Close</button>
+      ${previewPage &&
+      origin &&
+      html`<button
+        type="button"
+        class="btn small primary"
+        onClick=${() => {
+          onClose();
+          onPreview();
+        }}
+      >
+        Open Preview
+      </button>`}
+    </footer>
+  </dialog>`;
 }
 
 /**

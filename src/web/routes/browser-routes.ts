@@ -12,6 +12,7 @@ import {
   browserType,
   closeBrowserSession,
 } from '../../agents/browser-runner.js';
+import { webFetchMarkdown, webSearch } from '../../agents/web-research.js';
 import { agentErrorReply, agentGate } from './agent-routes.js';
 
 function browserKey(req: FastifyRequest): string {
@@ -115,5 +116,43 @@ export function registerBrowserRoutes(app: FastifyInstance): void {
   app.delete('/api/browser/session', async (req, reply) => {
     if (!agentGate(req, reply)) return;
     return { success: true, data: { closed: await closeBrowserSession(browserKey(req)) } };
+  });
+
+  app.post('/api/research/search', async (req, reply) => {
+    if (!agentGate(req, reply)) return;
+    try {
+      const b = z
+        .object({
+          query: z.string().trim().min(1).max(400),
+          maxResults: z.number().int().min(1).max(10).optional(),
+        })
+        .strict()
+        .parse(req.body ?? {});
+      return {
+        success: true,
+        data: await webSearch(b.query, { maxResults: b.maxResults, sessionKey: browserKey(req) }),
+      };
+    } catch (err) {
+      return agentErrorReply(reply, err);
+    }
+  });
+
+  app.post('/api/research/fetch', async (req, reply) => {
+    if (!agentGate(req, reply)) return;
+    try {
+      const b = z
+        .object({
+          url: z.string().url().max(2000),
+          maxChars: z.number().int().min(200).max(40_000).optional(),
+        })
+        .strict()
+        .parse(req.body ?? {});
+      return {
+        success: true,
+        data: await webFetchMarkdown(b.url, { maxChars: b.maxChars }),
+      };
+    } catch (err) {
+      return agentErrorReply(reply, err);
+    }
   });
 }

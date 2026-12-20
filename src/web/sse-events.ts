@@ -510,6 +510,8 @@ export const AgentUsage = 'agent:usage' as const;
 export const ChatMessage = 'chat:message' as const;
 /** ConclaveHub: a user's read mark moved (`{ user, workspace, channel, ts }`); their other devices follow. */
 export const ChatRead = 'chat:read' as const;
+/** ConclaveHub: active typers in a channel or thread (`{ workspace, channel, thread?, typers }`). */
+export const ChatTyping = 'chat:typing' as const;
 /** ConclaveHub: a meeting changed (`{ meeting, change }`; created, turn, said, note, paused, closing, ended, ...). */
 export const ConclaveHubing = 'agent:meeting' as const;
 /** ConclaveHub: a transient reaction in a meeting (`{ mid, emoji }`). */
@@ -753,6 +755,7 @@ export const SseEvent = {
   AgentUsage,
   ChatMessage,
   ChatRead,
+  ChatTyping,
   ConclaveHubing,
   MeetingReaction,
   MeetingActivity,

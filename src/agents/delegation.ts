@@ -9,6 +9,9 @@
  */
 import { join } from 'node:path';
 import { AgentStoreError, getAgent, type AgentProfile } from './agent-store.js';
+import { readThread } from './chat-store.js';
+import { isToolAllowedInStage } from './sop-stage-tools.js';
+import { recordSopViolation } from './sop-telemetry.js';
 import { saveSkill } from './skill-store.js';
 import { isEstopActive } from './estop.js';
 import { canDelegate, readOrg, ORG_ROOT } from './org-store.js';
@@ -92,6 +95,12 @@ export interface DelegateInput {
   caseName?: string;
   /** Upstream task ids that must finish (`done`) before this task starts (Task DAG). */
   dependsOn?: string[];
+  /** Lead workflow checklist step ID bound to this task (e.g. `step-1`). */
+  planStepId?: string;
+  /** Target files/modules this task owns. */
+  scope?: string;
+  /** Explicit acceptance criteria for the task. */
+  acceptanceCriteria?: string;
   worktree?: boolean;
   deadlineMinutes?: number;
   budgetUsd?: number;
@@ -126,10 +135,70 @@ export async function delegate(
     if (depth > org.limits.maxDepth)
       throw new AgentStoreError(`Hand-off chain too deep (limit ${org.limits.maxDepth})`, 'forbidden');
   }
+
+  // Layer #9: Inject verified research notes into worker brief so weak models do not hallucinate APIs
+  let brief = input.brief;
+  if (input.from !== ORG_ROOT && origin) {
+    const threadMsgs = await readThread(origin.workspace, origin.channel, origin.thread).catch(() => []);
+    const wf = [...threadMsgs].reverse().find((m) => !m.deleted && m.leadWorkflow)?.leadWorkflow;
+    if (wf) {
+      if (!isToolAllowedInStage('delegate_task', wf.stage, wf.workflowMode)) {
+        recordSopViolation({
+          code: 'DELEGATION_BEFORE_APPROVAL',
+          workspaceId: origin.workspace,
+          agentId: input.from,
+          stage: wf.stage,
+          detail: `Attempted delegate_task to ${input.to} while stage=${wf.stage}`,
+        });
+        throw new AgentStoreError(
+          `[DELEGATION_BEFORE_APPROVAL] Cannot delegate while workflow stage is "${wf.stage}". Wait for user approval (stage "goal") before calling delegate_task.`,
+          'conflict'
+        );
+      }
+      if (wf.workflowMode === 'strict') {
+        if (wf.tasks?.length) {
+          const validIds = wf.tasks.map((t) => t.id);
+          if (!input.planStepId || !validIds.includes(input.planStepId)) {
+            recordSopViolation({
+              code: 'MISSING_STEP_ID',
+              workspaceId: origin.workspace,
+              agentId: input.from,
+              stage: wf.stage,
+              detail: `plan_step_id="${input.planStepId ?? ''}" not in [${validIds.join(', ')}]`,
+            });
+            throw new AgentStoreError(
+              `[MISSING_STEP_ID] Strict SOP requires plan_step_id matching one of: ${validIds.join(', ')}.`,
+              'invalid'
+            );
+          }
+        }
+        if (!input.scope?.trim() || !input.acceptanceCriteria?.trim()) {
+          recordSopViolation({
+            code: 'INCOMPLETE_BRIEF',
+            workspaceId: origin.workspace,
+            agentId: input.from,
+            stage: wf.stage,
+            detail: `Missing scope or acceptanceCriteria on task "${input.title}"`,
+          });
+          throw new AgentStoreError(
+            '[INCOMPLETE_BRIEF] Strict SOP requires non-empty scope and acceptance_criteria on delegate_task.',
+            'invalid'
+          );
+        }
+      }
+      if (wf.researchNotes?.length && !brief.includes('[Verified Research Notes]')) {
+        const notesBlock = wf.researchNotes.map((n) => `- ${n.source}: ${n.summary}`).join('\n');
+        brief = `${brief}\n\n[Verified Research Notes]\n${notesBlock}`.slice(0, 20_000);
+      }
+    }
+  }
+
   const depsIds = [...new Set((input.dependsOn ?? []).filter(Boolean))];
   let initialState: 'blocked' | 'queued' = 'queued';
+  let allTasks: Task[] | undefined;
   if (depsIds.length > 0) {
-    const existingTasks = new Map((await listTasks()).map((t) => [t.id, t]));
+    allTasks = await listTasks();
+    const existingTasks = new Map(allTasks.map((t) => [t.id, t]));
     for (const depId of depsIds) {
       const up = existingTasks.get(depId);
       if (!up) throw new AgentStoreError(`Dependency task "${depId}" not found`, 'not_found');
@@ -138,10 +207,21 @@ export async function delegate(
       if (up.state !== 'done') initialState = 'blocked';
     }
   }
+
+  // Layer #2: Auto-force worktree: true when >= 2 active tasks target the same repo
+  let worktree = input.worktree;
+  if (input.caseName && worktree !== true) {
+    const tasksSnapshot = allTasks ?? (await listTasks());
+    const hasParallel = tasksSnapshot.some(
+      (t) => t.caseName === input.caseName && (t.state === 'blocked' || t.state === 'queued' || t.state === 'running')
+    );
+    if (hasParallel) worktree = true;
+  }
+
   const r = await createTask(
     {
       title: input.title,
-      brief: input.brief,
+      brief,
       ...(input.ask?.trim() ? { ask: input.ask.trim() } : {}),
       from: input.from,
       fromSessionId: input.fromSessionId,
@@ -149,10 +229,13 @@ export async function delegate(
       caseName: input.caseName,
       parentTaskId,
       ...(depsIds.length > 0 ? { dependsOn: depsIds } : {}),
+      ...(input.planStepId ? { planStepId: input.planStepId } : {}),
+      ...(input.scope?.trim() ? { scope: input.scope.trim() } : {}),
+      ...(input.acceptanceCriteria?.trim() ? { acceptanceCriteria: input.acceptanceCriteria.trim() } : {}),
       initialState,
       ...(origin ? { origin: { workspace: origin.workspace, channel: origin.channel, thread: origin.thread } } : {}),
       depth,
-      worktree: input.worktree,
+      worktree,
       deadlineMinutes: input.deadlineMinutes ?? org.limits.defaultDeadlineMinutes,
       budgetUsd: input.budgetUsd,
     },

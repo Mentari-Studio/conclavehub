@@ -68,10 +68,26 @@ export const ChannelSchema = z
   .strict();
 /** Where agents hand work to each other and talk it through (was #tasks). */
 export const TASK_CHANNEL = 'agent-chat';
+/** Where all workspace agents run multi-round team planning before executing a Lead plan. */
+export const DISCUSSION_CHANNEL = 'agent-discussion';
 export const DEFAULT_CHANNELS = [
   { id: 'general', topic: 'Anything about this workspace' },
   { id: TASK_CHANNEL, topic: 'Where agents hand off work and talk it through' },
+  { id: DISCUSSION_CHANNEL, topic: 'Where all workspace agents run multi-round team planning' },
 ];
+
+function withSystemChannels(ws: Workspace): Workspace {
+  const logo = ws.logo ?? { kind: 'initials' as const };
+  if (ws.channels.some((c) => c.id === DISCUSSION_CHANNEL)) return { ...ws, logo };
+  return {
+    ...ws,
+    logo,
+    channels: [
+      ...ws.channels,
+      { id: DISCUSSION_CHANNEL, topic: 'Where all workspace agents run multi-round team planning' },
+    ],
+  };
+}
 
 export const WorkspaceSchema = z
   .object({
@@ -111,6 +127,8 @@ export const WorkspaceSchema = z
       .default([]),
     /** Multi-user (Pro): members who are not admins may wake this workspace's agents. Off: only admins do. */
     membersWakeAgents: z.boolean().optional(),
+    /** Strict coordinator mode override: when true, Lead may edit main-branch code directly. */
+    leadMayCode: z.boolean().optional(),
     org: OrgSchema.default(() => OrgSchema.parse({})),
     createdAt: z.number(),
     updatedAt: z.number(),
@@ -131,10 +149,7 @@ export const WorkspaceUpdateSchema = WorkspaceSchema.omit({ id: true, createdAt:
 async function readAll(): Promise<Workspace[]> {
   return (
     db().prepare('SELECT doc FROM workspaces ORDER BY created_at ASC, id ASC').all() as Array<{ doc: string }>
-  ).map((r) => {
-    const ws = JSON.parse(r.doc) as Workspace;
-    return { ...ws, logo: ws.logo ?? { kind: 'initials' } };
-  });
+  ).map((r) => withSystemChannels(JSON.parse(r.doc) as Workspace));
 }
 
 const save = (ws: Workspace) => {
@@ -181,7 +196,7 @@ async function saveWithLogo(ws: Workspace, bytes: Buffer | undefined, previous?:
 export function assertConsistent(ws: Workspace): void {
   const ids = ws.channels.map((c) => c.id);
   if (new Set(ids).size !== ids.length) throw new AgentStoreError('Two channels share a name', 'invalid');
-  for (const must of ['general', TASK_CHANNEL])
+  for (const must of ['general', TASK_CHANNEL, DISCUSSION_CHANNEL])
     if (!ids.includes(must)) throw new AgentStoreError(`#${must} cannot be removed`, 'invalid');
   const members = new Set(ws.agents);
   if (ws.lead && !members.has(ws.lead)) throw new AgentStoreError('The lead must be one of the agents', 'invalid');
@@ -220,8 +235,7 @@ export async function listWorkspaces(): Promise<Workspace[]> {
 export async function getWorkspace(id: string): Promise<Workspace | undefined> {
   const row = db().prepare('SELECT doc FROM workspaces WHERE id = ?').get(id);
   if (!row) return undefined;
-  const ws = JSON.parse(row.doc as string) as Workspace;
-  return { ...ws, logo: ws.logo ?? { kind: 'initials' } };
+  return withSystemChannels(JSON.parse(row.doc as string) as Workspace);
 }
 
 /** A session finds its workspace by main folder, so two workspaces may not share one. */
