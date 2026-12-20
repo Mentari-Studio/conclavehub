@@ -4089,26 +4089,12 @@ export function TalkModeButton() {
 }
 
 const CUSTOM_STT_SAMPLE_RATE = 16000;
-const CUSTOM_STT_SILENCE_RMS = 0.005;
-const CUSTOM_STT_HOP_SAMPLES = 24000; // 1.5s fixed hop between live STT requests
-const CUSTOM_STT_WINDOW_SAMPLES = 56000; // 3.5s sliding window (2.0s overlap with previous window)
-
-import { mergeSttWindow } from './voice-stt-merge.js';
-
-function chunkRms(int16) {
-  let sum = 0;
-  for (let i = 0; i < int16.length; i++) {
-    const f = int16[i] / 32768;
-    sum += f * f;
-  }
-  return Math.sqrt(sum / Math.max(1, int16.length));
-}
 
 export function VoiceDictationButton({ onTranscript }) {
   const [status] = useFetch('api/voice/status');
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
-  const stateRef = useRef({ ws: null, stream: null, ctx: null, proc: null, recog: null, flushTail: null });
+  const stateRef = useRef({ ws: null, stream: null, ctx: null, proc: null, recog: null, chunks: null });
 
   const stopAudioCapture = () => {
     const s = stateRef.current;
@@ -4121,10 +4107,10 @@ export function VoiceDictationButton({ onTranscript }) {
     } catch {
       /* ignore teardown errors */
     }
-    const flushTail = s.flushTail;
-    stateRef.current = { ws: null, stream: null, ctx: null, proc: null, recog: null, flushTail: null };
+    const chunks = s.chunks;
+    stateRef.current = { ws: null, stream: null, ctx: null, proc: null, recog: null, chunks: null };
     setRecording(false);
-    return flushTail;
+    return chunks;
   };
 
   const stop = () => {
@@ -4139,9 +4125,37 @@ export function VoiceDictationButton({ onTranscript }) {
   if (!useServerStt && !SpeechRec) return null;
 
   const toggle = async () => {
+    if (transcribing) return;
     if (recording) {
-      const flushTail = stopAudioCapture();
-      if (typeof flushTail === 'function') await flushTail();
+      const chunks = stopAudioCapture();
+      if (isCustomStt && Array.isArray(chunks) && chunks.length > 0) {
+        const total = chunks.reduce((acc, c) => acc + c.length, 0);
+        if (total > 0) {
+          const merged = new Int16Array(total);
+          let offset = 0;
+          for (const c of chunks) {
+            merged.set(c, offset);
+            offset += c.length;
+          }
+          setTranscribing(true);
+          try {
+            const res = await fetch(`${BASE}api/voice/transcribe?sampleRate=${CUSTOM_STT_SAMPLE_RATE}`, {
+              method: 'POST',
+              headers: { 'content-type': 'application/octet-stream' },
+              body: merged.buffer,
+            });
+            if (res.ok) {
+              const json = await res.json();
+              const text = typeof json?.data?.text === 'string' ? json.data.text.trim() : '';
+              if (text) onTranscript?.(text);
+            }
+          } catch {
+            /* ignore transient transcription errors */
+          } finally {
+            setTranscribing(false);
+          }
+        }
+      }
       return;
     }
     if (!useServerStt && SpeechRec) {
@@ -4159,7 +4173,7 @@ export function VoiceDictationButton({ onTranscript }) {
         recog.onerror = stop;
         recog.onend = () => setRecording(false);
         recog.start();
-        stateRef.current = { ws: null, stream: null, ctx: null, proc: null, recog, flushTail: null };
+        stateRef.current = { ws: null, stream: null, ctx: null, proc: null, recog, chunks: null };
         setRecording(true);
       } catch {
         stop();
@@ -4171,93 +4185,18 @@ export function VoiceDictationButton({ onTranscript }) {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       const ctx = new AudioCtx();
+      if (ctx.state === 'suspended') await ctx.resume();
       const src = ctx.createMediaStreamSource(stream);
       const proc = ctx.createScriptProcessor(4096, 1, 1);
 
       if (isCustomStt) {
-        let windowPcm = new Int16Array(0);
-        let samplesSinceSend = 0;
-        let hopHasSpeech = false;
-        let committedWords = [];
-        let inFlight = false;
-        let stopped = false;
-
-        const sendWindow = async (isFinal) => {
-          if (inFlight || windowPcm.length === 0) return;
-          if (!isFinal && !hopHasSpeech) {
-            samplesSinceSend = 0;
-            return;
-          }
-          const payload = windowPcm.slice();
-          samplesSinceSend = 0;
-          hopHasSpeech = false;
-          inFlight = true;
-          setTranscribing(true);
-          try {
-            const res = await fetch(`${BASE}api/voice/transcribe?sampleRate=${CUSTOM_STT_SAMPLE_RATE}`, {
-              method: 'POST',
-              headers: { 'content-type': 'application/octet-stream' },
-              body: payload.buffer,
-            });
-            if (res.ok) {
-              const json = await res.json();
-              const text = typeof json?.data?.text === 'string' ? json.data.text.trim() : '';
-              if (text) {
-                const merged = mergeSttWindow(committedWords, text, isFinal);
-                committedWords = merged.committedWords;
-                if (merged.delta) onTranscript?.(merged.delta);
-              }
-            }
-          } catch {
-            /* ignore transient transcription errors */
-          } finally {
-            inFlight = false;
-            setTranscribing(false);
-            if (!stopped && samplesSinceSend >= CUSTOM_STT_HOP_SAMPLES && hopHasSpeech) {
-              void sendWindow(false);
-            }
-          }
-        };
-
+        const chunks = [];
         proc.onaudioprocess = (ev) => {
-          const pcm = downsampleTo16kPcm(ev.inputBuffer.getChannelData(0), ctx.sampleRate);
-          if (chunkRms(pcm) >= CUSTOM_STT_SILENCE_RMS) {
-            hopHasSpeech = true;
-          }
-          const next = new Int16Array(Math.min(CUSTOM_STT_WINDOW_SAMPLES, windowPcm.length + pcm.length));
-          const keepFrom = Math.max(0, windowPcm.length + pcm.length - CUSTOM_STT_WINDOW_SAMPLES);
-          if (keepFrom < windowPcm.length) {
-            next.set(windowPcm.subarray(keepFrom), 0);
-            next.set(pcm, windowPcm.length - keepFrom);
-          } else {
-            next.set(pcm.subarray(pcm.length - next.length), 0);
-          }
-          windowPcm = next;
-          samplesSinceSend += pcm.length;
-
-          if (samplesSinceSend >= CUSTOM_STT_HOP_SAMPLES && hopHasSpeech) {
-            void sendWindow(false);
-          }
+          chunks.push(downsampleTo16kPcm(ev.inputBuffer.getChannelData(0), ctx.sampleRate));
         };
-
         src.connect(proc);
         proc.connect(ctx.destination);
-        stateRef.current = {
-          ws: null,
-          stream,
-          ctx,
-          proc,
-          recog: null,
-          flushTail: async () => {
-            stopped = true;
-            while (inFlight) {
-              await new Promise((r) => setTimeout(r, 40));
-            }
-            if (windowPcm.length > 0 && (hopHasSpeech || samplesSinceSend > 0)) {
-              await sendWindow(true);
-            }
-          },
-        };
+        stateRef.current = { ws: null, stream, ctx, proc, recog: null, chunks };
         setRecording(true);
         return;
       }
@@ -4287,7 +4226,7 @@ export function VoiceDictationButton({ onTranscript }) {
       };
       src.connect(proc);
       proc.connect(ctx.destination);
-      stateRef.current = { ws, stream, ctx, proc, recog: null, flushTail: null };
+      stateRef.current = { ws, stream, ctx, proc, recog: null, chunks: null };
       setRecording(true);
     } catch {
       stop();
@@ -4297,25 +4236,21 @@ export function VoiceDictationButton({ onTranscript }) {
   return html`<button
     type="button"
     class=${'icon-btn' + (recording ? ' on' : '')}
-    disabled=${transcribing && !recording}
+    disabled=${transcribing}
     aria-pressed=${recording}
-    aria-label=${transcribing && !recording
-      ? 'Transcribing audio'
-      : recording
-        ? 'Stop voice dictation'
-        : 'Voice dictation'}
-    title=${transcribing && !recording
+    aria-label=${transcribing ? 'Transcribing audio' : recording ? 'Stop voice dictation' : 'Voice dictation'}
+    title=${transcribing
       ? 'Transcribing audio…'
       : recording
         ? 'Stop voice dictation'
         : isCustomStt
-          ? 'Voice dictation (Custom STT — live)'
+          ? 'Voice dictation (Custom STT)'
           : useServerStt
             ? 'Voice dictation (Claude STT)'
             : 'Voice dictation (Browser Speech)'}
     onClick=${toggle}
   >
-    ${transcribing && !recording ? '⏳' : recording ? '⏹' : '🎤'}
+    ${transcribing ? '⏳' : recording ? '⏹' : '🎤'}
   </button>`;
 }
 
