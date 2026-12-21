@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   buildUsageOverview,
+  detectIdleQuotaAlerts,
   extractModelEffortMap,
   formatDurationUntil,
   formatUsageOverviewText,
@@ -148,5 +149,70 @@ describe('usage-overview', () => {
     expect(re).not.toBeNull();
     expect(re.test('Run this command?\n› 1. Yes, allow once\n  2. Deny')).toBe(true);
     expect(re.test('? for shortcuts\n> ')).toBe(false);
+  });
+
+  it('detectIdleQuotaAlerts triggers when weekly >= 40% left and resets <= 3d, and respects dismissedIds', () => {
+    const now = Date.parse('2026-12-20T12:00:00Z');
+    const providers = [
+      {
+        id: 'codex',
+        label: 'Codex',
+        tier: 'subscription' as const,
+        models: [],
+        effort: { supported: true, levels: ['high'] },
+        windows: [],
+        weekly: {
+          id: 'sevenDay',
+          label: 'Weekly',
+          usedPct: 38,
+          remainingPct: 62,
+          resetsAt: now + 2 * 86_400_000,
+          resetsIn: '2d',
+        },
+      },
+      {
+        id: 'claude',
+        label: 'Claude Code',
+        tier: 'subscription' as const,
+        models: [],
+        effort: { supported: true, levels: ['high'] },
+        windows: [],
+        weekly: {
+          id: 'sevenDay',
+          label: 'Weekly',
+          usedPct: 90,
+          remainingPct: 10,
+          resetsAt: now + 1 * 86_400_000,
+          resetsIn: '1d',
+        },
+      },
+      {
+        id: 'gemini',
+        label: 'Gemini',
+        tier: 'subscription' as const,
+        models: [],
+        effort: { supported: false, levels: [] },
+        windows: [],
+        weekly: {
+          id: 'sevenDay',
+          label: 'Weekly',
+          usedPct: 10,
+          remainingPct: 90,
+          resetsAt: now + 5 * 86_400_000,
+          resetsIn: '5d',
+        },
+      },
+    ];
+
+    const alerts = detectIdleQuotaAlerts(providers, { now });
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].providerId).toBe('codex');
+    expect(alerts[0].message).toContain('Codex weekly: 62% left, resets in 2d');
+
+    const afterDismiss = detectIdleQuotaAlerts(providers, {
+      now,
+      dismissedIds: new Set([alerts[0].id]),
+    });
+    expect(afterDismiss).toHaveLength(0);
   });
 });

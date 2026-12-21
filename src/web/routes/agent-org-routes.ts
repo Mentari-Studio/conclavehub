@@ -43,7 +43,7 @@ import {
 } from '../../agents/daemon-settings.js';
 import { dreamAgent } from '../../agents/memory-dreaming.js';
 import { runCurator } from '../../agents/learning.js';
-import { buildUsageOverview } from '../../agents/usage-overview.js';
+import { buildUsageOverview, dismissQuotaAlert, readDismissedQuotaAlerts } from '../../agents/usage-overview.js';
 import { listClis } from '../../config/cli-registry/registry.js';
 import { getLicenseStatus } from '../../config/license.js';
 import { discoverManyCliModels } from '../cli-models-discovery.js';
@@ -298,8 +298,24 @@ export function registerAgentOrgRoutes(
         modelsByCli,
         clis,
         license: { tier: lic.tier, email: lic.issuedTo, expiresAt: lic.expiresAt },
+        dismissedAlertIds: readDismissedQuotaAlerts(),
       });
       return { success: true, data: overview };
+    } catch (err) {
+      return agentErrorReply(reply, err);
+    }
+  });
+
+  app.post('/api/agents/usage/alerts/dismiss', async (req, reply) => {
+    if (!agentGate(req, reply)) return;
+    try {
+      humanOnly(req, 'dismisses quota alerts');
+      const b = z
+        .object({ id: z.string().trim().min(1).max(160) })
+        .strict()
+        .parse(req.body ?? {});
+      dismissQuotaAlert(b.id);
+      return { success: true, data: { dismissed: b.id } };
     } catch (err) {
       return agentErrorReply(reply, err);
     }

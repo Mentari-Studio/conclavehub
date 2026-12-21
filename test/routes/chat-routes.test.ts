@@ -105,7 +105,7 @@ describe('personal assistant', () => {
 describe('chat routes', () => {
   it('lists channels and DMs; the user posts and reads', async () => {
     const ch = (await app.inject({ url: '/api/workspaces/shop/channels' })).json().data;
-    expect(ch.channels.map((c: { id: string }) => c.id)).toEqual(['general', 'agent-chat']);
+    expect(ch.channels.map((c: { id: string }) => c.id)).toEqual(['general', 'agent-chat', 'agent-discussion']);
     expect(ch.dms).toMatchObject([{ id: 'dm-coder', name: 'Coder' }]);
     const r = await app.inject({
       method: 'POST',

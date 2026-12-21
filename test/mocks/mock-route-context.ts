@@ -134,6 +134,13 @@ export function createMockRouteContext(options?: {
     getAgentSkillEnabled: vi.fn(async () => options?.agentSkillEnabled ?? true),
     // Default OFF mirrors the shipped setting: no test opens a voice relay by accident.
     getClaudeVoiceEnabled: vi.fn(async () => options?.claudeVoiceEnabled ?? false),
+    getVoiceSttConfig: vi.fn(async () => ({
+      provider: 'claude' as const,
+      url: '',
+      model: '',
+      apiKey: '',
+      language: '',
+    })),
     // Default ON mirrors the shipped setting, so a route test sees what a user sees.
     // Writes land in the test's temp working dir, never in a real repo.
     getWorkspaceHooksEnabled: vi.fn(async () => options?.workspaceHooksEnabled ?? true),

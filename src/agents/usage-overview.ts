@@ -11,6 +11,7 @@ import { readClaudeOAuthCredentials } from '../claude-credentials.js';
 import type { CliEntry } from '../config/cli-registry/types.js';
 import { readCodexPlanUsage, resolveCodexBinaryPath } from '../utils/codex-cli-resolver.js';
 import type { CliModelsDiscoveryResult } from '../web/cli-models-discovery.js';
+import { getDoc, putDoc } from './conclavehub-db.js';
 import {
   parseClaudeOAuthUsage,
   readingsFromPlanUsage,
@@ -55,6 +56,17 @@ export interface ProviderUsageOverview {
   note?: string;
 }
 
+export interface IdleQuotaAlert {
+  id: string;
+  providerId: string;
+  providerLabel: string;
+  windowId: string;
+  remainingPct: number;
+  resetsAt: number;
+  resetsIn: string;
+  message: string;
+}
+
 export interface UsageOverview {
   generatedAt: number;
   license: {
@@ -62,6 +74,7 @@ export interface UsageOverview {
     email?: string;
     expiresAt?: number | null;
   };
+  idleQuotaAlerts: IdleQuotaAlert[];
   providers: ProviderUsageOverview[];
 }
 
@@ -232,14 +245,16 @@ export function extractModelEffortMap(models: string[]): {
 }
 
 export function effortLevelsForCli(cli: CliEntry): { supported: boolean; levels: string[] } {
-  const thinkingParam = cli.launch?.params?.thinking;
+  const params = cli.launch?.params;
+  const thinkingParam = params?.thinking;
   if (thinkingParam && 'values' in thinkingParam && Array.isArray(thinkingParam.values)) {
     return { supported: true, levels: [...thinkingParam.values] };
   }
-  if (cli.id === 'codex') {
-    return { supported: true, levels: ['minimal', 'low', 'medium', 'high', 'xhigh', 'ultra'] };
+  const reasoningParam = params?.reasoningEffort;
+  if (reasoningParam && 'values' in reasoningParam && Array.isArray(reasoningParam.values)) {
+    return { supported: true, levels: [...reasoningParam.values] };
   }
-  if (cli.id === 'claude') {
+  if (params?.effortLevel) {
     return { supported: true, levels: ['low', 'medium', 'high', 'max'] };
   }
   if (cli.capabilities?.effort) {
@@ -319,12 +334,70 @@ function summarizeWindow(w: UsageWindow, now: number): UsageWindowSummary {
   };
 }
 
+export function readDismissedQuotaAlerts(): Set<string> {
+  try {
+    const doc = getDoc<{ ids?: unknown }>('quota', 'alerts-dismissed');
+    const ids = Array.isArray(doc?.ids) ? doc.ids.filter((x): x is string => typeof x === 'string') : [];
+    return new Set(ids);
+  } catch {
+    return new Set();
+  }
+}
+
+export function dismissQuotaAlert(id: string): Set<string> {
+  const cur = readDismissedQuotaAlerts();
+  cur.add(id);
+  const capped = [...cur].slice(-100);
+  try {
+    putDoc('quota', 'alerts-dismissed', { ids: capped });
+  } catch {
+    /* DB unavailable in isolated unit tests */
+  }
+  return new Set(capped);
+}
+
+export function detectIdleQuotaAlerts(
+  providers: ProviderUsageOverview[],
+  opts?: {
+    now?: number;
+    minRemainingPct?: number;
+    maxDaysUntilReset?: number;
+    dismissedIds?: ReadonlySet<string>;
+  }
+): IdleQuotaAlert[] {
+  const now = opts?.now ?? Date.now();
+  const minRemaining = opts?.minRemainingPct ?? 40;
+  const maxMs = (opts?.maxDaysUntilReset ?? 3) * 86_400_000;
+  const out: IdleQuotaAlert[] = [];
+
+  for (const p of providers) {
+    if (p.tier !== 'subscription' || !p.weekly?.resetsAt) continue;
+    const msLeft = p.weekly.resetsAt - now;
+    if (p.weekly.remainingPct < minRemaining || msLeft <= 0 || msLeft > maxMs) continue;
+    const id = `${p.id}:${p.weekly.id}:${Math.floor(p.weekly.resetsAt / 3_600_000)}`;
+    if (opts?.dismissedIds?.has(id)) continue;
+    const resetsIn = formatDurationUntil(p.weekly.resetsAt, now, 'reset');
+    out.push({
+      id,
+      providerId: p.id,
+      providerLabel: p.label,
+      windowId: p.weekly.id,
+      remainingPct: p.weekly.remainingPct,
+      resetsAt: p.weekly.resetsAt,
+      resetsIn,
+      message: `${p.label} weekly: ${p.weekly.remainingPct}% left, resets in ${resetsIn} — put agents to work`,
+    });
+  }
+  return out;
+}
+
 export async function buildUsageOverview(opts: {
   readings: UsageReading[];
   modelsByCli: Record<string, CliModelsDiscoveryResult>;
   clis: CliEntry[];
   license?: { tier?: string; email?: string; expiresAt?: number | null };
   accountReader?: (cliId: string) => Promise<AccountInfo>;
+  dismissedAlertIds?: ReadonlySet<string>;
   now?: number;
 }): Promise<UsageOverview> {
   const now = opts.now ?? Date.now();
@@ -352,7 +425,7 @@ export async function buildUsageOverview(opts: {
     let effort = cli ? effortLevelsForCli(cli) : { supported: false, levels: [] };
     let modelEfforts: Record<string, string[]> | undefined;
 
-    if (id === 'antigravity' || (!effort.supported && rawModels.length > 0)) {
+    if (!effort.supported && rawModels.length > 0) {
       const extracted = extractModelEffortMap(rawModels);
       if (extracted.effortLevels.length > 0) {
         models = extracted.baseModels;
@@ -382,6 +455,11 @@ export async function buildUsageOverview(opts: {
     });
   }
 
+  const idleQuotaAlerts = detectIdleQuotaAlerts(providers, {
+    now,
+    dismissedIds: opts.dismissedAlertIds,
+  });
+
   return {
     generatedAt: now,
     license: {
@@ -389,6 +467,7 @@ export async function buildUsageOverview(opts: {
       ...(opts.license?.email ? { email: opts.license.email } : {}),
       ...(opts.license?.expiresAt !== undefined ? { expiresAt: opts.license.expiresAt } : {}),
     },
+    idleQuotaAlerts,
     providers,
   };
 }
@@ -400,6 +479,13 @@ export function formatUsageOverviewText(overview: UsageOverview): string {
     : '';
   const licEmail = overview.license.email ? ` · ${overview.license.email}` : '';
   lines.push(`ConclaveHub License: ${overview.license.tier}${licEmail}${licExp}`);
+  if (overview.idleQuotaAlerts.length > 0) {
+    lines.push('');
+    lines.push('Idle Quota Alerts:');
+    for (const a of overview.idleQuotaAlerts) {
+      lines.push(`  ! ${a.message}`);
+    }
+  }
   lines.push('');
 
   for (const p of overview.providers) {

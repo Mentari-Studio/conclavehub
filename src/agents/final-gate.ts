@@ -10,6 +10,7 @@ import type { AgentProfile } from './agent-store.js';
 import type { Task } from './task-store.js';
 import type { Workspace } from './workspace-store.js';
 import { recordSopViolation } from './sop-telemetry.js';
+import { gitSpawnAllowed } from '../utils/git-availability.js';
 import { resolveVerifyRecipe, runVerifyCommand, type VerifyRunResult } from './verify-gate.js';
 import { listCaseWorktrees, resolveCaseRepository } from '../git-worktrees.js';
 import { resolveCasePath } from '../web/routes/case-routes.js';
@@ -47,6 +48,7 @@ async function defaultVerifyMain(caseName: string): Promise<VerifyRunResult | nu
 }
 
 async function defaultCheckDirtyMain(caseName: string): Promise<string[]> {
+  if (!gitSpawnAllowed()) return [];
   const casePath = await resolveCasePath(caseName).catch(() => undefined);
   if (!casePath) return [];
   try {
