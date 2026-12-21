@@ -18,7 +18,7 @@ import { BASE, currentPath, link, navigate } from './router.js';
 import { agentAvatar } from './avatar.js';
 import { AddAgentsDialog, WorkspacePage, noteOpened } from './workspaces.js';
 import { WorkspaceLogo } from './workspace-logo.js';
-import { useDismiss, useMenu } from './page-controls.js';
+import { SegmentedUsageBar, segmentsForWindow, useDismiss, useMenu } from './page-controls.js';
 import { WorkspaceCodeEditor } from './monaco-editor.js';
 import { PreviewPage } from './preview-pane.js';
 import { AgentPanel } from './agent-panel.js';
@@ -208,13 +208,19 @@ function renderPlainSegment(seg, wsId) {
 }
 
 const INLINE =
-  /(\$\$[^$\n]+\$\$|`[^`\n]+`|\*\*[^*\n]+\*\*|(?<![\w*])\*[^*\s](?:[^*\n]*[^*\s])?\*(?![\w*])|(?<!\w)_[^_\s](?:[^_\n]*[^_\s])?_(?!\w)|~~[^~\n]+~~|@[\w-]{1,40}|(?<![\w~])~[a-z0-9][a-z0-9-]{0,43}|https?:\/\/[^\s<>()]+)/g;
+  /(\$\$[^$\n]+\$\$|`[^`\n]+`|\[[^\]\n]+\]\(https?:\/\/[^)\s]+\)|\*\*[^*\n]+\*\*|(?<![\w*])\*[^*\s](?:[^*\n]*[^*\s])?\*(?![\w*])|(?<!\w)_[^_\s](?:[^_\n]*[^_\s])?_(?!\w)|~~[^~\n]+~~|@[\w-]{1,40}|(?<![\w~])~[a-z0-9][a-z0-9-]{0,43}|https?:\/\/[^\s<>()]+)/g;
 function inline(text, agents, me) {
   const wsId = activeWorkspaceFromUrl();
   return text.split(INLINE).map((p, i) => {
     if (i % 2 === 0) return renderPlainSegment(p, wsId);
     if (p.startsWith('$$')) return html`<${MathTex} tex=${p.slice(2, -2)} />`;
     if (p.startsWith('`')) return renderInlineCode(p.slice(1, -1), wsId);
+    if (p.startsWith('[')) {
+      const m = /^\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)$/.exec(p);
+      if (m) {
+        return html`<a class="chat-md-link" href=${m[2]} target="_blank" rel="noopener noreferrer">${m[1]}</a>`;
+      }
+    }
     if (p.startsWith('**')) return html`<strong>${p.slice(2, -2)}</strong>`;
     if (p.startsWith('~~')) return html`<s>${p.slice(2, -2)}</s>`;
     if (p[0] === '~') {
@@ -646,8 +652,18 @@ const REMIND = [
  * The hover bar: three recent emoji, react, reply in thread, and a menu (follow, mark unread, remind, forward,
  * copy, link, pin, save, edit, delete).
  */
+const RATING_REASON_CHOICES = [
+  ['wrong', 'Wrong answer'],
+  ['incomplete', 'Incomplete'],
+  ['too_slow', 'Too slow'],
+  ['too_expensive', 'Too expensive'],
+  ['ignored_instructions', 'Ignored instructions'],
+];
+
 function MessageActions({ m, c, inThread, onEdit }) {
-  const [open, setOpen] = useState(''); // '' | 'react' | 'more' | 'remind'
+  const [open, setOpen] = useState(''); // '' | 'react' | 'more' | 'remind' | 'rate'
+  const [rated, setRated] = useState('');
+  const [rateNote, setRateNote] = useState('');
   const ref = useRef(null);
   useDismiss(!!open, ref, () => setOpen(''));
   useLayoutEffect(() => {
@@ -684,6 +700,28 @@ function MessageActions({ m, c, inThread, onEdit }) {
     noteEmoji(e);
     c.react(m, e);
   };
+  const sendRating = async (rating, reason, note) => {
+    setOpen('');
+    setRated(rating);
+    const body = {
+      workspaceId: c.wsId,
+      channelId: m.channel,
+      messageId: m.id,
+      ...(m.taskId ? { taskId: m.taskId } : {}),
+      agentId: m.author.id,
+      rating,
+      ...(reason ? { reason } : {}),
+      ...(note ? { note } : {}),
+    };
+    const r = await api('api/agents/ratings', { method: 'POST', body });
+    if (!r.ok) {
+      setRated('');
+      toast(errorText(r, 'Could not save rating.'));
+    } else {
+      setRateNote('');
+      toast(rating === 'up' ? 'Marked helpful' : 'Feedback saved locally');
+    }
+  };
   const root = !m.thread;
   const quick = [...new Set([...recentEmoji().filter((e) => isOneEmoji(e) || customOf(e)), ...REACTIONS])].slice(0, 3);
   return html`<div class=${'msg-actions' + (open ? ' open' : '')} ref=${ref}>
@@ -709,6 +747,27 @@ function MessageActions({ m, c, inThread, onEdit }) {
     >
       ☺
     </button>
+    ${m.author.kind === 'agent' &&
+    html`<button
+        type="button"
+        class=${'icon-btn' + (rated === 'up' ? ' active' : '')}
+        aria-label="Rate answer helpful"
+        title="Helpful (thumbs up)"
+        aria-pressed=${rated === 'up'}
+        onClick=${() => void sendRating('up')}
+      >
+        👍
+      </button>
+      <button
+        type="button"
+        class=${'icon-btn' + (rated === 'down' ? ' active' : '')}
+        aria-label="Rate answer unhelpful"
+        title="Needs work (thumbs down)"
+        aria-expanded=${open === 'rate'}
+        onClick=${() => setOpen(open === 'rate' ? '' : 'rate')}
+      >
+        👎
+      </button>`}
     ${!inThread &&
     html`<button
       type="button"
@@ -732,6 +791,27 @@ function MessageActions({ m, c, inThread, onEdit }) {
     </button>
     ${open === 'react' &&
     html`<${EmojiPicker} label="Add reaction" onPick=${(e) => (setOpen(''), react(e))} onClose=${() => setOpen('')} />`}
+    ${open === 'rate' &&
+    html`<div class="pop menu-pop" role="dialog" aria-label="What went wrong?">
+      ${RATING_REASON_CHOICES.map(
+        ([key, label]) =>
+          html`<button type="button" key=${key} role="menuitem" onClick=${() => void sendRating('down', key, rateNote)}>
+            ${label}
+          </button>`
+      )}
+      <div class="row-btns" style="padding:6px">
+        <input
+          class="field"
+          type="text"
+          placeholder="Optional note…"
+          value=${rateNote}
+          onInput=${(e) => setRateNote(e.target.value)}
+        />
+        <button type="button" class="btn small primary" onClick=${() => void sendRating('down', undefined, rateNote)}>
+          Send
+        </button>
+      </div>
+    </div>`}
     ${open === 'remind' &&
     html`<div class="pop menu-pop" role="menu" aria-label="Remind me">
       ${REMIND.map(
@@ -3267,6 +3347,279 @@ function AnnouncementBar() {
   </div>`;
 }
 
+function UsageMenu() {
+  const [open, setOpen] = useState(false);
+  const [usage, setUsage] = useState(null);
+  const [overview, setOverview] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const box = useRef(null);
+  const lastRefreshRef = useRef(0);
+  useDismiss(open, box, () => setOpen(false));
+  const load = async (refresh = false) => {
+    setBusy(true);
+    try {
+      if (refresh) {
+        lastRefreshRef.current = Date.now();
+        await api('api/agents/usage/refresh', { method: 'POST', body: {} });
+      }
+      const [uRes, oRes] = await Promise.all([api('api/agents/usage'), api('api/agents/usage/overview')]);
+      if (uRes.ok) setUsage(uRes.json?.data ?? []);
+      if (oRes.ok) setOverview(oRes.json?.data ?? null);
+    } finally {
+      setBusy(false);
+    }
+  };
+  useEffect(() => {
+    void load(false);
+    const maybeSync = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastRefreshRef.current >= 15_000) {
+        void load(true);
+      }
+    };
+    const onUsageChanged = () => void load(false);
+    const offSse = subscribe('agent:usage', onUsageChanged);
+    const t = setInterval(() => {
+      if (document.visibilityState === 'visible') void load(true);
+    }, 60_000);
+    window.addEventListener('focus', maybeSync);
+    document.addEventListener('visibilitychange', maybeSync);
+    window.addEventListener('conclavehub:usage-changed', onUsageChanged);
+    return () => {
+      clearInterval(t);
+      offSse();
+      window.removeEventListener('focus', maybeSync);
+      document.removeEventListener('visibilitychange', maybeSync);
+      window.removeEventListener('conclavehub:usage-changed', onUsageChanged);
+    };
+  }, []);
+  useEffect(() => {
+    if (open) void load(Date.now() - lastRefreshRef.current >= 15_000);
+  }, [open]);
+
+  const subs = (usage ?? []).filter((u) => u.tier === 'subscription');
+  const providers = (usage ?? []).filter((u) => u.tier !== 'subscription');
+  const byId = new Map((overview?.providers ?? []).map((p) => [p.id, p]));
+
+  const primarySubPct = (u, ov) => {
+    const wins = Array.isArray(u.windows) ? u.windows : [];
+    const hasGemini = wins.some((w) => w.group && /^gemini$/i.test(w.group));
+    const primaryWins = hasGemini ? wins.filter((w) => w.group && /^gemini$/i.test(w.group)) : wins;
+    const weeklyWin = primaryWins.find((w) => w.id === 'sevenDay' || /week/i.test(w.label || ''));
+    const pct =
+      typeof weeklyWin?.remainingPct === 'number'
+        ? weeklyWin.remainingPct
+        : typeof ov?.weekly?.remainingPct === 'number'
+          ? ov.weekly.remainingPct
+          : typeof u.remainingPct === 'number'
+            ? u.remainingPct
+            : null;
+    return { pct, hasGemini };
+  };
+
+  // Combined remaining % across all Pro (subscription) and Free providers (prefers primary/Gemini weekly window).
+  const combinedItems = [...subs, ...providers.filter((p) => p.tier === 'free')]
+    .map((u) => {
+      const { pct } = primarySubPct(u, byId.get(u.source));
+      if (pct === null) return null;
+      return {
+        short: String(u.label || u.source).split(/[\s(]/)[0],
+        pct: Math.max(0, Math.min(100, Math.round(pct))),
+      };
+    })
+    .filter(Boolean);
+
+  let summaryLabel = 'Usage';
+  let tone = 'idle';
+  let ringPct = 0;
+  if (combinedItems.length > 0) {
+    ringPct = Math.round(combinedItems.reduce((sum, x) => sum + x.pct, 0) / combinedItems.length);
+    tone = ringPct < 15 ? 'low' : ringPct < 35 ? 'warn' : 'ok';
+    summaryLabel = `${ringPct}% total (${combinedItems.map((x) => `${x.short} ${x.pct}%`).join(', ')})`;
+  } else if (providers.some((p) => p.remainingPct > 0)) {
+    const readyCount = providers.filter((p) => p.remainingPct > 0).length;
+    summaryLabel = `${readyCount} ready`;
+    tone = 'ok';
+    ringPct = 100;
+  } else if (subs.length > 0) {
+    tone = 'warn';
+  }
+
+  const r = 8.5;
+  const circ = 2 * Math.PI * r;
+  const dashOffset = circ * (1 - ringPct / 100);
+
+  return html`<div class="help-menu" ref=${box}>
+    <button
+      type="button"
+      class=${'g-icon usage-ring-btn tone-' + tone}
+      aria-haspopup="dialog"
+      aria-expanded=${open}
+      aria-label=${`Usage & plan limits (${summaryLabel})`}
+      title=${`Usage · ${summaryLabel}`}
+      onClick=${() => setOpen(!open)}
+    >
+      <svg class="usage-ring" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+        <circle class="usage-ring-track" cx="12" cy="12" r=${r} />
+        <circle
+          class="usage-ring-arc"
+          cx="12"
+          cy="12"
+          r=${r}
+          stroke-dasharray=${circ.toFixed(2)}
+          stroke-dashoffset=${dashOffset.toFixed(2)}
+          transform="rotate(-90 12 12)"
+        />
+      </svg>
+    </button>
+    ${open &&
+    html`<div class="pop me-menu usage-pop" role="dialog" aria-label="Usage summary">
+      <div class="usage-pop-head">
+        <strong>Usage</strong>
+        <button
+          type="button"
+          class=${'icon-btn usage-pop-refresh' + (busy ? ' spinning' : '')}
+          disabled=${busy}
+          aria-label="Refresh usage"
+          title="Refresh usage"
+          onClick=${() => void load(true)}
+        >
+          <${Icon} d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" size=${15} />
+        </button>
+      </div>
+      <div class="usage-pop-body">
+        ${usage === null
+          ? html`<p class="meta usage-pop-empty">Loading…</p>`
+          : !usage.length
+            ? html`<p class="meta usage-pop-empty">No readings yet. Click refresh to check.</p>`
+            : html`${subs.length > 0 &&
+              html`<div class="usage-pop-sec">
+                <span class="usage-pop-kicker">Harness Subscriptions</span>
+                ${subs.map((u) => {
+                  const ov = byId.get(u.source);
+                  const { pct: rawPct, hasGemini } = primarySubPct(u, ov);
+                  const pct = rawPct === null ? null : Math.round(rawPct);
+                  const wins = Array.isArray(u.windows) ? u.windows : [];
+                  const primaryWins = hasGemini ? wins.filter((w) => w.group && /^gemini$/i.test(w.group)) : wins;
+                  const primaryWin =
+                    primaryWins.find((w) => w.id === 'sevenDay' || /week/i.test(w.label || '')) ||
+                    primaryWins[0] ||
+                    null;
+                  const fiveHourWin = primaryWins.find((w) => w.id === 'fiveHour' || /5[\s-]*h/i.test(w.label || ''));
+                  const resetTs = primaryWin?.resetsAt ?? ov?.weekly?.resetsAt ?? u.resetsAt;
+                  const fmtRelReset = (ts) => {
+                    if (!ts) return '';
+                    const diff = ts - Date.now();
+                    if (diff <= 0) return '';
+                    if (diff > 60_000) {
+                      const mins = Math.floor(diff / 60_000);
+                      const days = Math.floor(mins / 1440);
+                      const hrs = Math.floor((mins % 1440) / 60);
+                      const remM = mins % 60;
+                      if (days > 0) return hrs > 0 ? `${days}d ${hrs}h` : `${days}d`;
+                      if (hrs > 0) return remM > 0 ? `${hrs}h ${remM}m` : `${hrs}h`;
+                      return `${remM}m`;
+                    }
+                    return `${Math.ceil(diff / 1000)}s`;
+                  };
+                  const rel = resetTs ? fmtRelReset(resetTs) : ov?.weekly?.resetsIn || '';
+                  const shortTag = (w) => {
+                    const s = `${w?.id || ''} ${w?.label || ''}`.toLowerCase();
+                    if (/seven|week|7[\s-]*d/.test(s)) return '7d';
+                    if (/five|5[\s-]*h/.test(s)) return '5h';
+                    if (/month/.test(s)) return '1m';
+                    if (/daily|24/.test(s)) return '24h';
+                    return 'lim';
+                  };
+                  const compactWins = [];
+                  if (primaryWin && typeof primaryWin.remainingPct === 'number') compactWins.push(primaryWin);
+                  if (fiveHourWin && fiveHourWin !== primaryWin && typeof fiveHourWin.remainingPct === 'number') {
+                    compactWins.push(fiveHourWin);
+                  }
+                  const resetBadge = rel ? `↻ ${rel}` : hasGemini ? 'Gemini' : '';
+                  const resetTitle = rel ? `Resets in ${rel}` : hasGemini ? 'Gemini primary quota' : u.note || '';
+                  return html`<div key=${u.source} class="usage-pop-row">
+                    <div class="usage-pop-row-top">
+                      <span class="usage-pop-name">
+                        ${String(u.label || '')
+                          .replace('OpenRouter (free models)', 'OpenRouter Free')
+                          .replace('OpenCode Zen (free models)', 'OpenCode Zen')}
+                      </span>
+                      ${resetBadge
+                        ? html`<span class="mono usage-pop-reset" title=${resetTitle}>${resetBadge}</span>`
+                        : pct === null && html`<span class="mono usage-pop-pct">—</span>`}
+                    </div>
+                    ${compactWins.length > 0
+                      ? compactWins.map((w) => {
+                          const wPct = Math.round(w.remainingPct);
+                          return html`<div key=${w.id || w.label} class="usage-pop-win-row">
+                            <span class="mono usage-pop-win-tag">${shortTag(w)}</span>
+                            <${SegmentedUsageBar} pct=${wPct} segments=${segmentsForWindow(w)} compact=${true} />
+                            <span class="mono usage-pop-win-pct">${wPct}%</span>
+                          </div>`;
+                        })
+                      : pct !== null
+                        ? html`<div class="usage-pop-win-row">
+                            <span class="mono usage-pop-win-tag">7d</span>
+                            <${SegmentedUsageBar} pct=${pct} segments=${7} compact=${true} />
+                            <span class="mono usage-pop-win-pct">${pct}%</span>
+                          </div>`
+                        : html`<span class="meta">${u.note || 'No reading'}</span>`}
+                  </div>`;
+                })}
+              </div>`}
+              ${providers.length > 0 &&
+              html`<div class="usage-pop-sec">
+                <span class="usage-pop-kicker">Model Providers</span>
+                ${providers.map((u) => {
+                  const tag = u.tier === 'local' ? 'Local' : u.tier === 'free' ? 'Free' : 'API';
+                  const benched = u.benchedUntil && u.benchedUntil > Date.now();
+                  const noQuotaApi = u.tier === 'local' || u.source === 'gemini' || u.source === 'nvidia';
+                  const pct = !noQuotaApi && typeof u.remainingPct === 'number' ? Math.round(u.remainingPct) : null;
+                  return html`<div key=${u.source} class="usage-pop-row">
+                    <div class="usage-pop-row-top">
+                      <span class="usage-pop-name">
+                        ${String(u.label || '')
+                          .replace('OpenRouter (free models)', 'OpenRouter Free')
+                          .replace('OpenCode Zen (free models)', 'OpenCode Zen')}
+                      </span>
+                      <span class="badge">${tag}</span>
+                    </div>
+                    ${pct !== null
+                      ? html`<div class="usage-pop-win-row is-single">
+                          <${SegmentedUsageBar} pct=${pct} segments=${0} compact=${true} />
+                          <span class="mono usage-pop-win-pct">${pct}%</span>
+                        </div>`
+                      : html`<span class="meta"
+                          >${benched
+                            ? 'Benched'
+                            : noQuotaApi && u.remainingPct > 0
+                              ? u.tier === 'local'
+                                ? 'Running'
+                                : 'Ready · quota not exposed'
+                              : u.note || (u.remainingPct > 0 ? 'Ready' : 'Offline')}</span
+                        >`}
+                  </div>`;
+                })}
+              </div>`}`}
+      </div>
+      <div class="usage-pop-foot">
+        <a
+          class="usage-pop-more"
+          href=${BASE + 'usage'}
+          onClick=${(e) => {
+            setOpen(false);
+            link('/usage')(e);
+          }}
+        >
+          <${Icon} d="M4 20V10M10 20V4M16 20v-7M22 20H2" size=${15} />
+          <span>More usage details</span>
+          <span class="usage-pop-arrow" aria-hidden="true">→</span>
+        </a>
+      </div>
+    </div>`}
+  </div>`;
+}
+
 export function GlobalHeader({ me, shell, children }) {
   return html`<header class="g-head">
       <${PhoneNav} badges=${shell?.badges} />
@@ -3276,6 +3629,7 @@ export function GlobalHeader({ me, shell, children }) {
       ${children}
       <div class="g-right">
         <${SafetyNetPill} />
+        <${UsageMenu} />
         <${HelpMenu} me=${me} />
         <${MeMenu} me=${me} shell=${shell} />
       </div>
@@ -3400,8 +3754,18 @@ function StopButton() {
  * The workspace bar (after Mattermost's team sidebar): one tile per workspace, the open one marked, a red
  * dot on any other with unread messages, and the emergency stop at the bottom.
  */
-const RAIL_PRIMARY = new Set(['/activity', '/tasks', '/agents']);
-const RAIL_SHORT = { '/activity': 'Activity', '/tasks': 'Tasks', '/agents': 'Agents' };
+const RAIL_SHORT = {
+  '/activity': 'Activity',
+  '/assistant': 'Assist',
+  '/tasks': 'Tasks',
+  '/agents': 'Agents',
+  '/sessions': 'Sess',
+  '/skills': 'Skills',
+  '/learning': 'Learn',
+  '/usage': 'Usage',
+  '/traces': 'Traces',
+  '/computers': 'Nodes',
+};
 
 function RailLink({ p, label, d, badges, path, short }) {
   const n = badges[p] ?? 0;
@@ -3447,16 +3811,38 @@ function rememberRail(list) {
 
 export function TeamBar({ id, path = '', admin = true, badges = {} }) {
   useReadMarks();
-  const more = NAV.filter(([p]) => !RAIL_PRIMARY.has(p) && p !== '/settings');
-  const moreWaiting = more.reduce((n, [p]) => n + (badges[p] ?? 0), 0);
   const prefs = usePrefs();
   const [list, setList] = useState(cachedRail);
   const [moreOpen, setMoreOpen] = useState(false);
   const [morePos, setMorePos] = useState({ top: 120, left: 72 });
   const moreRef = useRef(null);
   useDismiss(moreOpen, moreRef, () => setMoreOpen(false));
+  const [wsOpen, setWsOpen] = useState(false);
+  const [wsPos, setWsPos] = useState({ top: 48, left: 72 });
+  const [wsQuery, setWsQuery] = useState('');
+  const wsRef = useRef(null);
+  const wsSearchRef = useRef(null);
+  useDismiss(wsOpen, wsRef, () => setWsOpen(false));
+  const railRef = useRef(null);
+  const [railHeight, setRailHeight] = useState(() =>
+    typeof window !== 'undefined' ? Math.max(320, window.innerHeight - 48) : 720
+  );
+  useEffect(() => {
+    const el = railRef.current;
+    if (!el) return;
+    const measure = () => {
+      if (el.clientHeight > 0) setRailHeight(el.clientHeight);
+    };
+    measure();
+    if (typeof ResizeObserver === 'function') {
+      const ro = new ResizeObserver(measure);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, []);
   const [mentions, setMentions] = useState({}); // workspace -> mentions of me since my read marks
-  const [drag, setDrag] = useState(null);
   const [last, setLast] = useState({}); // workspace -> { channel -> newest message ts }
   useEffect(() => {
     let live = true;
@@ -3500,17 +3886,20 @@ export function TeamBar({ id, path = '', admin = true, badges = {} }) {
   const order = prefs?.teamOrder ?? [];
   const rank = (w) => (order.includes(w.id) ? order.indexOf(w.id) : order.length);
   const shown = [...(list ?? (id ? [{ id, name: id }] : []))].sort((a, b) => rank(a) - rank(b));
-  const moveTo = (from, to) => {
-    if (from === to) return;
-    const ids = shown.map((w) => w.id).filter((x) => x !== from);
-    ids.splice(
-      ids.indexOf(to) + (shown.findIndex((w) => w.id === from) < shown.findIndex((w) => w.id === to) ? 1 : 0),
-      0,
-      from
-    );
-    setPrefs({ teamOrder: ids });
-    api('api/me/team-order', { method: 'PUT', body: { order: ids } });
-  };
+  const activeWs = shown.find((w) => w.id === id) || shown[0] || null;
+  const otherWorkspaces = shown.filter((w) => w.id !== activeWs?.id);
+  const otherMentions = otherWorkspaces.reduce((n, w) => n + (mentions[w.id] ?? 0), 0);
+  const otherUnread = otherWorkspaces.some((w) => hasUnread(last[w.id], readMarks(w.id)));
+  const allNav = NAV.filter(([p]) => p !== '/settings');
+  const topWsHeight = shown.length <= 2 ? Math.max(1, shown.length) * 52 + 52 : 108;
+  const reservedHeight = topWsHeight + (admin ? 142 : 88);
+  const navSlots = Math.max(1, Math.floor((railHeight - reservedHeight) / 46));
+  const primaryNav = navSlots >= allNav.length ? allNav : allNav.slice(0, Math.max(1, navSlots - 1));
+  const more = navSlots >= allNav.length ? [] : allNav.slice(Math.max(1, navSlots - 1));
+  const moreWaiting = more.reduce((n, [p]) => n + (badges[p] ?? 0), 0);
+  const filteredWs = wsQuery.trim()
+    ? shown.filter((w) => (w.name || w.id).toLowerCase().includes(wsQuery.trim().toLowerCase()))
+    : shown;
   // Ctrl+Alt+↑/↓: the workspace above / below in the bar.
   const shownRef = useRef(shown);
   shownRef.current = shown;
@@ -3533,54 +3922,143 @@ export function TeamBar({ id, path = '', admin = true, badges = {} }) {
     const base = document.title.replace(/^\(\d+\) /, '');
     document.title = waiting ? `(${waiting}) ${base}` : base;
   }, [waiting]);
-  return html`<nav class="team-bar" aria-label="Workspaces">
-    <ul>
-      ${shown.map((w) => {
-        const unread = w.id !== id && hasUnread(last[w.id], readMarks(w.id));
-        // Like Mattermost's team badge: a number for mentions of me (DMs count), a dot for other unread.
-        const n = w.id === id ? 0 : (mentions[w.id] ?? 0);
-        return html`<li
-          key=${w.id}
-          draggable="true"
-          class=${drag === w.id ? 'dragging' : ''}
-          onDragStart=${(e) => {
-            setDrag(w.id);
-            e.dataTransfer.effectAllowed = 'move';
-            e.dataTransfer.setData('text/plain', w.id);
-          }}
-          onDragEnd=${() => setDrag(null)}
-          onDragOver=${(e) => drag && e.preventDefault()}
-          onDrop=${(e) => {
-            e.preventDefault();
-            if (drag) moveTo(drag, w.id);
-            setDrag(null);
-          }}
-        >
+  return html`<nav class="team-bar" ref=${railRef} aria-label="Workspaces">
+    ${shown.length <= 2
+      ? html`<ul>
+            ${shown.map((w) => {
+              const unread = w.id !== id && hasUnread(last[w.id], readMarks(w.id));
+              const n = w.id === id ? 0 : (mentions[w.id] ?? 0);
+              return html`<li key=${w.id}>
+                <a
+                  class=${'team-tile' + (w.id === id ? ' on' : '')}
+                  href=${`${BASE}w/${enc(w.id)}`}
+                  onClick=${link(`/w/${enc(w.id)}`)}
+                  aria-current=${w.id === id ? 'page' : undefined}
+                  aria-label=${w.name + (n ? `, ${n} mentions` : unread ? ', unread messages' : '')}
+                  title=${w.name}
+                >
+                  <${WorkspaceLogo} ws=${w} variant="rail" />
+                  ${n > 0
+                    ? html`<span class="team-count" aria-hidden="true">${n > 99 ? '99+' : n}</span>`
+                    : unread && html`<span class="team-dot" aria-hidden="true"></span>`}
+                </a>
+              </li>`;
+            })}
+          </ul>
           <a
-            class=${'team-tile' + (w.id === id ? ' on' : '')}
-            href=${`${BASE}w/${enc(w.id)}`}
-            onClick=${link(`/w/${enc(w.id)}`)}
-            aria-current=${w.id === id ? 'page' : undefined}
-            aria-label=${w.name + (n ? `, ${n} mentions` : unread ? ', unread messages' : '')}
-            title=${w.name}
-            ><${WorkspaceLogo} ws=${w} variant="rail" />${n > 0
-              ? html`<span class="team-count" aria-hidden="true">${n > 99 ? '99+' : n}</span>`
-              : unread && html`<span class="team-dot" aria-hidden="true"></span>`}</a
+            class="team-add"
+            href=${BASE + 'home'}
+            onClick=${link('/home')}
+            title="All workspaces"
+            aria-label="All workspaces"
           >
-        </li>`;
-      })}
-    </ul>
-    <a
-      class="team-add"
-      href=${BASE + 'home'}
-      onClick=${link('/home')}
-      title="All workspaces"
-      aria-label="All workspaces"
-      >+</a
-    >
+            +
+          </a>`
+      : html`<div class="team-ws-stack">
+          ${activeWs &&
+          html`<a
+            class=${'team-tile' + (activeWs.id === id ? ' on' : '')}
+            href=${`${BASE}w/${enc(activeWs.id)}`}
+            onClick=${link(`/w/${enc(activeWs.id)}`)}
+            aria-current=${activeWs.id === id ? 'page' : undefined}
+            aria-label=${activeWs.name}
+            title=${activeWs.name}
+          >
+            <${WorkspaceLogo} ws=${activeWs} variant="rail" />
+          </a>`}
+          <div class="team-ws-wrap" ref=${wsRef}>
+            <button
+              type="button"
+              class=${'team-folder-btn' + (wsOpen ? ' on' : '')}
+              aria-haspopup="menu"
+              aria-expanded=${wsOpen}
+              aria-label=${`Other workspaces (${otherWorkspaces.length})`}
+              title=${`All workspaces (${shown.length})`}
+              onClick=${(e) => {
+                if (!wsOpen) {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setWsPos({ top: Math.max(8, Math.min(r.top, window.innerHeight - 380)), left: r.right + 8 });
+                  setWsQuery('');
+                  setTimeout(() => wsSearchRef.current?.focus(), 20);
+                }
+                setWsOpen(!wsOpen);
+              }}
+            >
+              <span class="team-folder-grid" aria-hidden="true">
+                ${otherWorkspaces.slice(0, 4).map((w) => html`<${WorkspaceLogo} key=${w.id} ws=${w} variant="mini" />`)}
+              </span>
+              ${otherMentions > 0
+                ? html`<span class="team-count" aria-hidden="true">${otherMentions > 99 ? '99+' : otherMentions}</span>`
+                : otherUnread && html`<span class="team-dot" aria-hidden="true"></span>`}
+            </button>
+            ${wsOpen &&
+            html`<div
+              class="pop team-ws-pop"
+              role="menu"
+              aria-label="Workspaces"
+              style=${{ position: 'fixed', top: `${wsPos.top}px`, left: `${wsPos.left}px` }}
+            >
+              <div class="team-ws-head">
+                <strong>Workspaces</strong>
+                <span class="badge">${shown.length}</span>
+              </div>
+              ${shown.length > 4 &&
+              html`<input
+                ref=${wsSearchRef}
+                type="search"
+                class="team-ws-search"
+                placeholder="Filter workspaces…"
+                aria-label="Filter workspaces"
+                value=${wsQuery}
+                onInput=${(e) => setWsQuery(e.currentTarget.value)}
+              />`}
+              <div class="team-ws-list">
+                ${filteredWs.length === 0
+                  ? html`<p class="meta">No workspaces match.</p>`
+                  : filteredWs.map((w) => {
+                      const unread = w.id !== id && hasUnread(last[w.id], readMarks(w.id));
+                      const n = w.id === id ? 0 : (mentions[w.id] ?? 0);
+                      const on = w.id === id;
+                      return html`<a
+                        key=${w.id}
+                        role="menuitem"
+                        class=${'team-ws-item' + (on ? ' on' : '')}
+                        href=${`${BASE}w/${enc(w.id)}`}
+                        onClick=${(e) => {
+                          setWsOpen(false);
+                          link(`/w/${enc(w.id)}`)(e);
+                        }}
+                      >
+                        <${WorkspaceLogo} ws=${w} variant="side" />
+                        <span class="team-ws-name">${w.name}</span>
+                        ${n > 0
+                          ? html`<span class="badge">${n > 99 ? '99+' : n}</span>`
+                          : unread
+                            ? html`<span class="team-ws-unread" aria-label="Unread"></span>`
+                            : on && html`<span class="meta">Active</span>`}
+                      </a>`;
+                    })}
+              </div>
+              <div class="team-ws-foot">
+                <a
+                  role="menuitem"
+                  class="team-ws-item"
+                  href=${BASE + 'home'}
+                  onClick=${(e) => {
+                    setWsOpen(false);
+                    link('/home')(e);
+                  }}
+                >
+                  <span class="team-ws-plus" aria-hidden="true">+</span>
+                  <span>All / New workspace</span>
+                </a>
+              </div>
+            </div>`}
+          </div>
+        </div>`}
     ${admin &&
     html`<ul class="team-nav" aria-label="ConclaveHub">
-      ${NAV.filter(([p]) => RAIL_PRIMARY.has(p)).map(
+      ${primaryNav.map(
         ([p, label, d]) =>
           html`<${RailLink}
             key=${p}
@@ -3592,7 +4070,8 @@ export function TeamBar({ id, path = '', admin = true, badges = {} }) {
             path=${path}
           />`
       )}
-      <li class="team-more-wrap" ref=${moreRef}>
+      ${more.length > 0 &&
+      html`<li class="team-more-wrap" ref=${moreRef}>
         <button
           type="button"
           class=${'team-nav-item' +
@@ -3642,7 +4121,7 @@ export function TeamBar({ id, path = '', admin = true, badges = {} }) {
               </a>`
           )}
         </div>`}
-      </li>
+      </li>`}
     </ul>`}
     <span class="spacer"></span>
     ${(() => {
@@ -4166,7 +4645,8 @@ export function ChatPage({ id, channel, me, shell, view }) {
     ...SLASH_HELP,
     ...commands.map((c) => ['/' + c.trigger + (c.hint ? ' ' + c.hint : ''), c.description || 'custom command']),
   ];
-  const [side, setSide] = useState(null); // { kind: 'thread'|'agent'|'search'|'pins', id?, q? }
+  const [sideState, setSide] = useState(null);
+  const side = sideState?.kind === 'thread' && sideState.channel !== channel ? null : sideState;
   const [threadMsgs, setThreadMsgs] = useState([]);
   const [results, setResults] = useState(null);
   const [unread, setUnread] = useState({});
@@ -4295,17 +4775,11 @@ export function ChatPage({ id, channel, me, shell, view }) {
   listsRef.current = lists;
   const thread = side?.kind === 'thread' ? side.id : null;
   // Live Room: the thread panel watches the thread's work while it has any (closing it only stops watching).
-  const roomSummary =
-    side?.live && thread
-      ? (live.get(threadKey({ workspace: id, channel, thread })) ??
-        (side.discussion && {
-          tasks: NO_ROOM_TASKS,
-          startedAt: side.discussion.startedAt,
-          live: true,
-        }))
-      : undefined;
+  const threadSummary = thread ? live.get(threadKey({ workspace: id, channel, thread })) : undefined;
+  const roomSummary = side?.live ? threadSummary : undefined;
+  const planningMeeting = side?.planningMeeting;
   const watchingChannel = side?.kind === 'channel-live';
-  const viewingLive = !!roomSummary || watchingChannel;
+  const viewingLive = !!planningMeeting || !!roomSummary || watchingChannel;
   const ThreadLayout = roomSummary ? LiveRoom : PlainThread;
   const channelRoom = channelRooms.get(liveRoomId({ workspace: id, channel }));
   // Live Room phase 5: leaving the room (closing it, another thread, another channel) leaves a mini room.
@@ -4438,19 +4912,22 @@ export function ChatPage({ id, channel, me, shell, view }) {
   useEffect(() => {
     setErr('');
     setMsgs({ messages: [], more: false, loaded: false });
-    // A thread opened by a jump into this channel stays (`keep`); other threads, pins and agent/channel info belong to the old one.
-    setSide((s) =>
-      s?.keep
-        ? { ...s, keep: false }
-        : ['thread', 'channel-live', 'pins', 'files', 'notes', 'agent', 'info'].includes(s?.kind)
-          ? null
-          : s
-    );
+    // A cross-channel jump opens its thread with the destination channel.
+    setSide((s) => {
+      if (s?.kind === 'thread') return s.channel === channel ? s : null;
+      return ['channel-live', 'pins', 'files', 'notes', 'agent', 'info'].includes(s?.kind) ? null : s;
+    });
     setUnread((u) => ({ ...u, [channel]: 0 }));
     startReads().then(() => setNewAfter(readMarks(id)[channel] ?? 0));
-    api(`${base}/channels/${enc(channel)}/messages?limit=50`).then((r) =>
-      r.ok ? setMsgs({ ...r.json.data, loaded: true, channel }) : setErr(errorText(r, 'Could not load messages.'))
-    );
+    let active = true;
+    api(`${base}/channels/${enc(channel)}/messages?limit=50`).then((r) => {
+      if (!active || chRef.current !== channel) return;
+      if (r.ok) setMsgs({ ...r.json.data, loaded: true, channel });
+      else setErr(errorText(r, 'Could not load messages.'));
+    });
+    return () => {
+      active = false;
+    };
   }, [id, channel]);
 
   // Everything on screen counts as read.
@@ -4485,10 +4962,17 @@ export function ChatPage({ id, channel, me, shell, view }) {
   }, [jumpTo, msgs]);
 
   useEffect(() => {
-    if (!thread) return setThreadMsgs([]);
-    api(`${base}/channels/${enc(channel)}/messages?thread=${enc(thread)}`).then((r) =>
-      r.ok ? setThreadMsgs(r.json.data.messages) : setErr(errorText(r, 'Could not load the thread.'))
-    );
+    setThreadMsgs([]);
+    if (!thread) return;
+    let active = true;
+    api(`${base}/channels/${enc(channel)}/messages?thread=${enc(thread)}`).then((r) => {
+      if (!active || chRef.current !== channel || sideRef.current?.id !== thread) return;
+      if (r.ok) setThreadMsgs(r.json.data.messages);
+      else setErr(errorText(r, 'Could not load the thread.'));
+    });
+    return () => {
+      active = false;
+    };
   }, [thread, channel]);
   // An open thread is read up to its newest reply (the Threads view's unread count).
   const threadLast = threadMsgs.length > 1 ? threadMsgs[threadMsgs.length - 1].ts : 0;
@@ -4780,12 +5264,15 @@ export function ChatPage({ id, channel, me, shell, view }) {
     threadWorkflows,
     wsId: id,
     me: meName,
-    onThread: (tid) => setSide({ kind: 'thread', id: tid }),
-    onWatch: (tid) => setSide({ kind: 'thread', id: tid, live: true }),
+    onThread: (tid) => setSide({ kind: 'thread', id: tid, channel }),
+    onWatch: (tid) => {
+      const summary = live.get(threadKey({ workspace: id, channel, thread: tid }));
+      if (summary?.live || summary?.needs) setSide({ kind: 'thread', id: tid, channel, live: true });
+    },
     backToRoom: (r) => {
       if (r.channel !== channel) navigate(`/w/${enc(id)}/c/${enc(r.channel)}?m=${enc(r.thread)}`);
       setJumpTo(r.thread);
-      setSide({ kind: 'thread', id: r.thread, live: true, keep: r.channel !== channel });
+      setSide({ kind: 'thread', id: r.thread, channel: r.channel, live: true });
     },
     onAgent: (aid) => setSide({ kind: 'agent', id: aid }),
     onLeadWorkflowAction: async (m, action, payload = {}) => {
@@ -4798,12 +5285,15 @@ export function ChatPage({ id, channel, me, shell, view }) {
     onOpenDiscussion: (ch, tid) => {
       if (ch !== channel) navigate(`/w/${enc(id)}/c/${enc(ch)}?m=${enc(tid)}`);
       setJumpTo(tid);
-      setSide({ kind: 'thread', id: tid, keep: ch !== channel });
+      setSide({ kind: 'thread', id: tid, channel: ch });
     },
-    onWatchMeeting: (ch, tid) => {
-      if (ch !== channel) navigate(`/w/${enc(id)}/c/${enc(ch)}?m=${enc(tid)}`);
-      setJumpTo(tid);
-      setSide({ kind: 'thread', id: tid, live: true, keep: ch !== channel });
+    onWatchMeeting: async (ch, tid) => {
+      const r = await api(`${base}/channels/${enc(ch)}/threads/${enc(tid)}/discussion`);
+      if (sideRef.current !== side) return;
+      if (!r.ok) return toast(errorText(r, 'Could not open the meeting.'));
+      const discussion = r.json.data;
+      if (!discussion || discussion.phase === 'ended') return toast('Meeting over');
+      setSide({ ...side, planningMeeting: discussion });
     },
     onImage: (url) => setViewer(images.findIndex((x) => x.url === url)),
     onDoc: (m, f) => setDoc({ url: fileUrl(id, f), name: f.name, size: f.size, author: m.author, ts: m.ts }),
@@ -4889,7 +5379,7 @@ export function ChatPage({ id, channel, me, shell, view }) {
         navigate(`/w/${enc(id)}/c/${enc(m.channel)}?m=${enc(target)}`);
         setJumpTo(target);
       }
-      if (m.thread) setSide({ kind: 'thread', id: m.thread, keep: m.channel !== channel });
+      if (m.thread) setSide({ kind: 'thread', id: m.thread, channel: m.channel });
     },
   };
 
@@ -5243,7 +5733,7 @@ export function ChatPage({ id, channel, me, shell, view }) {
     />`}`;
   const threadHeaderActions = () => html`${previewBtn(thread)}`;
   const activeThreadGoal = thread
-    ? ([...threadMsgs].reverse().find((m) => !m.deleted && m.leadWorkflow?.stage === 'goal')?.leadWorkflow ??
+    ? ([...threadMsgs].reverse().find((m) => !m.deleted && m.leadWorkflow)?.leadWorkflow ??
       [...ephemeral]
         .reverse()
         .find((e) => e.channel === channel && e.thread === thread && e.leadWorkflow?.stage === 'goal')?.leadWorkflow)
@@ -5253,7 +5743,8 @@ export function ChatPage({ id, channel, me, shell, view }) {
       ${activeThreadGoal &&
       html`<${ThreadGoalMiniBar}
         workflow=${activeThreadGoal}
-        onWatch=${() => setSide({ kind: 'thread', id: thread, live: true })}
+        meeting=${threadSummary}
+        onWatch=${() => c.onWatch(thread)}
       />`}
       <div class="thread-stage">
         ${!inlineControls &&
@@ -5814,9 +6305,7 @@ export function ChatPage({ id, channel, me, shell, view }) {
                     ${!dm && !guest && previewBtn()}
                     ${!dm &&
                     (() => {
-                      const canWatch = Boolean(
-                        channelRoom && (channelRoom.live || channelRoom.needs || channelRoom.tasks?.length > 0)
-                      );
+                      const canWatch = Boolean(channelRoom?.live || channelRoom?.needs);
                       const cls = 'head-tool-btn' + (channelRoom?.needs ? ' is-warn' : canWatch ? ' is-live' : '');
                       return html`<button
                         type="button"
@@ -6140,7 +6629,7 @@ export function ChatPage({ id, channel, me, shell, view }) {
           onClose=${() => setForwarding(null)}
           onDone=${(to) => (setForwarding(null), toast('Forwarded to ' + to))}
         />`}
-        ${pipSummary &&
+        ${(pipSummary?.live || pipSummary?.needs) &&
         !roomSummary &&
         html`<${LivePip}
           summary=${pipSummary}
@@ -6185,37 +6674,50 @@ export function ChatPage({ id, channel, me, shell, view }) {
                   <span class="spacer"></span>
                   <button class="icon-btn" onClick=${() => setSide(null)} aria-label="Close Live Room">×</button>
                 </header>
-                <p class="live-room-empty">No active work in this channel.</p>`}
+                <p class="live-room-empty" role="status">Meeting over</p>`}
         <//>`}
         ${side?.kind === 'thread' &&
         html`<${SidePanel}
-          title=${roomSummary ? 'Live Room' : 'Thread'}
+          title=${planningMeeting || roomSummary ? 'Live Room' : 'Thread'}
           sub=${roomSummary ? `${title} › ${firstLine(threadMsgs[0]?.text ?? '').slice(0, 60)}` : title}
-          cls=${roomSummary ? 'is-live' : ''}
-          onClose=${() => setSide(null)}
+          cls=${planningMeeting || roomSummary ? 'is-live' : ''}
+          onClose=${() => (planningMeeting ? setSide({ ...side, planningMeeting: undefined }) : setSide(null))}
           wide=${threadWide}
           onWide=${() => setThreadWide(!threadWide)}
-          actions=${!roomSummary && threadHeaderActions()}
+          actions=${!planningMeeting && !roomSummary && threadHeaderActions()}
         >
-          <${ThreadLayout}
-            key=${thread}
-            origin=${{ workspace: id, channel, thread }}
-            summary=${roomSummary}
-            agents=${agents}
-            messages=${threadMsgs}
-            workspace=${ws}
-            topic=${firstLine(threadMsgs[0]?.text ?? '') || title}
-            threadSubtitle=${title}
-            me=${me}
-            profile=${shell?.profile}
-            avatarUrl=${shell?.avatarUrl}
-            onClose=${() => setSide(null)}
-            initialDiscussion=${side.discussion}
-            renderThread=${renderThread}
-            threadControls=${() => threadControls('inline')}
-          >
-            ${roomSummary ? null : renderThread({ inlineControls: false })}
-          <//>
+          ${planningMeeting
+            ? html`<${LiveRoom}
+                key=${planningMeeting.thread}
+                origin=${{ workspace: id, channel: planningMeeting.channel, thread: planningMeeting.thread }}
+                summary=${{ tasks: NO_ROOM_TASKS, startedAt: planningMeeting.startedAt }}
+                initialDiscussion=${planningMeeting}
+                agents=${agents}
+                workspace=${ws}
+                topic=${planningMeeting.topic}
+                me=${me}
+                profile=${shell?.profile}
+                avatarUrl=${shell?.avatarUrl}
+                onClose=${() => setSide({ ...side, planningMeeting: undefined })}
+              />`
+            : html`<${ThreadLayout}
+                key=${thread}
+                origin=${{ workspace: id, channel, thread }}
+                summary=${roomSummary}
+                agents=${agents}
+                messages=${threadMsgs}
+                workspace=${ws}
+                topic=${firstLine(threadMsgs[0]?.text ?? '') || title}
+                threadSubtitle=${title}
+                me=${me}
+                profile=${shell?.profile}
+                avatarUrl=${shell?.avatarUrl}
+                onClose=${() => setSide(null)}
+                renderThread=${renderThread}
+                threadControls=${() => threadControls('inline')}
+              >
+                ${roomSummary ? null : renderThread({ inlineControls: false })}
+              <//>`}
         <//>`}
         ${side?.kind === 'search' &&
         html`<${SidePanel} title=${`Results for “${side.q}”`} onClose=${() => setSide(null)}>

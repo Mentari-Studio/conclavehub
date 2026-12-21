@@ -1037,7 +1037,8 @@ const GEMINI: CliEntry = {
   shortBadge: 'GM',
   // The tab badge / run-mode-dot colour, not the run-button border (see the note above CLAUDE).
   accent: '#8ab4f8',
-  enabled: true,
+  // Disabled by default: Gemini Code Assist individual OAuth is deprecated; use Antigravity (agy) or Google Gemini API.
+  enabled: false,
   stock: true,
   order: 30,
   kind: 'agent',

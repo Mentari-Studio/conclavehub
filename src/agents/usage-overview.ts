@@ -7,7 +7,7 @@
 import fs from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { readClaudeOAuthCredentials } from '../claude-credentials.js';
+import { readClaudeOAuthCredentials, refreshClaudeOAuthViaCli } from '../claude-credentials.js';
 import type { CliEntry } from '../config/cli-registry/types.js';
 import { readCodexPlanUsage, resolveCodexBinaryPath } from '../utils/codex-cli-resolver.js';
 import type { CliModelsDiscoveryResult } from '../web/cli-models-discovery.js';
@@ -182,6 +182,20 @@ export async function readCliAccountInfo(cliId: string): Promise<AccountInfo> {
 
   if (cliId === 'copilot') {
     try {
+      const raw = await fs.readFile(join(home, '.copilot', 'config.json'), 'utf8');
+      const parsed = JSON.parse(raw.replace(/^\s*\/\/.*$/gm, '')) as {
+        loggedInUsers?: Array<{ login?: unknown }>;
+        lastLoggedInUser?: { login?: unknown };
+      } | null;
+      const login =
+        (typeof parsed?.lastLoggedInUser?.login === 'string' && parsed.lastLoggedInUser.login.trim()) ||
+        (typeof parsed?.loggedInUsers?.[0]?.login === 'string' && parsed.loggedInUsers[0].login.trim()) ||
+        '';
+      if (login) return { email: login };
+    } catch {
+      /* fallback to gh hosts.yml */
+    }
+    try {
       const yml = await fs.readFile(join(home, '.config', 'gh', 'hosts.yml'), 'utf8');
       const m = /^\s*user:\s*([^\s#]+)/m.exec(yml);
       if (m?.[1]) return { email: m[1] };
@@ -269,7 +283,10 @@ export async function pollLocalUsageReadings(opts?: { fetchFn?: typeof fetch; no
   const doFetch = opts?.fetchFn ?? fetch;
 
   const pollClaude = async (): Promise<UsageReading | null> => {
-    const cred = await readClaudeOAuthCredentials(now).catch(() => null);
+    let cred = await readClaudeOAuthCredentials(now).catch(() => null);
+    if (cred?.status === 'expired') {
+      cred = await refreshClaudeOAuthViaCli({ now }).catch(() => cred);
+    }
     if (!cred || cred.status !== 'ok' || !cred.accessToken) return null;
     try {
       const res = await doFetch('https://api.anthropic.com/api/oauth/usage', {
@@ -417,8 +434,14 @@ export async function buildUsageOverview(opts: {
 
     const acc = cli ? await readAccount(id).catch(() => ({}) as AccountInfo) : {};
     const windows = (reading?.windows ?? []).map((w) => summarizeWindow(w, now));
-    const hourly = windows.find((w) => w.id === 'fiveHour' || /5-?hour|\bhour\b/i.test(w.label));
-    const weekly = windows.find((w) => w.id === 'sevenDay' || /week/i.test(w.label));
+    const hasGemini = windows.some((w) => w.group && /^gemini$/i.test(w.group));
+    const primaryWindows = hasGemini ? windows.filter((w) => w.group && /^gemini$/i.test(w.group)) : windows;
+    const hourly =
+      primaryWindows.find((w) => w.id === 'fiveHour' || /5-?hour|\bhour\b/i.test(w.label)) ??
+      windows.find((w) => w.id === 'fiveHour' || /5-?hour|\bhour\b/i.test(w.label));
+    const weekly =
+      primaryWindows.find((w) => w.id === 'sevenDay' || /week/i.test(w.label)) ??
+      windows.find((w) => w.id === 'sevenDay' || /week/i.test(w.label));
 
     const rawModels = (opts.modelsByCli[id]?.models ?? []).map((m) => m.id);
     let models = rawModels;

@@ -12,6 +12,7 @@ import { AgentStoreError, getAgent, type AgentProfile } from './agent-store.js';
 import { readThread } from './chat-store.js';
 import { isToolAllowedInStage } from './sop-stage-tools.js';
 import { recordSopViolation } from './sop-telemetry.js';
+import { recordFlightEvent } from './flight-recorder.js';
 import { saveSkill } from './skill-store.js';
 import { isEstopActive } from './estop.js';
 import { canDelegate, readOrg, ORG_ROOT } from './org-store.js';
@@ -40,7 +41,8 @@ export interface CliChoice {
   cli: string;
   model?: string;
   endpoint?: string;
-  /** Why earlier chain entries were passed over (quota); set only when the router went past the first. */
+  effort?: string;
+  /** Why earlier chain entries were passed over (quota or harness lease); set only when the router went past the first. */
   skipped?: string;
 }
 
@@ -61,6 +63,8 @@ export interface DelegationDeps {
   /** Auto-router (P3 §7): which CLI to run, or why the task must wait. */
   pickCli(task: Task, agent: AgentProfile): Promise<CliChoice | { hold: string; exhausted?: boolean }>;
   notify(task: Task, change: string): void;
+  /** Releases any harness lease held for this task when it finishes, fails, or is cancelled. */
+  releaseHarness?(task: Task): void;
   /**
    * The worker's screen shows a limit (P3 §7b, limit-rules.ts): why, when it resets if the CLI said, and
    * its scope (one model, the task itself, or the source; backoff when no reset is known).
@@ -241,7 +245,26 @@ export async function delegate(
     },
     now(deps)
   );
-  if (!r.duplicate) deps.notify(r.task, 'created');
+  if (!r.duplicate) {
+    deps.notify(r.task, 'created');
+    recordFlightEvent({
+      traceId: r.task.origin?.thread || r.task.caseName || r.task.id,
+      phase: 'delegation',
+      kind: 'task.delegate',
+      workspaceId: r.task.origin?.workspace,
+      threadId: r.task.origin?.thread,
+      agentId: r.task.to,
+      taskId: r.task.id,
+      summary: `${r.task.from} -> ${r.task.to}: ${r.task.title}`,
+      data: {
+        from: r.task.from,
+        to: r.task.to,
+        title: r.task.title,
+        worktree: r.task.worktree,
+        planStepId: r.task.planStepId,
+      },
+    });
+  }
   await pump(deps);
   return { task: (await getTask(r.task.id)) ?? r.task, duplicate: r.duplicate };
 }
@@ -363,6 +386,7 @@ export async function tick(deps: DelegationDeps): Promise<string[]> {
           if (!(err instanceof AgentStoreError) || err.code !== 'conflict') throw err;
         });
         if (held) {
+          deps.releaseHarness?.(t);
           deps.notify(held, 'held');
           changed.push(t.id);
         }
@@ -379,6 +403,7 @@ export async function tick(deps: DelegationDeps): Promise<string[]> {
             benchCli: t.model ? `${source}#${t.model}` : source,
             now: t0,
           });
+          deps.releaseHarness?.(t);
           deps.notify(next, 'rerouted');
           changed.push(t.id);
           continue;
@@ -404,6 +429,7 @@ export async function tick(deps: DelegationDeps): Promise<string[]> {
           now: t0,
         });
         await deps.stopSession(t.workerSessionId!).catch(() => {});
+        deps.releaseHarness?.(t);
         deps.notify(next, 'rerouted');
         changed.push(t.id);
         continue;
@@ -413,6 +439,7 @@ export async function tick(deps: DelegationDeps): Promise<string[]> {
     const next = await applyTaskEvent(t.id, { type: kind, reason, now: t0 });
     if (t.workerSessionId && deps.sessionAlive(t.workerSessionId))
       await deps.stopSession(t.workerSessionId).catch(() => {});
+    deps.releaseHarness?.(t);
     deps.notify(next, kind === 'cancel' ? 'cancelled' : 'failed');
     changed.push(t.id);
   }
@@ -439,6 +466,7 @@ export async function reportResult(workerSessionId: string, raw: unknown, deps: 
             now: now(deps),
           });
           await deps.stopSession(workerSessionId).catch(() => {});
+          deps.releaseHarness?.(t);
           deps.notify(next, 'rerouted');
           await pump(deps);
           return next;
@@ -498,6 +526,24 @@ export async function reportResult(workerSessionId: string, raw: unknown, deps: 
     isFreeCloudChoice({ cli: t.cli ?? '', endpoint: t.endpoint, model: t.model }, endpoints);
   const next = await applyTaskEvent(t.id, { type: 'result', result, needsReview, now: now(deps) });
   deps.notify(next, next.state);
+  recordFlightEvent({
+    traceId: t.origin?.thread || t.caseName || t.id,
+    phase: result.status === 'done' || result.status === 'failed' ? 'finish' : 'delegation',
+    kind: 'task.report',
+    level: result.status === 'failed' ? 'error' : 'info',
+    workspaceId: t.origin?.workspace,
+    threadId: t.origin?.thread,
+    agentId: t.to,
+    taskId: t.id,
+    sessionId: workerSessionId,
+    summary: `${t.to} reported ${result.status}: ${result.summary.slice(0, 180)}`,
+    data: {
+      status: result.status,
+      files: result.files,
+      evidenceCount: result.evidence.length,
+      needsReview,
+    },
+  });
   const source = t.endpoint ?? t.cli;
   if (source && result.status !== 'failed')
     await deps.unbench?.(t.model ? [source, `${source}#${t.model}`] : [source]).catch(() => {});
@@ -538,6 +584,7 @@ export async function acceptTask(
       await deps.cleanupWorktree(t.caseName, t.id).catch(() => {});
     }
   }
+  deps.releaseHarness?.(t);
   deps.notify(next, 'done');
   await pump(deps);
   return next;
@@ -566,6 +613,7 @@ export async function cancelTask(id: string, by: string, deps: DelegationDeps): 
     now: now(deps),
   });
   if (t.workerSessionId) await deps.stopSession(t.workerSessionId).catch(() => {});
+  deps.releaseHarness?.(t);
   if (t.worktree && t.caseName) await deps.cleanupWorktree?.(t.caseName, t.id).catch(() => {});
   deps.notify(next, 'cancelled');
   await pump(deps);

@@ -10,6 +10,13 @@ import { api } from './api.js';
 import { BASE, link } from './router.js';
 import { subscribe } from './events.js';
 import { agentAvatar } from './avatar.js';
+import {
+  EffortSlider,
+  HarnessPickerModal,
+  ModelPickerModal,
+  formatSelectionSummary,
+  getEffortLevelsForSelection,
+} from './model-picker.js';
 
 const enc = encodeURIComponent;
 const TABS = ['About', 'Terminal', 'Tasks', 'Memory', 'Skills'];
@@ -21,39 +28,172 @@ const data = (r) => (r.ok ? (r.json?.data ?? r.json) : null);
 
 function About({ agent, ws, agents }) {
   const [usage, setUsage] = useState([]);
+  const [overview, setOverview] = useState(null);
+  const [clis, setClis] = useState([]);
+  const [endpoints, setEndpoints] = useState([]);
+  const [harnessOpen, setHarnessOpen] = useState(false);
+  const [modelOpen, setModelOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [cli, setCli] = useState(agent.preferredCli || 'claude');
+  const [model, setModel] = useState(agent.preferredModel || '');
+  const [effort, setEffort] = useState(agent.preferredEffort || '');
+  const activeChainEndpoint =
+    Array.isArray(agent.cliChain) && agent.cliChain.length > 0 && agent.cliChain[0]?.cli === cli
+      ? agent.cliChain[0]?.endpoint || ''
+      : '';
+  const [endpoint, setEndpoint] = useState(activeChainEndpoint);
+  useEffect(() => {
+    setCli(agent.preferredCli || 'claude');
+    setModel(agent.preferredModel || '');
+    setEffort(agent.preferredEffort || '');
+    setEndpoint(
+      Array.isArray(agent.cliChain) &&
+        agent.cliChain.length > 0 &&
+        agent.cliChain[0]?.cli === (agent.preferredCli || 'claude')
+        ? agent.cliChain[0]?.endpoint || ''
+        : ''
+    );
+  }, [agent.id, agent.preferredCli, agent.preferredModel, agent.preferredEffort, agent.cliChain]);
   useEffect(() => {
     api('api/agents/usage').then((r) => setUsage(data(r) ?? []));
+    api('api/agents/usage/overview').then((r) => setOverview(data(r)));
+    api('api/clis?readiness=1').then((r) => setClis(data(r) ?? []));
+    api('api/model-endpoints').then((r) => setEndpoints(data(r) ?? []));
   }, [agent.id]);
   const node = ws.org.nodes[agent.id] ?? {};
   const name = (id) => (id === 'human' || !id ? 'you' : (agents.get(id)?.name ?? id));
   const reports = ws.agents.filter((a) => ws.org.nodes[a]?.reportsTo === agent.id);
-  const mine = usage.filter((u) => u.source === agent.preferredCli || u.source.startsWith(agent.preferredCli + ':'));
+  const mine = usage.filter((u) => u.source === cli || u.source.startsWith(cli + ':'));
+  const effortLevels = getEffortLevelsForSelection(cli, model, overview);
+  const weeklyReset = provider?.weekly?.resetsAt
+    ? `${provider.weekly.resetsIn ? `in ${provider.weekly.resetsIn} · ` : ''}${new Date(provider.weekly.resetsAt).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}`
+    : '';
+  const summary = formatSelectionSummary({ cli, endpoint, model, effort }, clis, endpoints);
+  const saveQuick = async (patch) => {
+    setSaving(true);
+    await api(`api/agents/${enc(agent.id)}`, { method: 'PATCH', body: patch });
+    setSaving(false);
+  };
   return html`<dl class="facts">
-    <dt>Role</dt>
-    <dd>${agent.role || '—'}</dd>
-    <dt>AI Engine</dt>
-    <dd>${agent.preferredCli}${agent.preferredModel ? ` · ${agent.preferredModel}` : ''}</dd>
-    <dt>Computer</dt>
-    <dd>${!agent.host || agent.host === 'local' ? 'This computer' : agent.host}</dd>
-    <dt>Reports to</dt>
-    <dd>${name(node.reportsTo)}${ws.lead === agent.id ? ' (workspace lead)' : ''}</dd>
-    <dt>Leads</dt>
-    <dd>${reports.length ? reports.map(name).join(', ') : 'nobody'}</dd>
-    <dt>Plan quota</dt>
-    <dd>
-      ${mine.length
-        ? mine.map(
-            (u) =>
-              html`<div key=${u.source}>
-                ${u.label}: ${u.remainingPct === undefined ? 'unknown' : `${Math.round(u.remainingPct)}% left`}
-                ${u.resetsAt
-                  ? ` · resets ${new Date(u.resetsAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-                  : ''}
-              </div>`
-          )
-        : 'No reading yet'}
-    </dd>
-  </dl>`;
+      <dt>Role</dt>
+      <dd>${agent.role || '—'}</dd>
+      <dt>Harness</dt>
+      <dd>
+        <button type="button" class="engine-pick-card" disabled=${saving} onClick=${() => setHarnessOpen(true)}>
+          <span class="engine-pick-main">
+            <span class="engine-pick-kicker">Harness</span>
+            <strong>${summary.cliLabel}</strong>
+          </span>
+          <span class="badge">Change</span>
+        </button>
+      </dd>
+      <dt>Model</dt>
+      <dd>
+        <button type="button" class="engine-pick-card" disabled=${saving} onClick=${() => setModelOpen(true)}>
+          <span class="engine-pick-main">
+            <span class="engine-pick-kicker">${summary.sourceLabel}</span>
+            <strong>${summary.modelLabel}</strong>
+          </span>
+          <span class="badge">Change</span>
+        </button>
+      </dd>
+      <dt>Thinking</dt>
+      <dd>
+        <${EffortSlider}
+          levels=${effortLevels}
+          value=${effort}
+          disabled=${saving}
+          ariaLabel="Thinking effort"
+          onChange=${(lvl) => {
+            setEffort(lvl);
+            void saveQuick({ preferredEffort: lvl || undefined });
+          }}
+        />
+      </dd>
+      <dt>Computer</dt>
+      <dd>${!agent.host || agent.host === 'local' ? 'This computer' : agent.host}</dd>
+      <dt>Reports to</dt>
+      <dd>${name(node.reportsTo)}${ws.lead === agent.id ? ' (workspace lead)' : ''}</dd>
+      <dt>Leads</dt>
+      <dd>${reports.length ? reports.map(name).join(', ') : 'nobody'}</dd>
+      <dt>Plan quota</dt>
+      <dd>
+        ${mine.length
+          ? mine.map(
+              (u) =>
+                html`<div key=${u.source}>
+                  ${u.label}: ${u.remainingPct === undefined ? 'unknown' : `${Math.round(u.remainingPct)}% left`}
+                  ${u.resetsAt
+                    ? ` · resets ${new Date(u.resetsAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                    : ''}
+                </div>`
+            )
+          : 'No reading yet'}
+        ${weeklyReset && html`<div class="meta">Weekly reset: ${weeklyReset}</div>`}
+      </dd>
+    </dl>
+    <${HarnessPickerModal}
+      open=${harnessOpen}
+      onClose=${() => setHarnessOpen(false)}
+      title=${`Harness for ${agent.name}`}
+      selectedCli=${cli}
+      clis=${clis}
+      onSelect=${(nextCli) => {
+        const keepProvider = Boolean(endpoint) && nextCli.supportsCustomEndpoint !== false;
+        const nextModel = keepProvider ? model : '';
+        const nextLevels = getEffortLevelsForSelection(nextCli.id, nextModel, overview);
+        const keepEffort = effort && nextLevels.includes(effort) ? effort : '';
+        setCli(nextCli.id);
+        if (!keepProvider) {
+          setEndpoint('');
+          setModel('');
+        }
+        setEffort(keepEffort);
+        void saveQuick({
+          preferredCli: nextCli.id,
+          preferredEffort: keepEffort || undefined,
+          ...(keepProvider ? {} : { preferredModel: undefined }),
+        });
+      }}
+    />
+    <${ModelPickerModal}
+      open=${modelOpen}
+      onClose=${() => setModelOpen(false)}
+      showEffort=${false}
+      title=${`Model for ${agent.name}`}
+      cli=${cli}
+      selectedEndpoint=${endpoint}
+      selectedModel=${model}
+      selectedEffort=${effort}
+      clis=${clis}
+      endpoints=${endpoints}
+      onSelect=${({ endpoint: nextEp, model: nextModel }) => {
+        const nextLevels = getEffortLevelsForSelection(cli, nextModel || '', overview);
+        const keepEffort = effort && nextLevels.includes(effort) ? effort : '';
+        setEndpoint(nextEp || '');
+        setModel(nextModel || '');
+        setEffort(keepEffort);
+        void saveQuick({
+          preferredCli: cli,
+          preferredModel: nextModel || undefined,
+          preferredEffort: keepEffort || undefined,
+          ...(nextEp
+            ? {
+                cliChain: [
+                  {
+                    cli,
+                    endpoint: nextEp,
+                    ...(nextModel ? { model: nextModel } : {}),
+                    ...(keepEffort ? { effort: keepEffort } : {}),
+                  },
+                ],
+              }
+            : endpoint
+              ? { cliChain: [] }
+              : {}),
+        });
+      }}
+    />`;
 }
 
 /** The agent's terminals here: its chat session and every task it is working on (each its own session). */

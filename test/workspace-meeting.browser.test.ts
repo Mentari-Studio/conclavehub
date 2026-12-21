@@ -1,11 +1,11 @@
 import { mkdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { chromium, type Browser, type Page } from 'playwright';
+import { chromium, type Browser, type Page, type Request } from 'playwright';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { createAgent } from '../src/agents/agent-store.js';
-import { appendMessage } from '../src/agents/chat-store.js';
+import { appendMessage, updateMessage } from '../src/agents/chat-store.js';
 import { saveSkill } from '../src/agents/skill-store.js';
-import { createWorkspace } from '../src/agents/workspace-store.js';
+import { createWorkspace, getWorkspace } from '../src/agents/workspace-store.js';
 import { casePath } from '../src/config/cases-dir.js';
 import { approvalInbox } from '../src/web/approval-inbox.js';
 import { markSetupDone } from '../src/web/conclavehub-profile.js';
@@ -805,3 +805,161 @@ it('shows one self tile and preserves the agent across meeting end, workspace se
   await page.locator('.pg-tab-body').getByText('Tokens', { exact: true }).waitFor();
   expect(errors).toEqual([]);
 }, 45000);
+
+it('keeps planning in Live Room, disables ended meetings and closes a thread on channel changes', async () => {
+  const workspace = (await getWorkspace('meeting-audit'))!;
+  const author = { kind: 'agent' as const, id: agentId, name: 'Audit Agent' };
+  const root = await appendMessage(workspace, { channel: 'general', author, text: 'Planning room fixture' });
+  const reply = await appendMessage(workspace, {
+    channel: 'general',
+    thread: root.id,
+    author,
+    text: 'Planning for the browser test',
+  });
+  const discussion = await appendMessage(workspace, {
+    channel: 'agent-discussion',
+    author,
+    text: 'Browser test planning meeting',
+  });
+  const planning = {
+    channel: discussion.channel,
+    thread: discussion.id,
+    round: 1,
+    maxRounds: 2,
+    participants: [agentId],
+  };
+  const updatePlanning = (status: 'running' | 'done') =>
+    updateMessage(workspace.id, root.channel, reply.id, (message) => ({
+      ...message,
+      leadWorkflow: { title: 'Browser planning', stage: 'thinking', planning: { ...planning, status } },
+    }));
+  let phase = 'turns';
+  const route = `**/channels/agent-discussion/threads/${discussion.id}/discussion`;
+  const badThreadRequests: string[] = [];
+  const watchRequests = (request: Request) => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith('/channels/agent-chat/messages') && url.searchParams.get('thread') === root.id) {
+      badThreadRequests.push(url.pathname);
+    }
+  };
+  page.on('request', watchRequests);
+  await page.route(route, (intercept) =>
+    intercept.fulfill({
+      json: {
+        success: true,
+        data: {
+          ...planning,
+          phase,
+          topic: discussion.text,
+          startedAt: discussion.ts,
+          current: agentId,
+          summarizer: agentId,
+          rounds: 2,
+          queue: [],
+        },
+      },
+    })
+  );
+  try {
+    for (const viewport of [
+      { width: 1440, height: 900 },
+      { width: 1280, height: 720 },
+      { width: 390, height: 844 },
+    ]) {
+      phase = 'turns';
+      await updatePlanning('running');
+      await page.setViewportSize(viewport);
+      await page.goto(`${base}/w/meeting-audit/c/general`);
+      await page.locator(`#msg-${root.id} .msg-thread`).click();
+      await page.locator('.lw-planning-card').getByRole('button', { name: 'Watch meeting' }).click();
+      const meeting = page.locator('.chat-thread .meeting');
+      await meeting.getByRole('heading', { name: discussion.text }).waitFor();
+      await meeting.getByRole('button', { name: 'Activity for Audit Agent' }).waitFor();
+      expect(new URL(page.url()).pathname).toBe('/w/meeting-audit/c/general');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+      phase = 'ended';
+      await page.locator('.chat-thread').getByText('Meeting over', { exact: true }).waitFor();
+      expect(await page.getByRole('button', { name: 'Replay', exact: true }).count()).toBe(0);
+      await page.getByRole('button', { name: 'Close Live Room' }).click();
+      await page.getByText(reply.text, { exact: true }).waitFor();
+
+      await updatePlanning('done');
+      await page.reload();
+      await page.locator(`#msg-${root.id} .msg-thread`).click();
+      const ended = page.locator('.lw-planning-card').getByRole('button', { name: 'Meeting over' });
+      await ended.waitFor();
+      expect(await ended.isDisabled()).toBe(true);
+      await page.evaluate(() => {
+        history.pushState(null, '', '/w/meeting-audit/c/agent-chat');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+      await page.locator('.chat-thread').waitFor({ state: 'detached' });
+      await page.getByRole('heading', { name: '#agent-chat', exact: true }).waitFor();
+      expect(await page.getByText('Thread not found', { exact: true }).count()).toBe(0);
+    }
+    expect(badThreadRequests).toEqual([]);
+  } finally {
+    page.off('request', watchRequests);
+    await page.unroute(route);
+    await page.setViewportSize({ width: 1440, height: 900 });
+  }
+});
+
+it('opens the execution Live Room during review and disables Watch meeting after task completion', async () => {
+  const workspace = (await getWorkspace('meeting-audit'))!;
+  const author = { kind: 'agent' as const, id: agentId, name: 'Audit Agent' };
+  const root = await appendMessage(workspace, { channel: 'general', author, text: 'Execution room fixture' });
+  const reply = await appendMessage(workspace, {
+    channel: 'general',
+    thread: root.id,
+    author,
+    text: 'Checking execution progress',
+  });
+  await updateMessage(workspace.id, root.channel, reply.id, (message) => ({
+    ...message,
+    leadWorkflow: {
+      title: 'Browser execution',
+      stage: 'goal',
+      tasks: [{ id: 'step-1', label: 'Review implementation', status: 'pending' }],
+    },
+  }));
+  let state = 'review';
+  const tasksRoute = '**/api/tasks';
+  await page.route(tasksRoute, (route) =>
+    route.fulfill({
+      json: {
+        success: true,
+        data: [
+          {
+            id: 'execution-room-fixture',
+            from: 'human',
+            to: agentId,
+            state,
+            title: 'Review implementation',
+            createdAt: root.ts,
+            updatedAt: root.ts,
+            origin: { workspace: workspace.id, channel: root.channel, thread: root.id },
+          },
+        ],
+      },
+    })
+  );
+  try {
+    await page.goto(`${base}/w/meeting-audit/c/general`);
+    const card = page.locator(`#msg-${root.id} .live-card`);
+    await card.getByRole('button', { name: 'Watch meeting' }).click();
+    await page.locator('.chat-thread .meeting').getByRole('heading', { name: root.text }).waitFor();
+
+    state = 'done';
+    await page.reload();
+    await page.locator(`#msg-${root.id} .msg-thread`).click();
+    const ended = page
+      .getByRole('region', { name: 'Active goal summary' })
+      .getByRole('button', { name: 'Meeting over' });
+    await ended.waitFor();
+    expect(await ended.isDisabled()).toBe(true);
+    expect(await page.getByRole('button', { name: 'Replay', exact: true }).count()).toBe(0);
+  } finally {
+    await page.unroute(tasksRoute);
+  }
+});

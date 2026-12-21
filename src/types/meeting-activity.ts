@@ -1,4 +1,8 @@
 export type ActivityStep = 'Testing' | 'Building' | 'Installing' | 'Deleting';
+export interface TokenBreakdown {
+  input: number;
+  output: number;
+}
 type Timed = { at: number };
 type ScreenPreview =
   | { kind: 'terminal' }
@@ -19,7 +23,7 @@ export type ActivityEvent = Timed &
         screen?: ScreenPreview;
       }
     | { kind: 'result'; call: string; ok?: boolean; exitCode?: number; output?: string }
-    | { kind: 'usage'; tokens?: number; model?: string; context?: number }
+    | { kind: 'usage'; tokens?: number; breakdown?: TokenBreakdown; model?: string; context?: number }
   );
 
 export type ActivityCall = Extract<ActivityEvent, { kind: 'tool' }> & {

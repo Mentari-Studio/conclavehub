@@ -5,6 +5,7 @@
  */
 import { html, useEffect, useRef, useState } from './vendor/htm-preact-standalone-3.1.1.js';
 import { api, errorText } from './api.js';
+import { uiAlert } from './modal.js';
 import { saveModelEndpoint } from './model-setup.js';
 import { ActionStatus, actionRequest, PageHead, usePageAction } from './page-controls.js';
 import { AVATAR_STYLES, agentAvatar, avatarUrl } from './avatar.js';
@@ -81,7 +82,7 @@ export const TIERS = [
 export const FREE_CLOUD_PROVIDERS = [
   {
     id: 'openrouter',
-    label: 'OpenRouter (free models)',
+    label: 'OpenRouter Free',
     baseUrl: 'https://openrouter.ai/api',
     hosts: ['openrouter.ai'],
     keyPrefixHint: 'sk-or-…',
@@ -90,7 +91,8 @@ export const FREE_CLOUD_PROVIDERS = [
     mayTrain: true,
     freeModelsOnly: true,
     freeModelRule: 'openrouter',
-    tierBadge: 'free tier, prompts may be used for training',
+    tierBadge: 'Free tier',
+    trainNote: 'Prompts on OpenRouter free models may be used by upstream providers for training.',
     intro: 'The key is sent only to openrouter.ai. Only free models are used.',
   },
   {
@@ -104,7 +106,7 @@ export const FREE_CLOUD_PROVIDERS = [
     mayTrain: false,
     freeModelsOnly: true,
     freeModelRule: 'all',
-    tierBadge: 'free tier',
+    tierBadge: 'Free tier',
     rateLimitNote: '8,000 tokens/minute limit; ConclaveHub rotates away on 429.',
     intro:
       'The key is sent only to api.groq.com. Does not train (ZDR on). 8,000 tokens/minute limit; ConclaveHub rotates away on 429.',
@@ -120,7 +122,8 @@ export const FREE_CLOUD_PROVIDERS = [
     mayTrain: true,
     freeModelsOnly: true,
     freeModelRule: 'all',
-    tierBadge: 'free tier, prompts may be used for training',
+    tierBadge: 'Free tier',
+    trainNote: 'Free tier prompts may be used by Google for model improvement and training.',
     intro:
       'The key is sent only to generativelanguage.googleapis.com. Free tier prompts may be used by Google for training.',
   },
@@ -135,18 +138,20 @@ export const FREE_CLOUD_PROVIDERS = [
     mayTrain: true,
     freeModelsOnly: true,
     freeModelRule: 'all',
-    tierBadge: 'free tier, prompts may be used for training',
+    tierBadge: 'Free tier',
+    trainNote: 'Prompts on NVIDIA Build free trial may be used by NVIDIA.',
     intro: 'The key is sent only to integrate.api.nvidia.com (build.nvidia.com trial). Prompts may be used by NVIDIA.',
   },
   {
     id: 'opencode-zen',
-    label: 'OpenCode Zen (free models)',
+    label: 'OpenCode Zen',
     hosts: [],
     needsKey: false,
     mayTrain: true,
     freeModelsOnly: true,
     freeModelRule: 'suffix-free',
-    tierBadge: 'free tier, prompts may be used for training',
+    tierBadge: 'Free tier',
+    trainNote: 'Free -free models on OpenCode Zen may be used for training.',
     intro:
       'No key needed: its free models (ids ending -free) run through the opencode CLI itself. Free models may be used for training.',
   },
@@ -246,15 +251,15 @@ export function teamOrg(org, ids) {
 export const STEPS = {
   host: [
     ['role', 'This computer'],
-    ['agents', 'AI Engines'],
-    ['models', 'Models'],
+    ['agents', 'Harnesses (CLIs)'],
+    ['models', 'Model Providers'],
     ['computers', 'Computers'],
     ['team', 'First agents'],
     ['profile', 'Your profile'],
   ],
   member: [
     ['role', 'This computer'],
-    ['agents', 'AI Engines'],
+    ['agents', 'Harnesses (CLIs)'],
     ['profile', 'Your profile'],
   ],
 };
@@ -408,54 +413,185 @@ const HARNESS_AUTH_LABELS = {
   unknown: 'Login unverified',
 };
 
+function formatRelativeAgo(ts, now = Date.now()) {
+  if (!ts) return '';
+  const diffSec = Math.max(0, Math.floor((now - ts) / 1000));
+  if (diffSec < 5) return 'just now';
+  if (diffSec < 60) return `${diffSec}s ago`;
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  return `${Math.floor(diffSec / 86400)}d ago`;
+}
+
+function RefreshButton({ busy, onClick, label = 'Check again', small = false, updatedAt = null }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!updatedAt) return;
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), 10_000);
+    return () => clearInterval(t);
+  }, [updatedAt]);
+  const relText = updatedAt ? formatRelativeAgo(updatedAt, now) : '';
+  const exactTime = updatedAt ? new Date(updatedAt).toLocaleTimeString() : '';
+  return html`<div class="refresh-row">
+    <button
+      type="button"
+      class=${'btn refresh-btn' + (small ? ' small' : '') + (busy ? ' is-spinning' : '')}
+      disabled=${!!busy}
+      onClick=${onClick}
+    >
+      <svg
+        viewBox="0 0 24 24"
+        width="14"
+        height="14"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        aria-hidden="true"
+      >
+        <path d="M21 12a9 9 0 1 1-2.64-6.36" stroke-linecap="round" />
+        <path d="M21 3v6h-6" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+      <span>${busy ? 'Checking…' : label}</span>
+    </button>
+    ${relText && html`<span class="meta refresh-updated" title=${exactTime}>Last updated ${relText}</span>`}
+  </div>`;
+}
+
+function TrainWarnPopover({ text }) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (e) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('pointerdown', onDoc);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDoc);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+  return html`<span class="info-warn-wrap" ref=${wrapRef}>
+    <button
+      type="button"
+      class="info-warn-btn"
+      aria-label="Training privacy notice"
+      aria-expanded=${open}
+      title="Prompts may be used for training"
+      onClick=${(e) => {
+        e.stopPropagation();
+        setOpen((v) => !v);
+      }}
+    >
+      <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+        <path d="M8 4v4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+        <circle cx="8" cy="11.5" r="1" fill="currentColor" />
+      </svg>
+    </button>
+    ${open &&
+    html`<div class="info-warn-popover" role="note">
+      <strong>Privacy notice</strong>
+      <p>${text || 'Prompts on this free tier may be used for training.'}</p>
+    </div>`}
+  </span>`;
+}
+
+function SkeletonCards({ count = 4, gridClass = 'provider-card-grid', compact = false }) {
+  return html`<div class=${gridClass} aria-busy="true" aria-label="Loading">
+    ${Array.from({ length: count }).map(
+      (_, i) =>
+        html`<div key=${i} class=${'skeleton-card' + (compact ? ' is-compact' : '')}>
+          <div class="skeleton-row">
+            <span class="skeleton-line w-60"></span>
+            <span class="skeleton-pill"></span>
+          </div>
+          ${!compact && html`<span class="skeleton-line w-40"></span> <span class="skeleton-line w-90"></span>`}
+        </div>`
+    )}
+  </div>`;
+}
+
+function LazySection({ children, fallbackCount = 4, gridClass = 'provider-card-grid' }) {
+  const [visible, setVisible] = useState(() => typeof IntersectionObserver === 'undefined');
+  const hostRef = useRef(null);
+  useEffect(() => {
+    if (visible || !hostRef.current) return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setVisible(true);
+          obs.disconnect();
+        }
+      },
+      { rootMargin: '200px 0px' }
+    );
+    obs.observe(hostRef.current);
+    return () => obs.disconnect();
+  }, [visible]);
+  return html`<div ref=${hostRef}>
+    ${visible ? children : html`<${SkeletonCards} count=${fallbackCount} gridClass=${gridClass} />`}
+  </div>`;
+}
+
 function HarnessStatus({ showInstall = false }) {
   const [clis, setClis] = useState(null);
+  const [updatedAt, setUpdatedAt] = useState(null);
   const action = usePageAction();
   const load = () =>
     action.run('Checking…', async () => {
       setClis(null);
       const r = await actionRequest('api/clis?readiness=1', undefined, 'Select Check again to retry.');
-      setClis(r.json.data.filter((c) => c.kind === 'agent'));
+      setClis(r.json.data.filter((c) => c.kind === 'agent' && c.enabled !== false));
+      setUpdatedAt(Date.now());
     });
   useEffect(() => void load(), []);
   return html` <div class="pg-actions">
-      <button class="btn" disabled=${!!action.busy} onClick=${load}>Check again</button>
+      <${RefreshButton} busy=${!!action.busy} onClick=${load} label="Check again" updatedAt=${updatedAt} />
     </div>
     <${ActionStatus} action=${action} />
+    ${clis === null && html`<${SkeletonCards} count=${6} gridClass="engine-list pg-grid-3" compact />`}
     ${clis?.length === 0 && html`<p class="pg-none">No harness status is available for this account.</p>`}
     ${clis &&
-    html`<ul class="engine-list" aria-label="Harness status">
+    html`<ul class="engine-list pg-grid-3" aria-label="Harness status">
       ${[...clis.filter((c) => c.installed), ...clis.filter((c) => !c.installed)].map((c) => {
-        const auth = c.auth?.state ?? 'unknown';
-        const signedIn = auth === 'signed-in' || auth === 'plan-required';
         return html`<li key=${c.id}>
           <span class="name">${c.label}</span>
-          ${!c.enabled
-            ? html`<span class="badge">Disabled</span>`
-            : c.installed && auth === 'signed-in' && html`<span class="badge good">Ready to try</span>`}
           <div class="engine-status">
             <span class=${c.installed ? 'badge good' : 'badge'}>${c.installed ? 'Installed' : 'Not installed'}</span>
-            <span class=${!c.installed ? 'badge' : signedIn ? 'badge good' : 'badge warn'}>
-              ${c.installed ? HARNESS_AUTH_LABELS[auth] : 'Login not checked'}
-            </span>
-            ${auth === 'plan-required' && html`<span class="badge warn">Plan required</span>`}
-            ${c.auth?.access && html`<span class="badge">${c.auth.access}</span>`}
+            ${!c.enabled && html`<span class="badge">Disabled</span>`}
           </div>
           ${showInstall && !c.installed && c.installCommand && html`<${InstallCommand} cmd=${c.installCommand} />`}
         </li>`;
       })}
     </ul>`}
     <p class="hint">
-      Sign in through your harness, then select Check again. The provider checks model access and quota when you run it.
+      Harnesses are the CLI runners installed on this computer. Manage your subscriptions, logins, and API keys in Model
+      Providers.
     </p>
     ${showInstall && html`<p class="hint">Run the install command in a terminal for any harness you want to add.</p>`}`;
 }
 
-export function AgentsStep() {
-  return html`<p class="lead">
-      Coding CLI tools installed on this computer (Claude Code, Codex, Gemini CLI, OpenCode) that execute your agents.
-    </p>
-    <${HarnessStatus} showInstall />`;
+const CLI_LOGIN_COMMANDS = {
+  claude: 'claude auth login',
+  codex: 'codex login',
+  antigravity: 'agy',
+  copilot: 'copilot',
+};
+
+export function AgentsStep({ inWizard = false }) {
+  return html`<div class="stack">
+    ${inWizard &&
+    html`<p class="lead">
+      Harnesses (Coding CLIs) installed on this computer — checks whether each CLI binary is available to run your
+      agents. Subscriptions and API keys live in Model Providers.
+    </p>`}
+    <${HarnessStatus} showInstall />
+  </div>`;
 }
 
 // ---------------------------------------------------------------- step 2: models
@@ -468,12 +604,37 @@ function modelNextStep(tier, inWizard) {
 
 const modelBaseAddress = (value) => value.trim().replace(/\/+$/, '');
 
-function EndpointForm({ idPrefix, title, badge, badgeWarn, intro, fields, onSave, inWizard, tier, savedKeyAddress }) {
+function EndpointForm({
+  idPrefix,
+  title,
+  badge,
+  badgeWarn,
+  trainWarn,
+  intro,
+  fields,
+  onSave,
+  inWizard,
+  tier,
+  savedKeyAddress,
+  configured = false,
+  modelCount = 0,
+}) {
   const [vals, setVals] = useState(Object.fromEntries(fields.map((f) => [f.key, f.value || ''])));
+  const [open, setOpen] = useState(false);
   const [result, setResult] = useState({});
   const [phase, setPhase] = useState('');
+  const dlgRef = useRef(null);
   const lock = useRef(false);
   const secret = fields.some((f) => f.type === 'password');
+  useEffect(() => {
+    const dlg = dlgRef.current;
+    if (!dlg) return;
+    if (open) {
+      if (!dlg.open) dlg.showModal();
+    } else if (dlg.open) {
+      dlg.close();
+    }
+  }, [open]);
   // A saved key can only be reused at the same address.
   const reuseKey =
     savedKeyAddress &&
@@ -493,50 +654,102 @@ function EndpointForm({ idPrefix, title, badge, badgeWarn, intro, fields, onSave
     try {
       const res = await onSave(vals, () => setPhase(secret ? 'Checking the key…' : 'Checking the address…'));
       setResult({ error: res.err, ok: res.ok, count: res.count });
-      if (res.count > 0 && secret) {
-        setVals((cur) => Object.fromEntries(fields.map((f) => [f.key, f.type === 'password' ? '' : cur[f.key]])));
+      if (!res.err && (res.ok || res.count > 0)) {
+        if (secret) {
+          setVals((cur) => Object.fromEntries(fields.map((f) => [f.key, f.type === 'password' ? '' : cur[f.key]])));
+        }
+        setOpen(false);
+        void uiAlert(
+          res.ok ||
+            `Connected to ${title}${res.count > 0 ? ` — ${res.count} model${res.count === 1 ? '' : 's'} ready.` : '.'}`,
+          { title: `${title} connected`, tone: 'success', confirmText: 'Done' }
+        );
+      } else if (res.err) {
+        void uiAlert(res.err, { title: `Could not connect ${title}`, tone: 'danger', confirmText: 'OK' });
       }
     } finally {
       lock.current = false;
       setPhase('');
     }
   }
-  // Only the card being filled in carries the page's main button; the rest stay quiet.
-  const edited = fields.some((f) => (vals[f.key] || '') !== (f.value || ''));
-  return html`<form class="panel" aria-labelledby=${idPrefix + '-title'} onSubmit=${submit}>
-    <div class="row-head">
-      <h3 id=${idPrefix + '-title'}>${title}</h3>
-      ${badge && html`<span class=${'badge' + (badgeWarn ? ' warn' : '')}>${badge}</span>`}
+  const isConnected = configured || Boolean(savedKeyAddress) || modelCount > 0;
+  return html`<div class=${'provider-card' + (isConnected ? ' is-connected' : '')}>
+      <div class="provider-card-head">
+        <h3 id=${idPrefix + '-title'}>${title}</h3>
+        <button
+          type="button"
+          class="btn small"
+          onClick=${() => {
+            setResult({});
+            setOpen(true);
+          }}
+        >
+          ${isConnected ? 'Edit' : 'Configure'}
+        </button>
+      </div>
+      <div class="provider-card-badges">
+        ${isConnected
+          ? html`<span class="badge good">
+              Connected${modelCount > 0 ? ` · ${modelCount} model${modelCount === 1 ? '' : 's'}` : ''}
+            </span>`
+          : html`<span class="badge">Not configured</span>`}
+        ${badge && html`<span class=${'badge' + (badgeWarn ? ' warn' : '')}>${badge}</span>`}
+        ${badgeWarn && html`<${TrainWarnPopover} text=${trainWarn} />`}
+      </div>
+      <p class="provider-card-desc" title=${intro}>${intro}</p>
+      ${!open && result.ok && html`<${ActionStatus} action=${{ busy: '', result }} />`}
     </div>
-    <p class="hint">${intro}</p>
-    <div class="model-fields">
-      ${fields.map(
-        (f) =>
-          html`<div class="field" key=${f.key}>
-            <label for=${idPrefix + '-' + f.key}>${f.label}</label>
-            <input
-              id=${idPrefix + '-' + f.key}
-              type=${f.type || 'text'}
-              value=${vals[f.key]}
-              placeholder=${f.type === 'password' && savedKeyAddress && !reuseKey
-                ? 'Enter key for new address'
-                : f.placeholder || ''}
-              onInput=${(e) => setVals({ ...vals, [f.key]: e.currentTarget.value })}
-              disabled=${!!phase}
-              autocomplete="off"
-              required=${required(f)}
-            />
-          </div>`
-      )}
-    </div>
-    <${ActionStatus} action=${{ busy: phase, result }} />
-    ${tier && result.count > 0 && html`<p class="hint model-next">${modelNextStep(tier, inWizard)}</p>`}
-    <div class="pg-actions form-actions">
-      <button class=${'btn' + (edited ? ' primary' : '')} disabled=${!!phase}>
-        ${phase || 'Save and find models'}
-      </button>
-    </div>
-  </form>`;
+    <dialog
+      ref=${dlgRef}
+      class="modal-sheet provider-modal"
+      aria-labelledby=${idPrefix + '-modal-title'}
+      onCancel=${(e) => {
+        e.preventDefault();
+        if (!phase) setOpen(false);
+      }}
+      onClick=${(e) => {
+        if (e.target === dlgRef.current && !phase) setOpen(false);
+      }}
+    >
+      <div class="modal-sheet-head">
+        <div class="provider-card-title-row">
+          <h2 id=${idPrefix + '-modal-title'}>${title}</h2>
+          ${badge && html`<span class=${'badge' + (badgeWarn ? ' warn' : '')}>${badge}</span>`}
+        </div>
+        <button type="button" class="btn small" aria-label="Close" disabled=${!!phase} onClick=${() => setOpen(false)}>
+          ×
+        </button>
+      </div>
+      <form class="modal-sheet-body" onSubmit=${submit}>
+        <p class="provider-card-desc">${intro}</p>
+        <div class="model-fields">
+          ${fields.map(
+            (f) =>
+              html`<div class="field" key=${f.key}>
+                <label for=${idPrefix + '-' + f.key}>${f.label}</label>
+                <input
+                  id=${idPrefix + '-' + f.key}
+                  type=${f.type || 'text'}
+                  value=${vals[f.key]}
+                  placeholder=${f.type === 'password' && savedKeyAddress && !reuseKey
+                    ? 'Enter key for new address'
+                    : f.placeholder || ''}
+                  onInput=${(e) => setVals({ ...vals, [f.key]: e.currentTarget.value })}
+                  disabled=${!!phase}
+                  autocomplete="off"
+                  required=${required(f)}
+                />
+              </div>`
+          )}
+        </div>
+        <${ActionStatus} action=${{ busy: phase, result }} />
+        ${tier && result.count > 0 && html`<p class="hint model-next">${modelNextStep(tier, inWizard)}</p>`}
+        <div class="picker-footer">
+          <button type="button" class="btn small" disabled=${!!phase} onClick=${() => setOpen(false)}>Cancel</button>
+          <button type="submit" class="btn small primary" disabled=${!!phase}>${phase || 'Save & test'}</button>
+        </div>
+      </form>
+    </dialog>`;
 }
 
 /** An install command with a Copy button beside it. */
@@ -559,37 +772,63 @@ function InstallCommand({ cmd }) {
   </div>`;
 }
 
-function OpenCodeZenCard({ provider, zen, onRefresh, action }) {
-  return html`<div class="panel">
-    <div class="row-head">
+function OpenCodeZenCard({ provider, zen, onRefresh, action, updatedAt = null }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!updatedAt) return;
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), 10_000);
+    return () => clearInterval(t);
+  }, [updatedAt]);
+  const ok = Boolean(zen?.installed && zen.models?.length > 0);
+  const relText = updatedAt ? formatRelativeAgo(updatedAt, now) : '';
+  return html`<div class=${'provider-card' + (ok ? ' is-connected' : '')}>
+    <div class="provider-card-head">
       <h3>${provider.label}</h3>
-      <span class="badge warn">${provider.tierBadge}</span>
+      <${RefreshButton} small busy=${!!action.busy} onClick=${onRefresh} label="Check" />
     </div>
-    <p class="hint">${provider.intro}</p>
-    <div class="zen-status">
+    <div class="provider-card-badges">
       ${zen === null || action.busy
-        ? html`<span class="meta">Checking OpenCode Zen models…</span>`
+        ? html`<span class="badge">Checking…</span>`
         : !zen.installed
-          ? html`<span class="meta">OpenCode CLI is not installed on this computer.</span>`
+          ? html`<span class="badge">CLI not installed</span>`
           : zen.models.length === 0
-            ? html`<span class="meta">No <code>-free</code> models found.</span>`
-            : html`<span class="dot on" aria-hidden="true"></span><strong>Working</strong>
-                <span class="meta">· ${zen.models.length} free model${zen.models.length === 1 ? '' : 's'}</span>`}
-      <button type="button" class="linkish small" disabled=${!!action.busy} onClick=${onRefresh}>Check again</button>
+            ? html`<span class="badge">No free models</span>`
+            : html`<span class="badge good">Ready · ${zen.models.length} models</span>`}
+      <span class=${'badge' + (provider.mayTrain ? ' warn' : '')}>${provider.tierBadge}</span>
+      ${provider.mayTrain && html`<${TrainWarnPopover} text=${provider.trainNote} />`}
     </div>
+    <p class="provider-card-desc" title=${provider.intro}>
+      ${provider.intro}${relText ? ` · Last updated ${relText}` : ''}
+    </p>
     ${action.result.error && html`<p class="error" role="alert">${action.result.error}</p>`}
   </div>`;
 }
 
 export function ModelsStep({ inWizard = false }) {
   const [list, setList] = useState(null);
+  const [clis, setClis] = useState(null);
   const [zen, setZen] = useState(null);
+  const [updatedAt, setUpdatedAt] = useState(null);
+  const [zenUpdatedAt, setZenUpdatedAt] = useState(null);
+  const [signInId, setSignInId] = useState('');
   const listAction = usePageAction();
   const zenAction = usePageAction();
   const load = () =>
     listAction.run('Loading…', async () => {
-      const r = await actionRequest('api/model-endpoints', undefined, 'Reload the page to try again.');
-      setList(Array.isArray(r.json) ? r.json : (r.json?.data ?? []));
+      const [epRes, cliRes] = await Promise.all([
+        actionRequest('api/model-endpoints', undefined, 'Reload the page to try again.'),
+        actionRequest('api/clis?readiness=1', undefined, 'Reload the page to try again.').catch(() => null),
+      ]);
+      setList(Array.isArray(epRes.json) ? epRes.json : (epRes.json?.data ?? []));
+      if (cliRes?.json?.data) {
+        setClis(
+          cliRes.json.data.filter(
+            (c) => c.kind === 'agent' && c.installed && c.enabled !== false && c.id !== 'opencode'
+          )
+        );
+      }
+      setUpdatedAt(Date.now());
     });
   const loadZen = () =>
     zenAction.run('Checking…', async () => {
@@ -600,6 +839,7 @@ export function ModelsStep({ inWizard = false }) {
       );
       const info = r.json.data ?? { installed: false, models: [] };
       setZen(info);
+      setZenUpdatedAt(Date.now());
       if (!info.installed) return 'Install OpenCode CLI on this computer, then try again.';
       // The card's status line says it; no second message under it.
       return '';
@@ -611,128 +851,353 @@ export function ModelsStep({ inWizard = false }) {
   const saved = (res) => (void load(), res);
   const byId = new Map((list ?? []).map((h) => [h.id, h]));
   const gateway = byId.get('conclavehub-credits');
-  return html`<p class="lead">
-      Optional API keys, ConclaveHub Credits, free cloud tiers, and local OpenAI-compatible servers. Free cloud tiers
-      are worker-only and never run in sensitive workspaces.
-    </p>
+  const anthropicApi = byId.get('anthropic-api');
+  const openaiApi = byId.get('openai-api');
+  const openrouterPaid = byId.get('openrouter-paid');
+  const localLlama = byId.get('local-llama');
+  const signedInSubs = (clis ?? []).filter((c) => c.auth?.state === 'signed-in' || c.auth?.state === 'plan-required');
+  const otherSubs = (clis ?? []).filter((c) => c.auth?.state !== 'signed-in' && c.auth?.state !== 'plan-required');
+  return html`${inWizard &&
+    html`<p class="lead">
+      CLI subscriptions, direct API keys (Anthropic, OpenAI, ConclaveHub Credits), free cloud tiers, and local servers.
+      Signed-in providers appear first.
+    </p>`}
+    <div class="pg-actions">
+      <${RefreshButton} small busy=${!!listAction.busy} onClick=${load} label="Check again" updatedAt=${updatedAt} />
+    </div>
     <${ActionStatus} action=${listAction} />
-    ${list?.length > 0 &&
-    html`<ul class="pg-grid-2 fill-last plain">
-      ${list.map((h) => {
-        const provider = freeProviderForEndpoint(h);
-        return html`<li key=${h.id} class="panel endpoint-summary">
-          <strong>${h.label}</strong>
-          ${provider && html`<span class=${'badge' + (provider.mayTrain ? ' warn' : '')}>${provider.tierBadge}</span>`}
-          <span class="meta">${h.apiKeySet ? 'key saved · ' : ''}${(h.models || []).length} models</span>
-        </li>`;
-      })}
-    </ul>`}
-    ${list &&
-    html`<div class="stack model-options">
-      <${EndpointForm}
-        idPrefix="ep-credits"
-        title="ConclaveHub Credits (Unified Gateway)"
-        badge="All models"
-        inWizard=${inWizard}
-        savedKeyAddress=${gateway?.apiKeySet ? gateway.baseUrl : undefined}
-        intro="One prepaid key for Claude, GPT, Gemini, and DeepSeek with automatic spend caps. Or use your own keys/subscriptions below."
-        fields=${[
-          {
-            key: 'baseUrl',
-            label: 'Gateway URL',
-            value: gateway?.baseUrl || 'https://api.conclavehub.com/v1',
-          },
-          {
-            key: 'apiKey',
-            label: 'Gateway key',
-            type: 'password',
-            placeholder: gateway?.apiKeySet ? 'Saved key (optional)' : 'sk-conclavehub-…',
-          },
-        ]}
-        onSave=${async (v, check) =>
-          saved(
-            await saveModelEndpoint(
-              {
-                id: 'conclavehub-credits',
-                label: 'ConclaveHub Credits',
-                baseUrl: modelBaseAddress(v.baseUrl),
-                ...(v.apiKey.trim() ? { apiKey: v.apiKey.trim() } : {}),
-                authStyle: 'bearer',
-                freeModelsOnly: false,
-              },
-              check
-            )
-          )}
-      />
-      ${FREE_CLOUD_PROVIDERS.map((p) => {
-        if (!p.needsKey) {
-          return html`<${OpenCodeZenCard}
-            key=${p.id}
-            provider=${p}
-            zen=${zen}
-            onRefresh=${loadZen}
-            action=${zenAction}
-          />`;
-        }
-        const existing = byId.get(p.id);
-        const keySaved = existing?.apiKeySet && modelBaseAddress(existing.baseUrl) === modelBaseAddress(p.baseUrl);
-        return html`<${EndpointForm}
-          key=${p.id}
-          idPrefix=${'ep-' + p.id}
-          title=${p.label}
-          tier="Free"
-          inWizard=${inWizard}
-          badge=${p.tierBadge}
-          badgeWarn=${p.mayTrain}
-          intro=${p.intro}
-          savedKeyAddress=${keySaved ? p.baseUrl : undefined}
-          fields=${[
-            {
-              key: 'apiKey',
-              label: p.keyLabel,
-              type: 'password',
-              placeholder: keySaved ? 'Key saved (leave blank to keep it)' : p.keyPrefixHint,
-            },
-          ]}
-          onSave=${async (v, check) =>
-            saved(
-              await saveModelEndpoint(
-                {
-                  id: p.id,
-                  label: p.label,
-                  baseUrl: p.baseUrl,
-                  ...(v.apiKey.trim() ? { apiKey: v.apiKey.trim() } : {}),
-                  authStyle: 'bearer',
-                  freeModelsOnly: p.freeModelsOnly,
-                },
-                check
-              )
-            )}
-        />`;
-      })}
-      <${EndpointForm}
-        idPrefix="ep-local"
-        title="Local model server"
-        tier="Local"
-        inWizard=${inWizard}
-        intro="llama.cpp, llama-swap, Ollama or any OpenAI-compatible server on your network."
-        fields=${[
-          { key: 'baseUrl', label: 'Address', value: byId.get('local-llama')?.baseUrl || 'http://127.0.0.1:8080' },
-        ]}
-        onSave=${async (v, check) =>
-          saved(
-            await saveModelEndpoint(
-              {
-                id: 'local-llama',
-                label: 'Local model',
-                // The server appends /v1 itself (custom-model-hosts.ts: baseUrl is the root).
-                baseUrl: modelBaseAddress(v.baseUrl).replace(/\/v1$/, ''),
-              },
-              check
-            )
-          )}
-      />
-    </div>`}`;
+    ${list === null && clis === null && html`<${SkeletonCards} count=${4} gridClass="pg-grid-2 fill-last" compact />`}
+    ${(signedInSubs.length > 0 || list?.length > 0 || otherSubs.length > 0) &&
+    html`<section class="provider-section">
+      <div class="provider-section-head">
+        <h3>Active Subscriptions & Connected</h3>
+        <span class="meta">Signed-in CLI subscriptions and saved providers</span>
+      </div>
+      <ul class="pg-grid-2 fill-last plain" aria-label="Active subscriptions and connected providers">
+        ${signedInSubs.map((c) => {
+          const auth = c.auth?.state ?? 'unknown';
+          const showSignIn = signInId === c.id;
+          return html`<li key=${'sub-' + c.id} class="panel endpoint-summary">
+            <div class="provider-card-top" style="width:100%">
+              <div class="provider-card-title-row">
+                <strong>${c.label}</strong>
+                <span class="badge good">${HARNESS_AUTH_LABELS[auth]}</span>
+                <span class="badge sub">Subscription</span>
+                ${auth === 'plan-required' && html`<span class="badge warn">Plan required</span>`}
+                ${c.auth?.access && html`<span class="badge plan">${c.auth.access}</span>`}
+              </div>
+              ${auth === 'plan-required' &&
+              html`<button type="button" class="btn small primary" onClick=${() => setSignInId(showSignIn ? '' : c.id)}>
+                ${showSignIn ? 'Hide' : 'Sign in'}
+              </button>`}
+            </div>
+            ${showSignIn &&
+            html`<div class="sub-signin-box">
+              <span class="meta">Run this in a terminal to sign in, then click Check again:</span>
+              <${InstallCommand} cmd=${CLI_LOGIN_COMMANDS[c.id] || c.id} />
+            </div>`}
+          </li>`;
+        })}
+        ${(list ?? []).map((h) => {
+          const provider = freeProviderForEndpoint(h);
+          return html`<li key=${h.id} class="panel endpoint-summary">
+            <div class="provider-card-top" style="width:100%">
+              <div class="provider-card-title-row">
+                <strong>${provider ? provider.label : h.label}</strong>
+                ${provider
+                  ? html`<span class=${'badge' + (provider.mayTrain ? ' warn' : '')}>${provider.tierBadge}</span>
+                      ${provider.mayTrain && html`<${TrainWarnPopover} text=${provider.trainNote} />`}`
+                  : html`<span class="badge good">${h.apiKeySet ? 'API key saved' : 'Connected'}</span>`}
+              </div>
+              <span class="meta">${h.apiKeySet ? 'key saved · ' : ''}${(h.models || []).length} models</span>
+            </div>
+          </li>`;
+        })}
+        ${otherSubs.map((c) => {
+          const auth = c.auth?.state ?? 'unknown';
+          const showSignIn = signInId === c.id;
+          return html`<li key=${'sub-' + c.id} class="panel endpoint-summary">
+            <div class="provider-card-top" style="width:100%">
+              <div class="provider-card-title-row">
+                <strong>${c.label}</strong>
+                <span class=${auth === 'signed-out' ? 'badge warn' : 'badge'}>${HARNESS_AUTH_LABELS[auth]}</span>
+                <span class="badge sub">Subscription</span>
+              </div>
+              <button type="button" class="btn small primary" onClick=${() => setSignInId(showSignIn ? '' : c.id)}>
+                ${showSignIn ? 'Hide' : 'Sign in'}
+              </button>
+            </div>
+            ${showSignIn &&
+            html`<div class="sub-signin-box">
+              <span class="meta">Want to sign in? Run this in a terminal, then click Check again:</span>
+              <${InstallCommand} cmd=${CLI_LOGIN_COMMANDS[c.id] || c.id} />
+            </div>`}
+          </li>`;
+        })}
+      </ul>
+    </section>`}
+    ${list === null
+      ? html`<${SkeletonCards} count=${4} />`
+      : html`<div class="stack">
+          <section class="provider-section">
+            <div class="provider-section-head">
+              <h3>Direct API & Gateway</h3>
+              <span class="meta">Pay-as-you-go API keys or unified credits</span>
+            </div>
+            <div class="provider-card-grid">
+              <${EndpointForm}
+                idPrefix="ep-credits"
+                title="ConclaveHub Credits"
+                badge="All models"
+                inWizard=${inWizard}
+                configured=${Boolean(gateway?.apiKeySet)}
+                modelCount=${gateway?.models?.length ?? 0}
+                savedKeyAddress=${gateway?.apiKeySet ? gateway.baseUrl : undefined}
+                intro="One prepaid key for Claude, GPT, Gemini, and DeepSeek with automatic spend caps."
+                fields=${[
+                  {
+                    key: 'baseUrl',
+                    label: 'Gateway URL',
+                    value: gateway?.baseUrl || 'https://api.conclavehub.com/v1',
+                  },
+                  {
+                    key: 'apiKey',
+                    label: 'Gateway key',
+                    type: 'password',
+                    placeholder: gateway?.apiKeySet ? 'Saved key (optional)' : 'sk-conclavehub-…',
+                  },
+                ]}
+                onSave=${async (v, check) =>
+                  saved(
+                    await saveModelEndpoint(
+                      {
+                        id: 'conclavehub-credits',
+                        label: 'ConclaveHub Credits',
+                        baseUrl: modelBaseAddress(v.baseUrl),
+                        ...(v.apiKey.trim() ? { apiKey: v.apiKey.trim() } : {}),
+                        authStyle: 'bearer',
+                        freeModelsOnly: false,
+                      },
+                      check
+                    )
+                  )}
+              />
+              <${EndpointForm}
+                idPrefix="ep-anthropic-api"
+                title="Anthropic API (Claude)"
+                badge="API"
+                inWizard=${inWizard}
+                configured=${Boolean(anthropicApi?.apiKeySet)}
+                modelCount=${anthropicApi?.models?.length ?? 0}
+                savedKeyAddress=${anthropicApi?.apiKeySet ? anthropicApi.baseUrl : undefined}
+                intro="Use your own Anthropic API credits for Claude when subscription quota is empty."
+                fields=${[
+                  {
+                    key: 'baseUrl',
+                    label: 'API URL',
+                    value: anthropicApi?.baseUrl || 'https://api.anthropic.com',
+                  },
+                  {
+                    key: 'apiKey',
+                    label: 'Anthropic API key',
+                    type: 'password',
+                    placeholder: anthropicApi?.apiKeySet ? 'Saved key (optional)' : 'sk-ant-…',
+                  },
+                ]}
+                onSave=${async (v, check) =>
+                  saved(
+                    await saveModelEndpoint(
+                      {
+                        id: 'anthropic-api',
+                        label: 'Anthropic API (Claude)',
+                        baseUrl: modelBaseAddress(v.baseUrl),
+                        ...(v.apiKey.trim() ? { apiKey: v.apiKey.trim() } : {}),
+                        authStyle: 'api-key',
+                        freeModelsOnly: false,
+                      },
+                      check
+                    )
+                  )}
+              />
+              <${EndpointForm}
+                idPrefix="ep-openai-api"
+                title="OpenAI API (Codex / GPT)"
+                badge="API"
+                inWizard=${inWizard}
+                configured=${Boolean(openaiApi?.apiKeySet)}
+                modelCount=${openaiApi?.models?.length ?? 0}
+                savedKeyAddress=${openaiApi?.apiKeySet ? openaiApi.baseUrl : undefined}
+                intro="Use your own OpenAI API credits for Codex & GPT models alongside ChatGPT."
+                fields=${[
+                  {
+                    key: 'baseUrl',
+                    label: 'API URL',
+                    value: openaiApi?.baseUrl || 'https://api.openai.com',
+                  },
+                  {
+                    key: 'apiKey',
+                    label: 'OpenAI API key',
+                    type: 'password',
+                    placeholder: openaiApi?.apiKeySet ? 'Saved key (optional)' : 'sk-…',
+                  },
+                ]}
+                onSave=${async (v, check) =>
+                  saved(
+                    await saveModelEndpoint(
+                      {
+                        id: 'openai-api',
+                        label: 'OpenAI API (Codex / GPT)',
+                        baseUrl: modelBaseAddress(v.baseUrl),
+                        ...(v.apiKey.trim() ? { apiKey: v.apiKey.trim() } : {}),
+                        authStyle: 'bearer',
+                        freeModelsOnly: false,
+                      },
+                      check
+                    )
+                  )}
+              />
+              <${EndpointForm}
+                idPrefix="ep-openrouter-paid"
+                title="OpenRouter (Paid)"
+                badge="API"
+                inWizard=${inWizard}
+                configured=${Boolean(openrouterPaid?.apiKeySet)}
+                modelCount=${openrouterPaid?.models?.length ?? 0}
+                savedKeyAddress=${openrouterPaid?.apiKeySet ? openrouterPaid.baseUrl : undefined}
+                intro="Use your OpenRouter credits for all paid and frontier models across any compatible harness."
+                fields=${[
+                  {
+                    key: 'baseUrl',
+                    label: 'API URL',
+                    value: openrouterPaid?.baseUrl || 'https://openrouter.ai/api/v1',
+                  },
+                  {
+                    key: 'apiKey',
+                    label: 'OpenRouter API key',
+                    type: 'password',
+                    placeholder: openrouterPaid?.apiKeySet ? 'Saved key (optional)' : 'sk-or-v1-…',
+                  },
+                ]}
+                onSave=${async (v, check) =>
+                  saved(
+                    await saveModelEndpoint(
+                      {
+                        id: 'openrouter-paid',
+                        label: 'OpenRouter (Paid)',
+                        baseUrl: modelBaseAddress(v.baseUrl),
+                        ...(v.apiKey.trim() ? { apiKey: v.apiKey.trim() } : {}),
+                        authStyle: 'bearer',
+                        freeModelsOnly: false,
+                      },
+                      check
+                    )
+                  )}
+              />
+            </div>
+          </section>
+
+          <section class="provider-section">
+            <div class="provider-section-head">
+              <h3>Free Cloud & Local Servers</h3>
+              <span class="meta">$0 fallback providers and self-hosted endpoints</span>
+            </div>
+            <${LazySection} fallbackCount=${6}>
+              <div class="provider-card-grid">
+                ${(() => {
+                  const cards = [
+                    ...FREE_CLOUD_PROVIDERS.map((p) => {
+                      if (!p.needsKey) {
+                        const connected = Boolean(zen?.installed && zen.models?.length > 0);
+                        return {
+                          connected,
+                          node: html`<${OpenCodeZenCard}
+                            key=${p.id}
+                            provider=${p}
+                            zen=${zen}
+                            onRefresh=${loadZen}
+                            action=${zenAction}
+                            updatedAt=${zenUpdatedAt}
+                          />`,
+                        };
+                      }
+                      const existing = byId.get(p.id);
+                      const keySaved =
+                        existing?.apiKeySet && modelBaseAddress(existing.baseUrl) === modelBaseAddress(p.baseUrl);
+                      return {
+                        connected: Boolean(keySaved),
+                        node: html`<${EndpointForm}
+                          key=${p.id}
+                          idPrefix=${'ep-' + p.id}
+                          title=${p.label}
+                          tier="Free"
+                          inWizard=${inWizard}
+                          configured=${Boolean(keySaved)}
+                          modelCount=${existing?.models?.length ?? 0}
+                          badge=${p.tierBadge}
+                          badgeWarn=${p.mayTrain}
+                          trainWarn=${p.trainNote}
+                          intro=${p.intro}
+                          savedKeyAddress=${keySaved ? p.baseUrl : undefined}
+                          fields=${[
+                            {
+                              key: 'apiKey',
+                              label: p.keyLabel,
+                              type: 'password',
+                              placeholder: keySaved ? 'Key saved (leave blank to keep it)' : p.keyPrefixHint,
+                            },
+                          ]}
+                          onSave=${async (v, check) =>
+                            saved(
+                              await saveModelEndpoint(
+                                {
+                                  id: p.id,
+                                  label: p.label,
+                                  baseUrl: p.baseUrl,
+                                  ...(v.apiKey.trim() ? { apiKey: v.apiKey.trim() } : {}),
+                                  authStyle: 'bearer',
+                                  freeModelsOnly: p.freeModelsOnly,
+                                },
+                                check
+                              )
+                            )}
+                        />`,
+                      };
+                    }),
+                    {
+                      connected: Boolean(localLlama),
+                      node: html`<${EndpointForm}
+                        key="local-llama"
+                        idPrefix="ep-local"
+                        title="Local model server"
+                        tier="Local"
+                        badge="Local"
+                        inWizard=${inWizard}
+                        configured=${Boolean(localLlama)}
+                        modelCount=${localLlama?.models?.length ?? 0}
+                        intro="llama.cpp, llama-swap, Ollama or any OpenAI-compatible server on your network."
+                        fields=${[
+                          { key: 'baseUrl', label: 'Address', value: localLlama?.baseUrl || 'http://127.0.0.1:8080' },
+                        ]}
+                        onSave=${async (v, check) =>
+                          saved(
+                            await saveModelEndpoint(
+                              {
+                                id: 'local-llama',
+                                label: 'Local model',
+                                baseUrl: modelBaseAddress(v.baseUrl).replace(/\/v1$/, ''),
+                              },
+                              check
+                            )
+                          )}
+                      />`,
+                    },
+                  ];
+                  return [...cards.filter((c) => !c.connected), ...cards.filter((c) => c.connected)].map((c) => c.node);
+                })()}
+              </div>
+            <//>
+          </section>
+        </div>`}`;
 }
 
 // ---------------------------------------------------------------- step 3: computers
@@ -1444,7 +1909,7 @@ export function Wizard({ me, onDone }) {
   const blocked = key === 'role' && role === 'member' && !member?.configured;
   const body = {
     role: html`<${RoleStep} role=${role} setRole=${setRole} member=${member} onJoined=${loadMember} />`,
-    agents: html`<${AgentsStep} />`,
+    agents: html`<${AgentsStep} inWizard=${true} />`,
     models: html`<${ModelsStep} inWizard=${true} />`,
     computers: html`<${ComputersStep} />`,
     team: html`<${TeamStep} onNext=${onNext} />`,

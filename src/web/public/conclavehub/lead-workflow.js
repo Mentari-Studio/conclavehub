@@ -230,9 +230,10 @@ export function LeadWorkflowCard({ workflow, onAction, onOpenDiscussion, onWatch
             html`<button
               type="button"
               class="btn small primary lw-btn"
+              disabled=${workflow.planning.status === 'done'}
               onClick=${() => onWatchMeeting(workflow.planning.channel, workflow.planning.thread)}
             >
-              Watch meeting
+              ${workflow.planning.status === 'done' ? 'Meeting over' : 'Watch meeting'}
             </button>`}
             ${onOpenDiscussion &&
             html`<button
@@ -273,7 +274,9 @@ export function LeadWorkflowCard({ workflow, onAction, onOpenDiscussion, onWatch
     html`<div class="lw-card lw-plan">
       <div class="lw-head lw-plan-head">
         <span class="lw-title">Plan — ${workflow.title}</span>
-        <span class="lw-worker-tag">Pending approval</span>
+        <span class="lw-worker-tag">
+          ${workflow.planning?.status === 'done' ? 'Meeting over · Pending approval' : 'Pending approval'}
+        </span>
       </div>
       <div class="lw-plan-body">
         ${workflow.plan.subtitle && html`<div class="lw-sub lw-plan-sub">${workflow.plan.subtitle}</div>`}
@@ -355,7 +358,7 @@ export function LeadWorkflowCard({ workflow, onAction, onOpenDiscussion, onWatch
 }
 
 /** 1-line sticky LiveCard mini bar at the top of a Thread panel while Goal is running. */
-export function ThreadGoalMiniBar({ workflow, onWatch }) {
+export function ThreadGoalMiniBar({ workflow, meeting, onWatch }) {
   if (!workflow || (workflow.stage !== 'goal' && workflow.stage !== 'verifying' && workflow.stage !== 'completed'))
     return null;
   const tasks = workflow.tasks || [];
@@ -373,10 +376,16 @@ export function ThreadGoalMiniBar({ workflow, onWatch }) {
   return html`<div class="lw-mini-bar" role="region" aria-label="Active goal summary">
     <span class=${'lw-mini-dot' + (allDone ? ' done' : '')} aria-hidden="true"></span>
     <span class="lw-mini-text"> <strong>${done}/${tasks.length}</strong> ${statusLabel} </span>
-    ${!allDone &&
-    onWatch &&
+    ${onWatch &&
     html`<span class="lw-mini-actions">
-      <button type="button" class="btn small primary lw-btn" onClick=${onWatch}>Watch meeting</button>
+      <button
+        type="button"
+        class="btn small primary lw-btn"
+        disabled=${allDone || !(meeting?.live || meeting?.needs)}
+        onClick=${onWatch}
+      >
+        ${allDone || (meeting && !meeting.live && !meeting.needs) ? 'Meeting over' : 'Watch meeting'}
+      </button>
     </span>`}
   </div>`;
 }

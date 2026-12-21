@@ -19,9 +19,11 @@ import { MeetingPage } from './meeting.js';
 import { AssistantPage } from './assistant.js';
 import { SupportPage } from './support.js';
 import { SafetyNetPage } from './safety.js';
+import { TracesPage } from './traces-page.js';
 import { connectEvents } from './events.js';
 import { startNotifications } from './notify.js';
 import { GlobalSearchPalette } from './v2-panels.js';
+import { PageErrorBoundary, installGlobalErrorReporting } from './error-boundary.js';
 import {
   ActivityPage,
   AgentsPage,
@@ -430,14 +432,16 @@ function App() {
     } else {
       // The chat supplies its own global header and workspace bar.
       return html`<div>
-        <${ChatPage}
-          key=${id}
-          id=${id}
-          channel=${kind === 'c' ? target : 'general'}
-          view=${['settings', 'code', 'preview'].includes(kind) ? kind : undefined}
-          me=${boot.me}
-          shell=${shell}
-        />
+        <${PageErrorBoundary} path=${path}>
+          <${ChatPage}
+            key=${id}
+            id=${id}
+            channel=${kind === 'c' ? target : 'general'}
+            view=${['settings', 'code', 'preview'].includes(kind) ? kind : undefined}
+            me=${boot.me}
+            shell=${shell}
+          />
+        <//>
         <${GlobalSearchPalette} />
       </div>`;
     }
@@ -473,6 +477,7 @@ function App() {
   else if (path === '/skills') page = html`<${SkillsPage} waitingCount=${badges['/skills']} />`;
   else if (path === '/learning') page = html`<${LearningPage} waitingCount=${badges['/skills']} />`;
   else if (path === '/usage') page = html`<${UsagePage} />`;
+  else if (path === '/traces') page = html`<${TracesPage} />`;
   else if (path === '/sessions') page = html`<${SessionsPage} me=${boot.me} />`;
   else if (path === '/computers') page = html`<${ComputersPage} />`;
   else if (path === '/settings') page = html`<${SettingsPage} me=${boot.me} multiUser=${boot.multiUser} />`;
@@ -485,10 +490,15 @@ function App() {
     <div class="ws-body">
       ${!path.startsWith('/setup') &&
       html`<${TeamBar} id=${wid} path=${path} admin=${boot.me?.role === 'admin'} badges=${badges} />`}
-      <div class="ws-page">${page}</div>
+      <div class="ws-page">
+        <${PageErrorBoundary} path=${path}>${page}<//>
+      </div>
     </div>
     <${GlobalSearchPalette} />
   </div>`;
 }
 
-if (document.getElementById('app')) render(html`<${App} />`, document.getElementById('app'));
+if (document.getElementById('app')) {
+  installGlobalErrorReporting();
+  render(html`<${App} />`, document.getElementById('app'));
+}

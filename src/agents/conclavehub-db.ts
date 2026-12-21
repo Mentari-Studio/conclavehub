@@ -138,6 +138,8 @@ export type DocKind =
   | 'chat-turn'
   | 'thread-discussion'
   | 'thread-token-usage'
+  | 'goal-weekly-quota'
+  | 'rating'
   | 'thread-token-event'
   | 'thread-token-session';
 

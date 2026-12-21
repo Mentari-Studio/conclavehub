@@ -53,6 +53,7 @@ import { mcpSyncTargets } from './mcp-sync-routes.js';
 import { probeStockCliAvailability } from '../../utils/cli-installed-probes.js';
 import { resolveVerifyRecipe } from '../../agents/verify-gate.js';
 import { getTopology, listTopologies } from '../../agents/topologies.js';
+import { getCachedCliModels } from '../cli-models-discovery.js';
 import {
   getLastHeartbeatReport,
   readHeartbeatConfig,
@@ -97,6 +98,61 @@ export function modelPayload(mode: string, model: string | undefined): Record<st
   throw new AgentStoreError(`"${mode}" takes no model choice`, 'invalid');
 }
 
+const VALID_CLAUDE_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max', 'ultracode']);
+const EFFORT_SUFFIX_RE = /^(.+)-(off|minimal|low|medium|high|xhigh|max|ultra)$/i;
+
+/**
+ * Resolve base model + effort back to the concrete CLI model ID for harnesses whose effort levels
+ * are encoded in the model name (e.g. Antigravity: `gemini-4-neon` + `high` -> `gemini-4-neon-high`).
+ */
+export function resolveEffortSuffixedModel(
+  mode: string,
+  model: string | undefined,
+  effort: string | undefined
+): string | undefined {
+  if (mode !== 'antigravity' || !model) return model;
+  const eff = effort?.toLowerCase();
+  const m = EFFORT_SUFFIX_RE.exec(model);
+  const base = m ? m[1] : model;
+  if (eff) return `${base}-${eff}`;
+  if (m) return model;
+  const cached = getCachedCliModels('antigravity');
+  if (cached && cached.length > 0) {
+    if (cached.some((x) => x.id === base)) return base;
+    for (const fallback of ['medium', 'high', 'low']) {
+      const candidate = `${base}-${fallback}`;
+      if (cached.some((x) => x.id === candidate)) return candidate;
+    }
+    const first = cached.find((x) => x.id.startsWith(`${base}-`));
+    if (first) return first.id;
+  }
+  return model;
+}
+
+/**
+ * Translate a ConclaveHub effort string into the CLI-specific quick-start payload fields.
+ * - Legacy-config CLIs (Codex, Pi, etc.) receive `{ [legacyConfigField]: { thinking | reasoningEffort | effortLevel } }`.
+ * - Top-level `--effort` CLIs (Claude Code, which has no `legacyConfigField`) receive `{ effort }`,
+ *   normalizing `'ultra'` -> `'ultracode'` to match `effortLevelSchema` in `schemas.ts`.
+ */
+export function agentEffortPayload(mode: string, effort?: string | undefined): Record<string, unknown> {
+  if (!effort) return {};
+  const launch = getCli(mode)?.launch;
+  if (!launch) return {};
+  if (launch.legacyConfigField) {
+    const field = launch.legacyConfigField;
+    if (launch.params.thinking) return { [field]: { thinking: effort } };
+    if (launch.params.reasoningEffort) return { [field]: { reasoningEffort: effort } };
+    if (launch.params.effortLevel) return { [field]: { effortLevel: effort } };
+    return {};
+  }
+  if (launch.params.effortLevel) {
+    const normalized = effort === 'ultra' ? 'ultracode' : effort;
+    if (VALID_CLAUDE_EFFORTS.has(normalized)) return { effort: normalized };
+  }
+  return {};
+}
+
 /**
  * Quick-start launch config for persistent/delegated ConclaveHub agents.
  * Mirrors Claude's autonomous default (`dangerously-skip-permissions`) for Codex agents so
@@ -104,8 +160,20 @@ export function modelPayload(mode: string, model: string | undefined): Record<st
  * (`git add`, `git commit`, local test servers). Multi-user permission clamping in
  * session-routes.ts still applies downstream; set `CONCLAVEHUB_AGENT_CODEX_SANDBOX=strict` to opt out.
  */
-export function agentLaunchPayload(mode: string, model: string | undefined): Record<string, unknown> {
-  const base = modelPayload(mode, model);
+export function agentLaunchPayload(
+  mode: string,
+  model: string | undefined,
+  effort?: string | undefined
+): Record<string, unknown> {
+  const base = modelPayload(mode, resolveEffortSuffixedModel(mode, model, effort));
+  const effortPatch = agentEffortPayload(mode, effort);
+  for (const [key, val] of Object.entries(effortPatch)) {
+    if (val && typeof val === 'object' && !Array.isArray(val) && base[key] && typeof base[key] === 'object') {
+      base[key] = { ...(base[key] as Record<string, unknown>), ...(val as Record<string, unknown>) };
+    } else {
+      base[key] = val;
+    }
+  }
   if (process.env.CONCLAVEHUB_AGENT_CODEX_SANDBOX === 'strict') return base;
   if (mode === 'codex') {
     const existing = (base.codexConfig as Record<string, unknown> | undefined) ?? {};

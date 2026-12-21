@@ -9,6 +9,7 @@ import { readMemory } from './memory-store.js';
 import type { Task } from './task-store.js';
 import { resolveCasePath } from '../web/routes/case-routes.js';
 import { readRepoConfig } from '../config/repo-config.js';
+import { recordImplicitSignal } from './answer-ratings.js';
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 const MAX_OUTPUT_CHARS = 3_500;
@@ -104,5 +105,16 @@ export async function verifyTaskResult(task: Task): Promise<VerifyRunResult | nu
     cwd = await resolveCasePath(task.caseName).catch(() => undefined);
   }
   if (!cwd) return null;
-  return runVerifyCommand(command, cwd);
+  const res = await runVerifyCommand(command, cwd);
+  recordImplicitSignal(
+    {
+      workspaceId: task.caseName ?? 'default',
+      taskId: task.id,
+      agentId: task.to,
+      cli: task.cli,
+      model: task.model,
+    },
+    { verifyPassed: res.ok }
+  );
+  return res;
 }

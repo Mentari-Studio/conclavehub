@@ -163,3 +163,34 @@ export function RowMenu({ label, children }) {
     html`<div class=${'pop menu-pop' + (up ? ' up' : '')} role="menu" onClick=${() => setOn(false)}>${children}</div>`}
   </span>`;
 }
+
+export function segmentsForWindow(w) {
+  const id = w?.id || '';
+  const lbl = w?.label || '';
+  if (id === 'sevenDay' || id === 'sevenDaySonnet' || id === 'sevenDayOpus' || /week|7\s*day/i.test(lbl)) return 7;
+  if (id === 'fiveHour' || /5[\s-]*h|\bhour\b/i.test(lbl)) return 5;
+  return 0;
+}
+
+export function SegmentedUsageBar({ pct, segments = 0, compact = false }) {
+  const v = Math.max(0, Math.min(100, Number(pct) || 0));
+  const tone = v < 15 ? 'low' : v < 35 ? 'warn' : '';
+  if (!segments || segments <= 1) {
+    return html`<div class=${compact ? 'usage-pop-bar' : 'limit-win-bar'} aria-hidden="true">
+      <span class=${tone} style=${{ width: `${v}%` }}></span>
+    </div>`;
+  }
+  const step = 100 / segments;
+  return html`<div
+    class=${'seg-bar' + (compact ? ' is-compact' : '')}
+    style=${{ gridTemplateColumns: `repeat(${segments}, minmax(0, 1fr))` }}
+    aria-hidden="true"
+  >
+    ${Array.from({ length: segments }, (_, i) => {
+      const fill = Math.max(0, Math.min(100, ((v - i * step) / step) * 100));
+      return html`<span key=${i} class="seg-cell">
+        <span class=${tone} style=${{ width: `${fill}%` }}></span>
+      </span>`;
+    })}
+  </div>`;
+}

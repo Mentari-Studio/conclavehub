@@ -30,10 +30,12 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { threadTokens, setThreadTokenLimit } from '../../agents/thread-tokens.js';
+import { goalWeeklyQuota } from '../../agents/goal-weekly-quota.js';
 import type { TaskOrigin } from '../../agents/task-store.js';
 import { AGENT_ID_PATTERN, AgentStoreError, getAgent } from '../../agents/agent-store.js';
 import { isToolAllowedInStage } from '../../agents/sop-stage-tools.js';
 import { recordSopViolation } from '../../agents/sop-telemetry.js';
+import { recordFlightEvent } from '../../agents/flight-recorder.js';
 import { MAX_SCHEDULED, cancelScheduled, schedulePost, scheduledFor, takeDue } from '../../agents/scheduled-posts.js';
 import {
   LeadWorkflowAnswerSchema,
@@ -866,6 +868,20 @@ export function registerChatRoutes(
       const msg = await chat.postHuman(ws, { channel, text: body.text, thread: body.thread, ...extra }, author, {
         wake: await mayWakeAgents(ws, user, isAdmin(req)),
       });
+      recordFlightEvent({
+        traceId: msg.thread || msg.id,
+        phase: 'ingress',
+        kind: 'user.message',
+        workspaceId: ws.id,
+        channelId: channel,
+        threadId: msg.thread || msg.id,
+        summary: (body.text || '').trim().slice(0, 180) || '(attachment)',
+        data: {
+          messageId: msg.id,
+          to: msg.to,
+          hasAttachments: files.length > 0,
+        },
+      });
       if (body.files?.length) attachChatFiles(ws.id, channel, msg.id, body.files);
       if (dedupeKey) {
         if (recentClientMsgs.size >= 2000) recentClientMsgs.clear();
@@ -944,14 +960,15 @@ export function registerChatRoutes(
         const prof = await getAgent(aid);
         if (prof) agentsById.set(aid, { name: prof.name, role: prof.role });
       }
+      const goal = [...threadMsgs].reverse().find((m) => !m.deleted && m.leadWorkflow);
       return {
         success: true,
-        data: buildThreadGoalSummary({
-          threadMsgs,
-          tasks,
-          totalTokens: budget.tokens,
-          agentsById,
-        }),
+        data: {
+          ...buildThreadGoalSummary({ threadMsgs, tasks, totalTokens: budget.tokens, agentsById }),
+          ...(isAdmin(req) && goal?.leadWorkflow?.stage === 'completed'
+            ? { weeklyQuota: goalWeeklyQuota(ws.id, origin.channel, goal.id) }
+            : {}),
+        },
       };
     } catch (err) {
       return agentErrorReply(reply, err);

@@ -105,27 +105,6 @@ export async function discoverAvailableFreeChoices(
     });
   }
 
-  // 3. Installed Gemini CLI free tier (fast flash model)
-  if (getCli('gemini')?.enabled !== false) {
-    try {
-      const gm = await discoverCliModels('gemini', { refresh: opts.force });
-      if (gm.models.length > 0) {
-        const flash =
-          gm.models.find((m) => /flash/i.test(m.id) && !/lite/i.test(m.id)) ??
-          gm.models.find((m) => /flash/i.test(m.id)) ??
-          gm.models[0];
-        add({
-          cli: 'gemini',
-          model: flash.id,
-          label: `${flash.label || flash.id} (Gemini CLI free)`,
-          sourceKind: 'gemini-cli',
-        });
-      }
-    } catch {
-      /* gemini unavailable */
-    }
-  }
-
   cached = { at: Date.now(), key: cacheKey, items: out };
   return out;
 }

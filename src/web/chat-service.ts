@@ -27,6 +27,8 @@
  */
 
 import { AgentStoreError, getAgent, listAgents, type AgentProfile as Agent } from '../agents/agent-store.js';
+import { recordGoalWeeklyQuota } from '../agents/goal-weekly-quota.js';
+import type { UsageReading } from '../agents/usage-monitor.js';
 import {
   appendMessage,
   dmChannel,
@@ -100,6 +102,7 @@ export function formatTypingText(typers: Array<{ name: string }>): string {
 }
 
 export interface ChatDeps {
+  weeklyQuotaReadings?(): UsageReading[];
   threadBudgetReached?(origin: TaskOrigin): boolean;
   trackTurn?(sessionId: string, origin: TaskOrigin | undefined, at: number): void;
   /** Starts the agent's chat session in the workspace's folder with a first prompt; returns its id. */
@@ -533,6 +536,10 @@ export function createChatService(deps: ChatDeps) {
     } catch {
       /* DB unavailable in isolated unit tests */
     }
+  }
+  function captureWeeklyQuota(ws: Workspace, message: ChatMessage, stage: 'goal' | 'completed') {
+    const read = deps.weeklyQuotaReadings;
+    if (read) store(() => recordGoalWeeklyQuota(ws.id, message.channel, message.id, stage, read(), now()));
   }
   function readStored<T>(kind: 'chat-deferred' | 'task-plan-relay', id: string): T | undefined {
     if (!persist) return undefined;
@@ -1796,6 +1803,9 @@ export function createChatService(deps: ChatDeps) {
                   status: nextStage === 'plan' || nextStage === 'goal' ? ('done' as const) : prevPlanning.status,
                 }
               : undefined);
+          if (prevStage !== nextStage && (nextStage === 'goal' || nextStage === 'completed')) {
+            captureWeeklyQuota(ws, m, nextStage);
+          }
           next = {
             ...next,
             editedAt: ts,
@@ -2102,6 +2112,7 @@ export function createChatService(deps: ChatDeps) {
                 label: s.worker ? `${s.worker} — ${s.title}` : s.title,
                 status: 'pending' as const,
               }));
+          if (wf.stage === 'plan') captureWeeklyQuota(ws, m, 'goal');
           return {
             ...m,
             leadWorkflow: {

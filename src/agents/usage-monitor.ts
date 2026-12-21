@@ -20,7 +20,7 @@ import { getDoc, putDoc } from './conclavehub-db.js';
 import { findFreeProviderByUrl } from './free-providers.js';
 import { BACKOFF_MAX_LEVEL, backoffMs } from './limit-rules.js';
 
-export type UsageTier = 'subscription' | 'free' | 'local';
+export type UsageTier = 'subscription' | 'api' | 'free' | 'local';
 
 export interface UsageWindow {
   id: string;
@@ -34,6 +34,8 @@ export interface UsageReading {
   source: string;
   label: string;
   tier: UsageTier;
+  /** True while a slow CLI probe is still running in the background. */
+  probing?: boolean;
   /** 0-100; undefined = not known (the router then lets it run). */
   remainingPct?: number;
   resetsAt?: number;
@@ -57,6 +59,7 @@ export const CliChoiceSchema = z
       .regex(/^[a-zA-Z0-9_-]+$/)
       .max(100)
       .optional(),
+    effort: z.enum(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'ultracode']).optional(),
   })
   .strict();
 
@@ -68,9 +71,8 @@ const QuotaSchema = z
     defaultCliChain: z.array(CliChoiceSchema).max(16).default([]),
     // Global Worker / Subagent fallback priority chain (fast, cheap, and free models first).
     defaultWorkerCliChain: z.array(CliChoiceSchema).max(16).default([]),
-    // Automatically append discovered $0 free models to the tail of fallback chains so agents
-    // never stall permanently when paid subscriptions hit 0% quota.
-    autoAppendFreeFallback: z.boolean().default(true),
+    // Automatically append discovered $0 free models to the tail of fallback chains when enabled.
+    autoAppendFreeFallback: z.boolean().default(false),
     // Key: source, or `source#model` (limit-rules.ts). `level` = consecutive backoff hits.
     bench: z
       .record(
@@ -115,8 +117,8 @@ export function benchSource(
 export function writeQuota(input: {
   minRemainingPct?: number;
   sources?: Record<string, { minRemainingPct: number }>;
-  defaultCliChain?: Array<{ cli: string; model?: string; endpoint?: string }>;
-  defaultWorkerCliChain?: Array<{ cli: string; model?: string; endpoint?: string }>;
+  defaultCliChain?: Array<{ cli: string; model?: string; endpoint?: string; effort?: string }>;
+  defaultWorkerCliChain?: Array<{ cli: string; model?: string; endpoint?: string; effort?: string }>;
   autoAppendFreeFallback?: boolean;
   unbench?: string[];
 }): Promise<QuotaConfig> {
@@ -240,7 +242,52 @@ export function readingsFromPlanUsage(latest: Record<string, unknown> | null, no
  * `GEMINI MODELS` / `CLAUDE AND GPT MODELS` + `Five Hour Limit Remaining` / `Weekly Limit Remaining`,
  * or inline `5-hour 92% left` / `Weekly 40% used`).
  */
-export function parseUsageScreenWindows(text: string): { remainingPct?: number; windows: UsageWindow[] } {
+function parseScreenResetText(line: string, nowMs: number): number | undefined {
+  if (!line || !/reset/i.test(line)) return undefined;
+  const relMatch = /resets?\s+in\s+([^\n|·)]+)/i.exec(line);
+  if (relMatch) {
+    let deltaMs = 0;
+    const chunk = relMatch[1];
+    for (const m of chunk.matchAll(
+      /(\d+(?:\.\d+)?)\s*(d(?:ays?)?|h(?:ours?|rs?)?|m(?:ins?|inutes?)?|s(?:ecs?|econds?)?)/gi
+    )) {
+      const n = Number(m[1]);
+      if (!Number.isFinite(n)) continue;
+      const u = m[2][0].toLowerCase();
+      if (u === 'd') deltaMs += n * 86_400_000;
+      else if (u === 'h') deltaMs += n * 3_600_000;
+      else if (u === 'm') deltaMs += n * 60_000;
+      else if (u === 's') deltaMs += n * 1000;
+    }
+    if (deltaMs > 0) return Math.round(nowMs + deltaMs);
+  }
+  const atMatch = /resets?\s+(?:at\s+|on\s+)?([^\n|)]+)/i.exec(line);
+  if (atMatch) {
+    const raw = atMatch[1].trim();
+    const parsed = Date.parse(raw);
+    if (Number.isFinite(parsed) && parsed > nowMs - 60_000) return parsed;
+    const hm = /^(\d{1,2}):(\d{2})(?:\s*(am|pm))?/i.exec(raw);
+    if (hm) {
+      let hr = Number(hm[1]);
+      const min = Number(hm[2]);
+      const ap = hm[3]?.toLowerCase();
+      if (ap === 'pm' && hr < 12) hr += 12;
+      else if (ap === 'am' && hr === 12) hr = 0;
+      if (hr >= 0 && hr < 24 && min >= 0 && min < 60) {
+        const d = new Date(nowMs);
+        d.setHours(hr, min, 0, 0);
+        if (d.getTime() <= nowMs) d.setDate(d.getDate() + 1);
+        return d.getTime();
+      }
+    }
+  }
+  return undefined;
+}
+
+export function parseUsageScreenWindows(
+  text: string,
+  nowMs = Date.now()
+): { remainingPct?: number; resetsAt?: number; windows: UsageWindow[] } {
   const windows: UsageWindow[] = [];
   const seen = new Set<string>();
   const lines = text.split(/\r?\n/);
@@ -262,12 +309,12 @@ export function parseUsageScreenWindows(text: string): { remainingPct?: number; 
       .toLowerCase()
       .replace(/\b\w/g, (c) => c.toUpperCase());
 
-  const pushWindow = (label: string, remainingPct: number, group?: string) => {
+  const pushWindow = (label: string, remainingPct: number, group?: string, resetsAt?: number) => {
     if (remainingPct < 0 || remainingPct > 100) return;
     const id = `${group ? group.toLowerCase().replace(/[^a-z0-9]+/g, '-') + ':' : ''}${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
     if (seen.has(id)) return;
     seen.add(id);
-    windows.push({ id, label, ...(group ? { group } : {}), remainingPct });
+    windows.push({ id, label, ...(group ? { group } : {}), remainingPct, ...(resetsAt ? { resetsAt } : {}) });
   };
 
   for (let i = 0; i < lines.length; i++) {
@@ -286,7 +333,15 @@ export function parseUsageScreenWindows(text: string): { remainingPct?: number; 
       const barMatch = /\[[^\]\n]*\]\s*(\d{1,3}(?:\.\d+)?)\s*%/i.exec(lines[i + 1]);
       if (barMatch) {
         const pct = Number(barMatch[1]);
-        if (pct <= 100) pushWindow(normalizeWindowLabel(headingMatch[1]), pct, currentGroup);
+        const nextLine = i + 2 < lines.length ? lines[i + 2].trim() : '';
+        const isNextHeading =
+          /limit\s+remaining/i.test(nextLine) ||
+          (/^[A-Z0-9][A-Z0-9 &/+.-]{2,40}MODELS?$/i.test(nextLine) && !/%/.test(nextLine));
+        const resetsAt =
+          parseScreenResetText(line, nowMs) ??
+          parseScreenResetText(lines[i + 1], nowMs) ??
+          (!isNextHeading ? parseScreenResetText(nextLine, nowMs) : undefined);
+        if (pct <= 100) pushWindow(normalizeWindowLabel(headingMatch[1]), pct, currentGroup, resetsAt);
         continue;
       }
     }
@@ -299,9 +354,27 @@ export function parseUsageScreenWindows(text: string): { remainingPct?: number; 
       const n = Number(inlineMatch[2]);
       if (n <= 100) {
         const left = inlineMatch[3].toLowerCase() === 'used' ? 100 - n : n;
-        pushWindow(normalizeWindowLabel(inlineMatch[1]), left, currentGroup);
+        const nextLine = i + 1 < lines.length ? lines[i + 1].trim() : '';
+        const resetsAt =
+          parseScreenResetText(line, nowMs) ??
+          (!/limit\s+remaining/i.test(nextLine) ? parseScreenResetText(nextLine, nowMs) : undefined);
+        pushWindow(normalizeWindowLabel(inlineMatch[1]), left, currentGroup, resetsAt);
       }
     }
+  }
+
+  const pickResetsAt = (list: UsageWindow[]) =>
+    list.find((w) => /week/i.test(w.label) && w.resetsAt)?.resetsAt ?? list.find((w) => w.resetsAt)?.resetsAt;
+
+  const geminiWindows = windows.filter((w) => w.group && /^gemini$/i.test(w.group));
+  if (geminiWindows.length > 0) {
+    // Antigravity: Gemini is the primary quota; Claude/GPT models are bonus quotas.
+    const sorted = [...geminiWindows, ...windows.filter((w) => !(w.group && /^gemini$/i.test(w.group)))];
+    return {
+      remainingPct: Math.min(...geminiWindows.map((w) => w.remainingPct)),
+      resetsAt: pickResetsAt(geminiWindows) ?? pickResetsAt(sorted),
+      windows: sorted,
+    };
   }
 
   let best: number | undefined = windows.length ? Math.min(...windows.map((w) => w.remainingPct)) : undefined;
@@ -315,7 +388,7 @@ export function parseUsageScreenWindows(text: string): { remainingPct?: number; 
     const n = Number(m[1]);
     if (n <= 100) best = best === undefined ? n : Math.min(best, n);
   }
-  return { remainingPct: best, windows };
+  return { remainingPct: best, resetsAt: pickResetsAt(windows), windows };
 }
 
 /**
@@ -325,15 +398,124 @@ export function parseUsageScreen(text: string): number | undefined {
   return parseUsageScreenWindows(text).remainingPct;
 }
 
-/** Pure: OpenRouter `GET /api/v1/key` → remaining free-model requests today. */
+/** True when `baseUrl` points at loopback, `.local`, or an RFC1918 LAN host (Ollama / LM Studio / vLLM). */
+export function isLocalEndpointUrl(baseUrl: string): boolean {
+  try {
+    const host = new URL(baseUrl).hostname.toLowerCase();
+    if (host === 'localhost' || host === '::1' || host === '[::1]' || host === '0.0.0.0' || host.endsWith('.local')) {
+      return true;
+    }
+    if (host.startsWith('127.') || host.startsWith('10.') || host.startsWith('192.168.')) return true;
+    const m172 = /^172\.(\d+)\./.exec(host);
+    if (m172) {
+      const oct = Number(m172[1]);
+      if (oct >= 16 && oct <= 31) return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/** Pure: OpenRouter `GET /api/v1/key` → remaining free-model requests or paid USD limit/usage. */
 export function parseOpenRouterKey(json: unknown): Pick<UsageReading, 'remainingPct' | 'note'> {
-  const d = (json as { data?: { free_model_daily_requests?: { used?: number; limit?: number; remaining?: number } } })
-    ?.data?.free_model_daily_requests;
-  if (!d || typeof d.limit !== 'number' || d.limit <= 0) return { note: 'no free-request counter in the key answer' };
-  const remaining = typeof d.remaining === 'number' ? d.remaining : d.limit - (d.used ?? 0);
+  const d = (
+    json as {
+      data?: {
+        limit?: number | null;
+        limit_remaining?: number | null;
+        usage?: number;
+        free_model_daily_requests?: { used?: number; limit?: number; remaining?: number };
+      };
+    }
+  )?.data;
+  const free = d?.free_model_daily_requests;
+  if (free && typeof free.limit === 'number' && free.limit > 0) {
+    const remaining = typeof free.remaining === 'number' ? free.remaining : free.limit - (free.used ?? 0);
+    return {
+      remainingPct: Math.max(0, Math.min(100, (remaining / free.limit) * 100)),
+      note: `${remaining}/${free.limit} free requests today`,
+    };
+  }
+  if (d && typeof d.limit === 'number' && d.limit > 0) {
+    const rem = typeof d.limit_remaining === 'number' ? d.limit_remaining : Math.max(0, d.limit - (d.usage ?? 0));
+    return {
+      remainingPct: Math.max(0, Math.min(100, (rem / d.limit) * 100)),
+      note: `$${rem.toFixed(2)} / $${d.limit.toFixed(2)} left`,
+    };
+  }
+  if (d && typeof d.usage === 'number') {
+    return {
+      remainingPct: 100,
+      note: `$${d.usage.toFixed(2)} spent · unlimited`,
+    };
+  }
+  return { note: 'no free-request counter in the key answer' };
+}
+
+export function parseGroqResetMs(raw: string | null): number | undefined {
+  if (!raw) return undefined;
+  const s = raw.trim().toLowerCase();
+  if (!s) return undefined;
+  let ms = 0;
+  let matched = false;
+  for (const m of s.matchAll(/(\d+(?:\.\d+)?)\s*(ms|h|m|s)/g)) {
+    matched = true;
+    const val = Number(m[1]);
+    if (!Number.isFinite(val)) continue;
+    if (m[2] === 'h') ms += val * 3_600_000;
+    else if (m[2] === 'm') ms += val * 60_000;
+    else if (m[2] === 's') ms += val * 1_000;
+    else if (m[2] === 'ms') ms += val;
+  }
+  return matched ? Math.round(ms) : undefined;
+}
+
+export function parseGroqRateLimitHeaders(
+  headers: Headers,
+  now: number
+): { remainingPct?: number; windows: UsageWindow[]; note?: string } {
+  const num = (k: string): number | undefined => {
+    const v = headers.get(k);
+    if (v == null || v === '') return undefined;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : undefined;
+  };
+  const windows: UsageWindow[] = [];
+  const noteParts: string[] = [];
+
+  const reqLim = num('x-ratelimit-limit-requests');
+  const reqRem = num('x-ratelimit-remaining-requests');
+  if (reqLim && reqLim > 0 && reqRem !== undefined) {
+    const pct = Math.max(0, Math.min(100, (reqRem / reqLim) * 100));
+    const resetMs = parseGroqResetMs(headers.get('x-ratelimit-reset-requests'));
+    windows.push({
+      id: 'requests',
+      label: 'Requests / day',
+      remainingPct: Number(pct.toFixed(1)),
+      ...(resetMs !== undefined ? { resetsAt: now + resetMs } : {}),
+    });
+    noteParts.push(`${reqRem}/${reqLim} req`);
+  }
+
+  const tokLim = num('x-ratelimit-limit-tokens');
+  const tokRem = num('x-ratelimit-remaining-tokens');
+  if (tokLim && tokLim > 0 && tokRem !== undefined) {
+    const pct = Math.max(0, Math.min(100, (tokRem / tokLim) * 100));
+    const resetMs = parseGroqResetMs(headers.get('x-ratelimit-reset-tokens'));
+    windows.push({
+      id: 'tokens',
+      label: 'Tokens / min',
+      remainingPct: Number(pct.toFixed(1)),
+      ...(resetMs !== undefined ? { resetsAt: now + resetMs } : {}),
+    });
+    noteParts.push(`${tokRem}/${tokLim} tok/min`);
+  }
+
   return {
-    remainingPct: Math.max(0, Math.min(100, (remaining / d.limit) * 100)),
-    note: `${remaining}/${d.limit} free requests today`,
+    ...(windows.length > 0 ? { remainingPct: Math.min(...windows.map((w) => w.remainingPct)) } : {}),
+    windows,
+    ...(noteParts.length > 0 ? { note: noteParts.join(' · ') } : {}),
   };
 }
 
@@ -376,15 +558,18 @@ export interface UsageMonitorDeps {
 
 /** CLIs read through a `/usage` probe session (no API). */
 export const PROBED_CLIS: Record<string, string> = { antigravity: 'Antigravity', cursor: 'Cursor Agent' };
+const PROBE_CACHE_TTL_MS = 5 * 60_000;
 
 export function createUsageMonitor(deps: UsageMonitorDeps) {
   let readings = new Map<string, UsageReading>();
   let running: Promise<UsageReading[]> | undefined;
+  let fastReady: Promise<UsageReading[]> | undefined;
   const now = () => (deps.now ?? Date.now)();
 
   async function endpointReading(e: EndpointInfo, t: number): Promise<UsageReading> {
     const signal = AbortSignal.timeout(10_000);
     const provider = findFreeProviderByUrl(e.baseUrl);
+    const displayLabel = e.id !== 'openrouter-paid' && provider ? provider.label : e.label;
     if (provider?.id === 'openrouter') {
       try {
         const res = await deps.fetch('https://openrouter.ai/api/v1/key', {
@@ -392,77 +577,205 @@ export function createUsageMonitor(deps: UsageMonitorDeps) {
           redirect: 'error',
           signal,
         });
-        if (!res.ok) return { source: e.id, label: e.label, tier: 'free', note: `key check HTTP ${res.status}`, at: t };
-        return { source: e.id, label: e.label, tier: 'free', ...parseOpenRouterKey(await res.json()), at: t };
+        if (!res.ok)
+          return { source: e.id, label: displayLabel, tier: 'free', note: `key check HTTP ${res.status}`, at: t };
+        const json = (await res.json()) as { data?: { is_free_tier?: boolean; limit?: number | null } };
+        const parsed = parseOpenRouterKey(json);
+        const isFreeDaily = Boolean(parsed.note?.includes('free requests'));
+        const isPaid =
+          !isFreeDaily &&
+          (json?.data?.is_free_tier === false ||
+            (typeof json?.data?.limit === 'number' && json.data.limit > 0) ||
+            Boolean(parsed.note?.startsWith('$')));
+        const windows: UsageWindow[] | undefined =
+          parsed.remainingPct !== undefined
+            ? [
+                {
+                  id: isPaid ? 'credit' : 'daily',
+                  label: isPaid ? 'API Credit' : 'Daily Free Requests',
+                  remainingPct: Number(parsed.remainingPct.toFixed(1)),
+                },
+              ]
+            : undefined;
+        return {
+          source: e.id,
+          label: displayLabel,
+          tier: isPaid ? 'api' : 'free',
+          ...parsed,
+          ...(windows ? { windows } : {}),
+          at: t,
+        };
       } catch {
-        return { source: e.id, label: e.label, tier: 'free', note: 'key check failed', at: t };
+        return { source: e.id, label: displayLabel, tier: 'free', note: 'key check failed', at: t };
       }
     }
-    const tier: UsageTier = provider ? 'free' : 'local';
-    const headers = provider && e.apiKey ? { authorization: `Bearer ${e.apiKey}` } : undefined;
+    if (provider?.id === 'groq' && e.apiKey) {
+      const prev = readings.get(e.id);
+      if (prev && prev.windows?.length && t - prev.at < 5 * 60_000) {
+        return prev;
+      }
+      try {
+        const res = await deps.fetch(`${withV1Suffix(e.baseUrl)}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${e.apiKey}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({
+            model: 'llama-3.1-8b-instant',
+            max_tokens: 1,
+            messages: [{ role: 'user', content: 'hi' }],
+          }),
+          redirect: 'error',
+          signal,
+        });
+        const parsed = parseGroqRateLimitHeaders(res.headers, t);
+        if (parsed.windows.length > 0) {
+          return {
+            source: e.id,
+            label: displayLabel,
+            tier: 'free',
+            remainingPct: parsed.remainingPct,
+            windows: parsed.windows,
+            note: parsed.note ?? provider.rateLimitNote,
+            at: t,
+          };
+        }
+      } catch {
+        /* fallback to /models probe */
+      }
+    }
+    const tier: UsageTier = provider ? 'free' : isLocalEndpointUrl(e.baseUrl) ? 'local' : 'api';
+    const headers = e.apiKey ? { authorization: `Bearer ${e.apiKey}` } : undefined;
     try {
       const res = await deps.fetch(`${withV1Suffix(e.baseUrl)}/models`, {
         ...(headers ? { headers } : {}),
         redirect: 'error',
         signal,
       });
+      const noQuotaApi = provider?.id === 'gemini' || provider?.id === 'nvidia';
       return {
         source: e.id,
-        label: e.label,
+        label: displayLabel,
         tier,
-        remainingPct: res.ok ? 100 : 0,
-        note: res.ok ? (provider?.rateLimitNote ?? 'up') : `HTTP ${res.status}`,
+        ...(res.ok && noQuotaApi ? {} : { remainingPct: res.ok ? 100 : 0 }),
+        note: res.ok
+          ? noQuotaApi
+            ? 'Quota not exposed by API — auto-rotates on 429'
+            : (provider?.rateLimitNote ?? (tier === 'local' ? 'running' : 'ready'))
+          : `HTTP ${res.status}`,
         at: t,
       };
     } catch {
-      return { source: e.id, label: e.label, tier, remainingPct: 0, note: 'not reachable', at: t };
+      return { source: e.id, label: displayLabel, tier, remainingPct: 0, note: 'not reachable', at: t };
     }
   }
 
-  async function refreshOnce(): Promise<UsageReading[]> {
+  async function publish(map: Map<string, UsageReading>, t: number): Promise<UsageReading[]> {
+    const merged = new Map(map);
+    // A source read before but not this time (a CLI not probed yet) keeps its last reading.
+    for (const [k, v] of readings) if (!merged.has(k)) merged.set(k, v);
+    const quota = await readQuota().catch(() => undefined);
+    for (const [k, v] of merged) {
+      const b = quota?.bench[k];
+      merged.set(k, { ...v, benchedUntil: b && b.until > t ? b.until : undefined });
+    }
+    readings = merged;
+    const list = [...merged.values()];
+    deps.onChange(list);
+    return list;
+  }
+
+  async function refreshOnce(force = false, resolveFast?: (list: UsageReading[]) => void): Promise<UsageReading[]> {
     const t = now();
     const next = new Map<string, UsageReading>();
     for (const r of readingsFromPlanUsage(deps.planUsage(), t)) next.set(r.source, r);
-    if (deps.claudeOAuthUsage) {
-      const claudeLive = await deps.claudeOAuthUsage().catch(() => null);
-      if (claudeLive) next.set(claudeLive.source, claudeLive);
-    }
-    for (const e of await deps.endpoints().catch(() => [])) next.set(e.id, await endpointReading(e, t));
-    const inUse = new Set(await deps.clisInUse().catch(() => []));
+
+    const [claudeLive, endpointList, inUseList] = await Promise.all([
+      deps.claudeOAuthUsage ? deps.claudeOAuthUsage().catch(() => null) : Promise.resolve(null),
+      deps.endpoints().catch(() => [] as EndpointInfo[]),
+      deps.clisInUse().catch(() => [] as string[]),
+    ]);
+    if (claudeLive) next.set(claudeLive.source, claudeLive);
+
+    const endpointResults = await Promise.all(endpointList.map((e) => endpointReading(e, t)));
+    for (const r of endpointResults) next.set(r.source, r);
+
+    const inUse = new Set(inUseList);
+    const pendingProbes: Array<[string, string]> = [];
     for (const [cli, label] of Object.entries(PROBED_CLIS)) {
       if (!inUse.has(cli)) continue;
+      const prev = readings.get(cli);
+      if (!force && prev && prev.remainingPct !== undefined && t - prev.at < PROBE_CACHE_TTL_MS) {
+        next.set(cli, prev);
+      } else {
+        pendingProbes.push([cli, label]);
+        next.set(
+          cli,
+          prev
+            ? { ...prev, probing: true }
+            : { source: cli, label, tier: 'subscription', probing: true, note: 'Checking usage…', at: t }
+        );
+      }
+    }
+
+    // Phase 1: publish all fast HTTP/local readings + placeholders for slow probes immediately.
+    const fastList = await publish(next, t);
+    resolveFast?.(fastList);
+
+    // Phase 2: run any uncached slow tmux PTY probes and stream each completion via onChange -> SSE.
+    let lastList = fastList;
+    for (const [cli, label] of pendingProbes) {
       const screen = await deps.probeUsageScreen(cli).catch(() => null);
-      const parsed = screen ? parseUsageScreenWindows(screen) : { remainingPct: undefined, windows: [] };
+      const probeAt = now();
+      const parsed = screen ? parseUsageScreenWindows(screen, probeAt) : { remainingPct: undefined, windows: [] };
       const pct = parsed.remainingPct;
       next.set(cli, {
         source: cli,
         label,
         tier: 'subscription',
         remainingPct: pct,
+        ...(parsed.resetsAt ? { resetsAt: parsed.resetsAt } : {}),
         ...(parsed.windows.length ? { windows: parsed.windows } : {}),
         note: screen === null ? 'probe failed' : pct === undefined ? 'could not read /usage' : undefined,
-        at: t,
+        at: probeAt,
       });
+      lastList = await publish(next, now());
     }
-    // A source read before but not this time (a CLI not probed now) keeps its last reading.
-    for (const [k, v] of readings) if (!next.has(k)) next.set(k, v);
-    const quota = await readQuota().catch(() => undefined);
-    for (const [k, v] of next) {
-      const b = quota?.bench[k];
-      next.set(k, { ...v, benchedUntil: b && b.until > t ? b.until : undefined });
+    return lastList;
+  }
+
+  function startRefresh(force = false): { full: Promise<UsageReading[]>; fast: Promise<UsageReading[]> } {
+    if (!running || !fastReady) {
+      let resolveFast!: (list: UsageReading[]) => void;
+      fastReady = new Promise<UsageReading[]>((resolve) => {
+        resolveFast = resolve;
+      });
+      running = refreshOnce(force, resolveFast)
+        .then((list) => {
+          resolveFast(list);
+          return list;
+        })
+        .catch((err) => {
+          resolveFast(readings.size ? [...readings.values()] : []);
+          throw err;
+        })
+        .finally(() => {
+          running = undefined;
+          fastReady = undefined;
+        });
     }
-    readings = next;
-    const list = [...next.values()];
-    deps.onChange(list);
-    return list;
+    return { full: running, fast: fastReady };
   }
 
   return {
     readings: () => readings,
     list: () => [...readings.values()],
-    refresh(): Promise<UsageReading[]> {
-      running ??= refreshOnce().finally(() => (running = undefined));
-      return running;
+    refresh(opts?: { force?: boolean }): Promise<UsageReading[]> {
+      return startRefresh(Boolean(opts?.force)).full;
+    },
+    refreshFast(opts?: { force?: boolean }): Promise<UsageReading[]> {
+      return startRefresh(Boolean(opts?.force)).fast;
     },
   };
 }

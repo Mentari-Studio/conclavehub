@@ -75,6 +75,7 @@ export interface CliListItem {
   enabled: boolean;
   stock: boolean;
   installed: boolean;
+  supportsCustomEndpoint?: boolean;
   auth?: CliAuthStatus;
   /**
    * The command `POST /api/clis/:id/install` would run, for a STOCK entry only, so the
@@ -226,6 +227,7 @@ export function registerCliRegistryRoutes(app: FastifyInstance): void {
       enabled: entry.enabled,
       stock: entry.stock,
       installed: isCliEntryInstalled(entry, stockAvailability),
+      supportsCustomEndpoint: entry.capabilities.customModelInjection?.kind !== 'unsupported',
       ...(entry.stock ? { installCommand: resolveInstallCommandForPlatform(entry) } : {}),
     }));
     if (readiness === '1') {

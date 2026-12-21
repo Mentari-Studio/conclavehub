@@ -3,6 +3,7 @@
  * Records structured violations and watchdog nudges across the Lead Delegation pipeline so R&D
  * and tests can measure model drift and enforce deterministic self-correction.
  */
+import { recordFlightEvent } from './flight-recorder.js';
 
 export type SopViolationCode =
   | 'WRONG_STAGE'
@@ -42,6 +43,16 @@ export function recordSopViolation(ev: Omit<SopViolationEvent, 'ts'> & { ts?: nu
   if (events.length > MAX_EVENTS) {
     events.splice(0, events.length - MAX_EVENTS);
   }
+  recordFlightEvent({
+    traceId: ev.workspaceId || 'sop',
+    phase: 'sop',
+    kind: 'sop.violation',
+    level: 'warn',
+    workspaceId: ev.workspaceId,
+    agentId: ev.agentId,
+    summary: `${ev.code}: ${entry.detail}`,
+    data: { code: ev.code, stage: ev.stage },
+  });
   return entry;
 }
 

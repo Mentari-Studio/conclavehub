@@ -2056,7 +2056,8 @@ export function LiveMeeting({ room, language = 'en', me = null, profile = null, 
             <span class="mbtn-ic"><${Icon} d=${ICON.people} size=${18} /></span>
             <span class="mbtn-n">${allParticipantIds.length}</span><span class="mbtn-l">People</span>
           </button>
-          <button
+          ${(renderThread || children) &&
+          html`<button
             class=${'mbtn' + (panel && tab === 'Thread' ? ' on' : '')}
             aria-pressed=${panel && tab === 'Thread'}
             title="Thread"
@@ -2068,7 +2069,7 @@ export function LiveMeeting({ room, language = 'en', me = null, profile = null, 
           >
             <span class="mbtn-ic"><${Icon} d=${ICON.chat} size=${18} /></span>
             <span class="mbtn-l">Thread</span>
-          </button>
+          </button>`}
           <button
             class=${'mbtn meet-log-control' + (panel && tab === 'Transcript' ? ' on' : '')}
             aria-pressed=${panel && tab === 'Transcript'}

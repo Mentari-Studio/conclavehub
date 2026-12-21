@@ -73,6 +73,8 @@ export const AgentProfileSchema = z
       .max(100)
       .regex(/^[a-zA-Z0-9._:\-/]+$/)
       .optional(),
+    /** Thinking / reasoning effort level (e.g. `low`, `medium`, `high`, `max`); unset = CLI default. */
+    preferredEffort: z.enum(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']).optional(),
     /** P3 §6: where this agent's workers run: this computer (unset) or a host member id. */
     host: z
       .string()
@@ -96,6 +98,7 @@ export const AgentProfileSchema = z
               .regex(/^[a-zA-Z0-9_-]+$/)
               .max(100)
               .optional(),
+            effort: z.enum(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']).optional(),
           })
           .strict()
       )

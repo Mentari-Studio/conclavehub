@@ -40,7 +40,7 @@ export const isOpenRouterFreeModelId = (id: string): boolean => id.endsWith(':fr
 export const FREE_CLOUD_PROVIDERS: readonly FreeCloudProvider[] = [
   {
     id: 'openrouter',
-    label: 'OpenRouter (free models)',
+    label: 'OpenRouter Free',
     baseUrl: 'https://openrouter.ai/api',
     hosts: ['openrouter.ai'],
     keyPrefixHint: 'sk-or-…',
@@ -103,7 +103,7 @@ export const FREE_CLOUD_PROVIDERS: readonly FreeCloudProvider[] = [
   },
   {
     id: 'opencode-zen',
-    label: 'OpenCode Zen (free models)',
+    label: 'OpenCode Zen',
     hosts: [],
     needsKey: false,
     mayTrain: true,

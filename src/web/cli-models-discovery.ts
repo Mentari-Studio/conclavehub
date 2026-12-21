@@ -493,6 +493,10 @@ function discoverPiModels(): CliModelsDiscoveryResult {
   };
 }
 
+export function getCachedCliModels(cliId: string): CliModelOption[] | undefined {
+  return discoveryCache.get(cliId.trim().toLowerCase())?.result.models;
+}
+
 /**
  * Discover real models for a given CLI harness ID.
  * Uses a 5-minute in-memory cache unless `refresh` is true.

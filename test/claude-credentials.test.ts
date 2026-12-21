@@ -6,7 +6,12 @@
  * status the caller can act on rather than a throw or a silently empty token.
  */
 import { describe, it, expect } from 'vitest';
-import { parseClaudeCredentials, claudeCredentialsPath } from '../src/claude-credentials.js';
+import {
+  parseClaudeCredentials,
+  claudeCredentialsPath,
+  refreshClaudeOAuthViaCli,
+  resetClaudeRefreshCooldownForTests,
+} from '../src/claude-credentials.js';
 
 const NOW = 1_800_000_000_000;
 
@@ -79,5 +84,69 @@ describe('claudeCredentialsPath', () => {
 
   it('falls back to ~/.claude when unset', () => {
     expect(claudeCredentialsPath({})).toMatch(/\.claude\/\.credentials\.json$/);
+  });
+});
+
+describe('refreshClaudeOAuthViaCli', () => {
+  it('stops after claude auth status when credentials become ok', async () => {
+    resetClaudeRefreshCooldownForTests();
+    const calls: string[][] = [];
+    let checks = 0;
+    const res = await refreshClaudeOAuthViaCli({
+      now: 1_000_000,
+      execFn: async (args) => {
+        calls.push(args);
+      },
+      readCreds: async () => {
+        checks += 1;
+        return checks >= 1 ? { status: 'ok', accessToken: 'sk-ok' } : { status: 'expired' };
+      },
+    });
+    expect(res.status).toBe('ok');
+    expect(calls).toEqual([['auth', 'status']]);
+  });
+
+  it('falls back to minimal headless prompt when auth status keeps token expired', async () => {
+    resetClaudeRefreshCooldownForTests();
+    const calls: string[][] = [];
+    let checks = 0;
+    const res = await refreshClaudeOAuthViaCli({
+      now: 2_000_000,
+      execFn: async (args) => {
+        calls.push(args);
+      },
+      readCreds: async () => {
+        checks += 1;
+        return checks >= 2 ? { status: 'ok', accessToken: 'sk-ok-2' } : { status: 'expired' };
+      },
+    });
+    expect(res.status).toBe('ok');
+    expect(calls).toEqual([
+      ['auth', 'status'],
+      ['-p', '--no-session-persistence', '--max-turns', '1', '--model', 'haiku', 'ok'],
+    ]);
+  });
+
+  it('respects cooldown and shares concurrent in-flight refresh', async () => {
+    resetClaudeRefreshCooldownForTests();
+    let spawns = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const execFn = async () => {
+      spawns += 1;
+      await gate;
+    };
+    const readCreds = async () => ({ status: 'expired' as const });
+
+    const p1 = refreshClaudeOAuthViaCli({ now: 5_000_000, execFn, readCreds });
+    const p2 = refreshClaudeOAuthViaCli({ now: 5_000_000, execFn, readCreds });
+    release();
+    await Promise.all([p1, p2]);
+    expect(spawns).toBe(2);
+
+    await refreshClaudeOAuthViaCli({ now: 5_000_000 + 60_000, execFn, readCreds });
+    expect(spawns).toBe(2);
   });
 });

@@ -48,7 +48,14 @@ import { getStore } from './state-store.js';
 import { getErrorMessage } from './types.js';
 import { DOCUMENT_ATTACHMENT_EXTENSIONS, isSupportedAttachmentExtension } from './attachment-registry.js';
 import { daemonStatus, startDaemon, stopDaemon, type WebLaunchOptions } from './daemon-control.js';
-import { installService, serviceStatus, uninstallService } from './service-installer.js';
+import {
+  installService,
+  performOneStepInstall,
+  performOneStepUninstall,
+  serviceStatus,
+  uninstallService,
+} from './service-installer.js';
+import QRCode from 'qrcode';
 import {
   accountsOn,
   defaultWebHost,
@@ -1341,6 +1348,47 @@ addWebLaunchOptions(
   console.log(
     `  Responding: ${status.responding ? palette.ok(`yes at ${status.url}${version}`) : palette.muted(`no at ${status.url}`)}`
   );
+});
+
+addWebLaunchOptions(
+  program
+    .command('install')
+    .description('Install and start ConclaveHub as a boot service (one-step setup)')
+    .option('--no-service', 'Start as a background daemon without registering a boot service')
+).action(async (options) => {
+  const launch = toWebLaunchOptions(options);
+  const res = await withSpinner('Setting up ConclaveHub...', () =>
+    performOneStepInstall({ ...launch, noService: options.service === false })
+  );
+  for (const w of res.warnings ?? []) console.log(palette.warn(`⚠ ${w}`));
+  if (!res.ok) {
+    console.error(palette.err(`✗ ${res.message}`));
+    process.exit(1);
+  }
+  console.log(palette.ok(`✓ ${res.message}`));
+  console.log(`  Dashboard: ${palette.accent(res.url)}`);
+  try {
+    const qr = await QRCode.toString(res.url, { type: 'terminal', small: true });
+    console.log(qr);
+  } catch {
+    /* terminal QR optional */
+  }
+});
+
+addWebLaunchOptions(
+  program
+    .command('uninstall')
+    .description('Stop ConclaveHub and remove its boot service')
+    .option('--purge', 'Also remove the ~/.conclavehub data directory')
+).action(async (options) => {
+  const launch = toWebLaunchOptions(options);
+  const res = await withSpinner('Uninstalling ConclaveHub...', () =>
+    performOneStepUninstall({ ...launch, purge: Boolean(options.purge) })
+  );
+  for (const msg of res.messages) {
+    console.log(palette.muted(`  • ${msg}`));
+  }
+  console.log(palette.ok('✓ ConclaveHub uninstalled.'));
 });
 
 // ============ Multi-user Commands ============

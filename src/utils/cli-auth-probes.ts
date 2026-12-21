@@ -1,4 +1,7 @@
 import { execFile } from 'node:child_process';
+import fs from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { getClaudeBinaryPath } from './claude-cli-resolver.js';
 import { resolveCodexBinaryPath } from './codex-cli-resolver.js';
@@ -7,7 +10,7 @@ export type CliAuthState = 'signed-in' | 'signed-out' | 'plan-required' | 'unkno
 
 export interface CliAuthStatus {
   state: CliAuthState;
-  access?: 'API key' | 'ChatGPT' | 'Pro' | 'Max' | 'Team' | 'Enterprise';
+  access?: 'API key' | 'ChatGPT' | 'Free' | 'Go' | 'Plus' | 'Pro' | 'Max' | 'Lite' | 'Ultra' | 'Team' | 'Enterprise';
 }
 
 const run = promisify(execFile);
@@ -18,6 +21,37 @@ const claudePlans = new Map<string, CliAuthStatus['access']>([
   ['team', 'Team'],
   ['enterprise', 'Enterprise'],
 ]);
+const codexPlans = new Map<string, CliAuthStatus['access']>([
+  ['free', 'Free'],
+  ['go', 'Go'],
+  ['plus', 'Plus'],
+  ['pro', 'Pro'],
+  ['team', 'Team'],
+  ['enterprise', 'Enterprise'],
+]);
+
+async function readCodexPlan(): Promise<CliAuthStatus['access'] | undefined> {
+  try {
+    const raw = await fs.readFile(join(homedir(), '.codex', 'auth.json'), 'utf8');
+    const auth = JSON.parse(raw) as { tokens?: { id_token?: unknown } } | null;
+    const tok = typeof auth?.tokens?.id_token === 'string' ? auth.tokens.id_token : '';
+    const part = tok.split('.')[1];
+    if (!part) return undefined;
+    const norm = part.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = norm.padEnd(norm.length + ((4 - (norm.length % 4)) % 4), '=');
+    const claims = JSON.parse(Buffer.from(padded, 'base64').toString('utf8')) as Record<string, unknown>;
+    const authClaim = claims['https://api.openai.com/auth'] as Record<string, unknown> | undefined;
+    const rawPlan =
+      typeof authClaim?.chatgpt_plan_type === 'string'
+        ? authClaim.chatgpt_plan_type
+        : typeof claims.chatgpt_plan_type === 'string'
+          ? claims.chatgpt_plan_type
+          : '';
+    return codexPlans.get(rawPlan.trim().toLowerCase());
+  } catch {
+    return undefined;
+  }
+}
 
 async function readStatus(binary: string, args: string[]) {
   try {
@@ -55,14 +89,70 @@ async function codexStatus(): Promise<CliAuthStatus> {
   if (!result) return unknown;
   const output = `${result.stdout}\n${result.stderr}`;
   if (result.code === 1) return /^Not logged in\s*$/im.test(output) ? { state: 'signed-out' } : unknown;
-  if (/^Logged in using ChatGPT\b/im.test(output)) return { state: 'signed-in', access: 'ChatGPT' };
+  if (/^Logged in using ChatGPT\b/im.test(output)) {
+    const plan = await readCodexPlan();
+    return { state: 'signed-in', access: plan ?? 'ChatGPT' };
+  }
   if (/^Logged in using (?:an? )?API key\b/im.test(output)) return { state: 'signed-in', access: 'API key' };
   return /^Logged in\b/im.test(output) ? { state: 'signed-in' } : unknown;
+}
+
+async function antigravityStatus(): Promise<CliAuthStatus> {
+  const home = homedir();
+  for (const name of ['antigravity_state.pbtxt', 'jetski_state.pbtxt']) {
+    try {
+      const st = await fs.stat(join(home, '.gemini', 'antigravity-cli', name));
+      if (st.size > 0) {
+        try {
+          const obRaw = await fs.readFile(join(home, '.gemini', 'antigravity-cli', 'cache', 'onboarding.json'), 'utf8');
+          const ob = JSON.parse(obRaw) as { enterpriseOnboardingComplete?: unknown } | null;
+          if (ob?.enterpriseOnboardingComplete === true) return { state: 'signed-in', access: 'Enterprise' };
+        } catch {
+          /* ignore */
+        }
+        return { state: 'signed-in' };
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  return { state: 'signed-out' };
+}
+
+async function copilotStatus(): Promise<CliAuthStatus> {
+  const home = homedir();
+  try {
+    const raw = await fs.readFile(join(home, '.copilot', 'config.json'), 'utf8');
+    const parsed = JSON.parse(raw.replace(/^\s*\/\/.*$/gm, '')) as {
+      loggedInUsers?: unknown[];
+      lastLoggedInUser?: { login?: unknown };
+    } | null;
+    if (
+      (Array.isArray(parsed?.loggedInUsers) && parsed.loggedInUsers.length > 0) ||
+      (typeof parsed?.lastLoggedInUser?.login === 'string' && parsed.lastLoggedInUser.login.trim().length > 0)
+    ) {
+      return { state: 'signed-in' };
+    }
+  } catch {
+    /* ignore missing/malformed */
+  }
+  try {
+    const yml = await fs.readFile(join(home, '.config', 'gh', 'hosts.yml'), 'utf8');
+    if (/^\s*(?:user|oauth_token):\s*[^\s#]+/m.test(yml)) return { state: 'signed-in' };
+  } catch {
+    /* ignore */
+  }
+  if (process.env.COPILOT_GITHUB_TOKEN?.trim() || process.env.GH_TOKEN?.trim() || process.env.GITHUB_TOKEN?.trim()) {
+    return { state: 'signed-in' };
+  }
+  return { state: 'signed-out' };
 }
 
 const probes = new Map<string, () => Promise<CliAuthStatus>>([
   ['claude', claudeStatus],
   ['codex', codexStatus],
+  ['antigravity', antigravityStatus],
+  ['copilot', copilotStatus],
 ]);
 
 /** Only fixed stock probes may read auth status. Never expose their raw output. */

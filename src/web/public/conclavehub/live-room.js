@@ -173,6 +173,13 @@ export function LiveRoom({
       ? { ok: false, json: { error: 'Some work in this room could not be stopped.' } }
       : { ok: true };
   };
+  if (meeting.state === 'ended')
+    return html`<header class="chat-head">
+        <h2>Live Room</h2>
+        <span class="spacer"></span>
+        <button type="button" class="icon-btn" onClick=${onClose} aria-label="Close Live Room">×</button>
+      </header>
+      <p class="live-room-empty" role="status">Meeting over</p>`;
   return html`<${LiveMeeting}
     room=${{ meeting, workspace, agents, sessions, onAction, onClose, renderThread, threadControls, threadSubtitle }}
     me=${me}

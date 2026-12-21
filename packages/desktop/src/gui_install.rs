@@ -28,7 +28,9 @@
 
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -231,8 +233,10 @@ fn fresh_run_dir(run: Run) -> Result<PathBuf, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(format!("Could not clear {}: {e}", dir.display())),
     }
-    DirBuilder::new()
-        .mode(0o700)
+    let mut dir_builder = DirBuilder::new();
+    #[cfg(unix)]
+    dir_builder.mode(0o700);
+    dir_builder
         .create(&dir)
         .map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
     Ok(dir)
@@ -361,27 +365,38 @@ fn spawn_run(run: Run, args: &[String], env: &[(String, String)]) -> Result<(), 
     if !script.is_file() {
         return Err("The installer is gone from the temporary folder. Try again.".to_string());
     }
-    let output = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .mode(0o600)
+    let mut open_opts = OpenOptions::new();
+    open_opts.create(true).write(true).truncate(true);
+    #[cfg(unix)]
+    open_opts.mode(0o600);
+    let output = open_opts
         .open(dir.join(OUTPUT_FILE))
         .map_err(|e| format!("Could not start the installer: {e}"))?;
     let stderr = output
         .try_clone()
         .map_err(|e| format!("Could not start the installer: {e}"))?;
     CANCELLED.store(false, Ordering::SeqCst);
-    let mut child = Command::new("/bin/bash")
-        .arg(&script)
-        .args(args)
+    #[cfg(unix)]
+    let mut cmd = {
+        let mut c = Command::new("/bin/bash");
+        c.arg(&script).args(args).process_group(0);
+        c
+    };
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut c = Command::new("powershell.exe");
+        c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+            .arg(&script)
+            .args(args);
+        c
+    };
+    let mut child = cmd
         .envs(installer_env())
         .envs(env.iter().map(|(k, v)| (k, v)))
         .current_dir(home())
         .stdin(Stdio::null())
         .stdout(output)
         .stderr(stderr)
-        .process_group(0)
         .spawn()
         .map_err(|e| format!("Could not start the installer: {e}"))?;
     std::thread::spawn(move || {

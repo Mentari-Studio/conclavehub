@@ -41,9 +41,16 @@ import {
   writeDaemonConfig,
   type DaemonId,
 } from '../../agents/daemon-settings.js';
+import {
+  listAnswerRatings,
+  RATING_REASONS,
+  summarizeAnswerRatings,
+  upsertAnswerRating,
+} from '../../agents/answer-ratings.js';
 import { dreamAgent } from '../../agents/memory-dreaming.js';
 import { runCurator } from '../../agents/learning.js';
 import { buildUsageOverview, dismissQuotaAlert, readDismissedQuotaAlerts } from '../../agents/usage-overview.js';
+import type { UsageReading } from '../../agents/usage-monitor.js';
 import { listClis } from '../../config/cli-registry/registry.js';
 import { getLicenseStatus } from '../../config/license.js';
 import { discoverManyCliModels } from '../cli-models-discovery.js';
@@ -134,36 +141,54 @@ export function registerAgentOrgRoutes(
   notifyLead?: (workspaceId: string, leadAgentId: string, prompt: string) => Promise<void>,
   checkChatFailovers?: () => Promise<string[]>
 ): void {
-  const runUsageRefresh = async () => {
+  let refreshInFlight: Promise<UsageReading[]> | null = null;
+  const runUsageRefresh = (force = false): Promise<UsageReading[]> => {
+    if (!monitor) return Promise.resolve([]);
+    if (refreshInFlight) return refreshInFlight;
+    refreshInFlight = (async () => {
+      const startedAt = Date.now();
+      try {
+        const readings = await monitor.refresh(force ? { force: true } : undefined);
+        recordDaemonRun({
+          daemon: 'usageMonitor',
+          at: Date.now(),
+          status: 'success',
+          modelUsed: 'system (quota poll)',
+          summary: `Refreshed ${readings.length} quota source(s): ${readings
+            .map((r) => `${r.source}${r.remainingPct !== undefined ? ` ${Math.round(r.remainingPct)}%` : ''}`)
+            .join(', ')}.`,
+          outputPaths: ['conclavehub.db (quota)'],
+          durationMs: Date.now() - startedAt,
+        });
+        return readings;
+      } catch (err) {
+        recordDaemonRun({
+          daemon: 'usageMonitor',
+          at: Date.now(),
+          status: 'failed',
+          modelUsed: 'system (quota poll)',
+          summary: 'Quota usage refresh failed.',
+          outputPaths: ['conclavehub.db (quota)'],
+          error: err instanceof Error ? err.message : String(err),
+          durationMs: Date.now() - startedAt,
+        });
+        throw err;
+      } finally {
+        refreshInFlight = null;
+      }
+    })();
+    return refreshInFlight;
+  };
+  const ensureUsageReadings = async (force = false, forceProbe = false): Promise<UsageReading[]> => {
     if (!monitor) return [];
-    const startedAt = Date.now();
-    try {
-      const readings = await monitor.refresh();
-      recordDaemonRun({
-        daemon: 'usageMonitor',
-        at: Date.now(),
-        status: 'success',
-        modelUsed: 'system (quota poll)',
-        summary: `Refreshed ${readings.length} quota source(s): ${readings
-          .map((r) => `${r.source}${r.remainingPct !== undefined ? ` ${Math.round(r.remainingPct)}%` : ''}`)
-          .join(', ')}.`,
-        outputPaths: ['conclavehub.db (quota)'],
-        durationMs: Date.now() - startedAt,
-      });
-      return readings;
-    } catch (err) {
-      recordDaemonRun({
-        daemon: 'usageMonitor',
-        at: Date.now(),
-        status: 'failed',
-        modelUsed: 'system (quota poll)',
-        summary: 'Quota usage refresh failed.',
-        outputPaths: ['conclavehub.db (quota)'],
-        error: err instanceof Error ? err.message : String(err),
-        durationMs: Date.now() - startedAt,
-      });
-      throw err;
+    if (!force) {
+      const cached = monitor.list();
+      if (cached.length > 0) return cached;
     }
+    // Run full refresh in background (logs daemon run + streams Phase 2 slow probes via SSE),
+    // while returning Phase 1 fast readings immediately so UI never blocks on tmux PTY probes.
+    void runUsageRefresh(forceProbe).catch(() => {});
+    return monitor.refreshFast(forceProbe ? { force: true } : undefined);
   };
 
   if (!process.env.VITEST) {
@@ -280,7 +305,7 @@ export function registerAgentOrgRoutes(
 
   app.get('/api/agents/usage', async (req, reply) => {
     if (!agentGate(req, reply)) return;
-    return { success: true, data: monitor?.list() ?? [] };
+    return { success: true, data: await ensureUsageReadings(false) };
   });
 
   app.get('/api/agents/usage/overview', async (req, reply) => {
@@ -288,7 +313,7 @@ export function registerAgentOrgRoutes(
     try {
       const q = (req.query ?? {}) as { refresh?: string };
       const refresh = q.refresh === '1' || q.refresh === 'true';
-      const readings = refresh ? ((await monitor?.refresh()) ?? []) : (monitor?.list() ?? []);
+      const readings = await ensureUsageReadings(refresh);
       const clis = listClis();
       const agentCliIds = clis.filter((c) => c.kind === 'agent' && c.enabled !== false).map((c) => c.id as string);
       const modelsByCli = await discoverManyCliModels(agentCliIds, { refresh });
@@ -321,11 +346,67 @@ export function registerAgentOrgRoutes(
     }
   });
 
+  app.get('/api/agents/ratings', async (req, reply) => {
+    if (!agentGate(req, reply)) return;
+    const q = (req.query ?? {}) as { workspaceId?: string; limit?: string };
+    const limit = q.limit ? Math.min(Math.max(Number(q.limit) || 200, 1), 1000) : 500;
+    const ratings = listAnswerRatings({ workspaceId: q.workspaceId, limit });
+    return { success: true, data: { ratings, summary: summarizeAnswerRatings(ratings) } };
+  });
+
+  app.post('/api/agents/ratings', async (req, reply) => {
+    if (!agentGate(req, reply)) return;
+    try {
+      humanOnly(req, 'rates agent answers');
+      const b = z
+        .object({
+          workspaceId: z.string().trim().min(1).max(120),
+          channelId: z.string().trim().min(1).max(120).optional(),
+          messageId: z.string().trim().min(1).max(120).optional(),
+          taskId: z.string().trim().min(1).max(120).optional(),
+          agentId: z.string().trim().min(1).max(80),
+          cli: z.string().max(40).optional(),
+          model: z.string().max(160).optional(),
+          source: z.string().max(160).optional(),
+          complexity: z.enum(['fast', 'standard', 'deep']).optional(),
+          tokens: z.number().int().min(0).optional(),
+          costUsd: z.number().min(0).optional(),
+          latencyMs: z.number().int().min(0).optional(),
+          failovers: z.number().int().min(0).optional(),
+          rating: z.enum(['up', 'down']),
+          reason: z.enum(RATING_REASONS).optional(),
+          note: z.string().max(500).optional(),
+        })
+        .strict()
+        .parse(req.body ?? {});
+      const saved = upsertAnswerRating(b);
+      return { success: true, data: saved };
+    } catch (err) {
+      return agentErrorReply(reply, err);
+    }
+  });
+
+  app.get('/api/agents/ratings/export', async (req, reply) => {
+    if (!agentGate(req, reply)) return;
+    const q = (req.query ?? {}) as { workspaceId?: string };
+    const ratings = listAnswerRatings({ workspaceId: q.workspaceId, limit: 2000 });
+    return {
+      success: true,
+      data: {
+        exportedAt: Date.now(),
+        localOnly: true,
+        summary: summarizeAnswerRatings(ratings),
+        ratings,
+      },
+    };
+  });
+
   app.post('/api/agents/usage/refresh', async (req, reply) => {
     if (!agentGate(req, reply)) return;
     try {
       humanOnly(req, 'refreshes usage');
-      return { success: true, data: (await monitor?.refresh()) ?? [] };
+      const forceProbe = Boolean((req.body as { force?: boolean } | undefined)?.force);
+      return { success: true, data: await ensureUsageReadings(true, forceProbe) };
     } catch (err) {
       return agentErrorReply(reply, err);
     }
@@ -406,7 +487,7 @@ export function registerAgentOrgRoutes(
       const saved = await writeQuota({
         defaultCliChain: nextLeadChain,
         defaultWorkerCliChain: nextWorkerChain,
-        autoAppendFreeFallback: true,
+        autoAppendFreeFallback: false,
       });
       let updatedAgents = 0;
       if (b.applyToAgents) {

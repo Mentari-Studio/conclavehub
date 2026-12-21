@@ -56,6 +56,7 @@ export { registerAgentSessionRoutes } from './agent-session-routes.js';
 export { registerAgentRoutes } from './agent-routes.js';
 export { registerAgentKnowledgeRoutes } from './agent-knowledge-routes.js';
 export { registerAgentOrgRoutes } from './agent-org-routes.js';
+export { registerTraceRoutes } from './trace-routes.js';
 export { registerHostRoutes } from './host-routes.js';
 export { registerAgentSkillRoutes } from './agent-skill-routes.js';
 export { registerAndroidOtaRoutes } from './android-ota-routes.js';

@@ -22,7 +22,8 @@ import {
 import { buildSnapshot } from '../agents/snapshot.js';
 import { skillIndex } from '../agents/skill-store.js';
 import { workerPrompt, type DelegationDeps } from '../agents/delegation.js';
-import { createPickCli, chainOf } from '../agents/auto-router.js';
+import { createPickCli, chainOf, sourceOf } from '../agents/auto-router.js';
+import { defaultHarnessLeases } from '../agents/harness-lease.js';
 import { freeModeApplies, isFreeChoice, isFreeCloudChoice, isPooledFree } from '../agents/free-mode.js';
 import { discoverAvailableFreeChoices } from '../agents/free-model-discovery.js';
 import { sanitizeTextForFreeTier } from '../agents/free-providers.js';
@@ -38,13 +39,15 @@ import {
   type UsageMonitor,
   type UsageReading,
 } from '../agents/usage-monitor.js';
-import { readClaudeOAuthCredentials } from '../claude-credentials.js';
+import { readClaudeOAuthCredentials, refreshClaudeOAuthViaCli } from '../claude-credentials.js';
+import { isAntigravityAvailable } from '../utils/antigravity-cli-resolver.js';
 import { classifyLimit } from '../agents/limit-rules.js';
 import { getDataDir } from '../config/instance.js';
 import { readCustomModelHosts } from '../custom-model-hosts.js';
 import { detectUsageLimitPause } from '../usage-limit-patterns.js';
 import { getLatestPlanUsage, setLatestPlanUsage } from './plan-usage-latest.js';
-import { agentLaunchPayload } from './routes/agent-routes.js';
+import { agentEffortPayload, agentLaunchPayload } from './routes/agent-routes.js';
+import { recordFlightEvent } from '../agents/flight-recorder.js';
 import { SseEvent } from './sse-events.js';
 import { internalHeader } from './conclavehub-auth.js';
 
@@ -115,7 +118,10 @@ export function createConclaveHubRuntime(
   async function pollClaudeOAuthUsage(): Promise<UsageReading | null> {
     if (process.env.VITEST) return null;
     const now = Date.now();
-    const cred = await readClaudeOAuthCredentials(now);
+    let cred = await readClaudeOAuthCredentials(now);
+    if (cred.status === 'expired') {
+      cred = await refreshClaudeOAuthViaCli({ now });
+    }
     if (cred.status === 'missing') return null;
     if (cred.status === 'expired') {
       return {
@@ -185,7 +191,9 @@ export function createConclaveHubRuntime(
       })),
     clisInUse: async () => {
       const [agents, quota] = await Promise.all([listAgents(), readQuota().catch(() => undefined)]);
-      return [...new Set(agents.flatMap((a) => chainOf(a, quota?.defaultCliChain).map((c) => c.cli)))];
+      const inUse = new Set(agents.flatMap((a) => chainOf(a, quota?.defaultCliChain).map((c) => c.cli)));
+      if (isAntigravityAvailable()) inUse.add('antigravity');
+      return [...inUse];
     },
     probeUsageScreen,
     fetch,
@@ -255,30 +263,94 @@ export function createConclaveHubRuntime(
           worktreePath = wt.worktree?.path;
         }
       }
-      const data = await post('/api/quick-start', {
-        agentId: agent.id,
-        mode: choice.cli,
-        ...(task.caseName ? { caseName: task.caseName } : {}),
-        ...(task.worktree ? { worktree: task.id } : {}),
-        sessionName: `${agent.name}: ${task.title}`.slice(0, 128),
-        agentFirstPrompt: firstPrompt,
-        ...(choice.endpoint
-          ? {
-              ...(choice.cli === 'codex' && process.env.CONCLAVEHUB_AGENT_CODEX_SANDBOX !== 'strict'
-                ? { codexConfig: { dangerouslyBypassApprovals: true } }
-                : {}),
-              customModel: {
-                endpointId: choice.endpoint,
-                modelId: choice.model,
-                confirmed: true,
-                confirmedContext: true,
-              },
-            }
-          : agentLaunchPayload(choice.cli, choice.model)),
+      const harnessKey = sourceOf(choice);
+      const lease = defaultHarnessLeases.tryAcquire(harnessKey, agent.id, {
+        agentName: agent.name,
+        taskId: task.id,
       });
-      const sessionId = data.sessionId;
-      if (typeof sessionId !== 'string') throw new Error('quick-start returned no session');
-      return { sessionId, worktreePath };
+      if (!lease.acquired) {
+        throw new Error(`harness ${harnessKey} leased by ${lease.holder?.agentName ?? lease.holder?.holderId}`);
+      }
+      const traceId = task.origin?.thread || task.caseName || task.id;
+      const startedAt = Date.now();
+      const effort = choice.effort ?? agent.preferredEffort;
+      try {
+        const endpointEffort = agentEffortPayload(choice.cli, effort);
+        const codexEndpointCfg =
+          choice.cli === 'codex'
+            ? {
+                ...(endpointEffort.codexConfig as Record<string, unknown> | undefined),
+                ...(process.env.CONCLAVEHUB_AGENT_CODEX_SANDBOX !== 'strict'
+                  ? { dangerouslyBypassApprovals: true }
+                  : {}),
+              }
+            : undefined;
+        const data = await post('/api/quick-start', {
+          agentId: agent.id,
+          mode: choice.cli,
+          ...(task.caseName ? { caseName: task.caseName } : {}),
+          ...(task.worktree ? { worktree: task.id } : {}),
+          sessionName: `${agent.name}: ${task.title}`.slice(0, 128),
+          agentFirstPrompt: firstPrompt,
+          ...(choice.endpoint
+            ? {
+                ...endpointEffort,
+                ...(codexEndpointCfg && Object.keys(codexEndpointCfg).length > 0
+                  ? { codexConfig: codexEndpointCfg }
+                  : {}),
+                customModel: {
+                  endpointId: choice.endpoint,
+                  modelId: choice.model,
+                  confirmed: true,
+                  confirmedContext: true,
+                },
+              }
+            : agentLaunchPayload(choice.cli, choice.model, effort)),
+        });
+        const sessionId = data.sessionId;
+        if (typeof sessionId !== 'string') throw new Error('quick-start returned no session');
+        recordFlightEvent({
+          traceId,
+          phase: 'launch',
+          kind: 'session.start',
+          workspaceId: task.origin?.workspace,
+          threadId: task.origin?.thread,
+          agentId: agent.id,
+          taskId: task.id,
+          sessionId,
+          summary: `Started ${choice.cli}${choice.model ? `/${choice.model}` : ''}${effort ? ` (${effort})` : ''}`,
+          data: {
+            mode: choice.cli,
+            model: choice.model,
+            endpoint: choice.endpoint,
+            effort,
+            worktreePath,
+            durationMs: Date.now() - startedAt,
+          },
+        });
+        return { sessionId, worktreePath };
+      } catch (err) {
+        recordFlightEvent({
+          traceId,
+          phase: 'launch',
+          kind: 'session.start_error',
+          level: 'error',
+          workspaceId: task.origin?.workspace,
+          threadId: task.origin?.thread,
+          agentId: agent.id,
+          taskId: task.id,
+          summary: err instanceof Error ? err.message : String(err),
+          data: {
+            mode: choice.cli,
+            model: choice.model,
+            endpoint: choice.endpoint,
+            effort,
+            durationMs: Date.now() - startedAt,
+          },
+        });
+        defaultHarnessLeases.release(harnessKey, agent.id);
+        throw err;
+      }
     },
     sessionAlive: (id) => {
       if (isMemberSessionId(id)) return memberSessionAlive(id);
@@ -302,6 +374,9 @@ export function createConclaveHubRuntime(
     // Tiered routing: Leads use `defaultCliChain` (flagship first), Workers use `defaultWorkerCliChain`
     // (fast/cheap/free first), and BOTH automatically fall back to discovered $0 free models when paid quota hits 0%
     // unless the workspace is marked `sensitive` or `noFreeCloudTiers`.
+    releaseHarness: (task) => {
+      defaultHarnessLeases.releaseByTask(task.id);
+    },
     pickCli: createPickCli(
       () => monitor.readings(),
       undefined,
@@ -337,6 +412,13 @@ export function createConclaveHubRuntime(
             ...(endpoint ? { endpoint } : {}),
           })),
         };
+      },
+      (c, _task, agent) => {
+        const holder = defaultHarnessLeases.getHolder(sourceOf(c));
+        if (holder && holder.holderId !== agent.id) {
+          return `leased by ${holder.agentName ?? holder.holderId}`;
+        }
+        return undefined;
       }
     ),
     notify: (task, change) => {
@@ -392,6 +474,14 @@ export function createConclaveHubRuntime(
     },
     bench: async (source, until, reason) => {
       await benchSource(source, until, reason);
+      recordFlightEvent({
+        traceId: 'runtime',
+        phase: 'runtime',
+        kind: 'limit.bench',
+        level: 'warn',
+        summary: `Benched ${source}: ${reason}`,
+        data: { source, until, reason },
+      });
       void monitor.refresh().catch(() => {});
     },
     unbench: (keys) => clearBench(keys),

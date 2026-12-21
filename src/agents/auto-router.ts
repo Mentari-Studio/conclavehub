@@ -8,6 +8,7 @@
  */
 import type { AgentProfile } from './agent-store.js';
 import type { CliChoice } from './delegation.js';
+import { recordFlightEvent } from './flight-recorder.js';
 import type { Task } from './task-store.js';
 import { readQuota, sourceBlocked, type UsageReading } from './usage-monitor.js';
 
@@ -49,7 +50,15 @@ export function chainOf(agent: AgentProfile, defaultCliChain?: CliChoice[], opts
   if (agent.cliChain?.length) base = agent.cliChain;
   else if (!opts?.isLead && opts?.defaultWorkerCliChain?.length) base = opts.defaultWorkerCliChain;
   else if (defaultCliChain?.length) base = defaultCliChain;
-  else base = [{ cli: agent.preferredCli, model: agent.preferredModel }];
+  else {
+    base = [
+      {
+        cli: agent.preferredCli,
+        model: agent.preferredModel,
+        ...(agent.preferredEffort ? { effort: agent.preferredEffort } : {}),
+      },
+    ];
+  }
   if (!opts?.freeFallbackTail?.length) return base;
   return dedupeChoices([...base, ...opts.freeFallbackTail]);
 }
@@ -112,7 +121,9 @@ export function createPickCli(
   /** Pooled free entries to rotate (free-mode.ts `isPooledFree`); undefined = keep the chain order. */
   pool?: () => Promise<((c: CliChoice) => boolean) | undefined>,
   /** Role-aware tier & free-fallback resolver (Lead flagship vs Worker fast/free + free tail). */
-  tierContext?: TierContextResolver
+  tierContext?: TierContextResolver,
+  /** Returns a reason string if the harness is currently leased by another agent. */
+  harnessBusy?: (c: CliChoice, task: Task, agent: AgentProfile) => string | undefined
 ) {
   let poolTurn = 0;
   // exhausted: every entry was tried (none waits on a bench, quota or free mode), so holding cannot help.
@@ -124,7 +135,7 @@ export function createPickCli(
     const tier = await tierContext?.(task, agent);
     const turn = poolTurn;
     const freeFallbackTail =
-      quota.autoAppendFreeFallback !== false && tier?.allowFreeFallback && tier.freeChoices.length
+      quota.autoAppendFreeFallback === true && tier?.allowFreeFallback && tier.freeChoices.length
         ? tier.freeChoices
         : undefined;
     const baseChain = chainOf(agent, quota.defaultCliChain, {
@@ -135,6 +146,7 @@ export function createPickCli(
     const rotated = inPool ? rotatePool(baseChain, inPool, turn) : baseChain;
     const complexity = classifyTaskComplexity(task.title, task.brief);
     const chain = orderChainByComplexity(rotated, complexity);
+    const traceId = task.origin?.thread || task.caseName || task.id;
     const why: string[] = [];
     for (const c of chain) {
       const src = sourceOf(c);
@@ -145,16 +157,54 @@ export function createPickCli(
         why.push(`${src}: ${no}`);
         continue;
       }
+      const busy = harnessBusy?.(c, task, agent);
+      if (busy) {
+        why.push(`${src}: ${busy}`);
+        continue;
+      }
       const blocked =
         sourceBlocked(src, readings(), quota, now()) ??
         (key !== src ? sourceBlocked(key, readings(), quota, now()) : undefined);
       if (!blocked) {
         if (inPool?.(c)) poolTurn += 1;
+        recordFlightEvent({
+          traceId,
+          phase: 'routing',
+          kind: 'router.pick',
+          workspaceId: task.origin?.workspace,
+          threadId: task.origin?.thread,
+          agentId: agent.id,
+          taskId: task.id,
+          summary: `${agent.name} -> ${c.cli}${c.model ? `/${c.model}` : ''}${c.effort ? ` (${c.effort})` : ''}`,
+          data: {
+            cli: c.cli,
+            model: c.model,
+            endpoint: c.endpoint,
+            effort: c.effort,
+            complexity,
+            isLead: tier?.isLead,
+            chainLen: chain.length,
+            skipped: why,
+          },
+        });
         return why.length ? { ...c, skipped: why.join('; ').slice(0, 400) } : c;
       }
       why.push(blocked);
     }
+    const holdMsg = !why.length ? 'every CLI in the chain was tried' : `quota: ${why.join('; ')}`.slice(0, 500);
+    recordFlightEvent({
+      traceId,
+      phase: 'routing',
+      kind: 'router.hold',
+      level: 'warn',
+      workspaceId: task.origin?.workspace,
+      threadId: task.origin?.thread,
+      agentId: agent.id,
+      taskId: task.id,
+      summary: holdMsg,
+      data: { complexity, isLead: tier?.isLead, why },
+    });
     if (!why.length) return { hold: 'every CLI in the chain was tried', exhausted: true };
-    return { hold: `quota: ${why.join('; ')}`.slice(0, 500) };
+    return { hold: holdMsg };
   };
 }

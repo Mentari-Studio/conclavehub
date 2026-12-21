@@ -4,10 +4,17 @@
  * Learning, Usage, Computers, Settings, Sessions. Every page reads the existing API (quota floors use
  * GET/PUT /api/agents/quota). Everything an agent or a pane supplied renders as text.
  */
-import { html, useEffect, useLayoutEffect, useState } from './vendor/htm-preact-standalone-3.1.1.js';
+import { html, useEffect, useLayoutEffect, useRef, useState } from './vendor/htm-preact-standalone-3.1.1.js';
 import { ActionDot, actionLabel, taskNeedsAction } from './action-dot.js';
 import { api, errorText } from './api.js';
 import { uiAlert, uiConfirm } from './modal.js';
+import {
+  EffortSlider,
+  HarnessPickerModal,
+  ModelPickerModal,
+  formatSelectionSummary,
+  getEffortLevelsForSelection,
+} from './model-picker.js';
 import {
   ActionStatus,
   actionRequest,
@@ -16,6 +23,8 @@ import {
   LoadStatus,
   PageHead,
   RowMenu,
+  SegmentedUsageBar,
+  segmentsForWindow,
   usePageAction,
 } from './page-controls.js';
 import { BASE, link, markSaved, navigate } from './router.js';
@@ -220,9 +229,47 @@ function ApprovalCard({ a, onDone }) {
   </li>`;
 }
 
+/** Dismissible idle plan quota alert banners (<=3d left, >=40% weekly remaining). */
+function IdleQuotaAlertsBanner({ overview, reloadOverview }) {
+  const [dismissed, setDismissed] = useState(() => new Set());
+  const alerts = (overview?.idleQuotaAlerts ?? []).filter((a) => !dismissed.has(a.id));
+  if (!alerts.length) return null;
+  const dismiss = async (id) => {
+    setDismissed((prev) => new Set([...prev, id]));
+    await api('api/agents/usage/alerts/dismiss', { method: 'POST', body: { id } });
+    reloadOverview?.();
+  };
+  return html`<section class="pg-sec" aria-label="Idle plan quota alerts">
+    <ul class="pg-feed-cards plain">
+      ${alerts.map(
+        (a) =>
+          html`<li key=${a.id} class="pg-box row-head">
+            <span class="badge warn">Idle quota</span>
+            <span class="grow">
+              <strong>${a.message}</strong>
+              <span class="meta">
+                · resets
+                ${new Date(a.resetsAt).toLocaleString([], {
+                  weekday: 'short',
+                  month: 'short',
+                  day: 'numeric',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  ...clockOpts(),
+                })}</span
+              >
+            </span>
+            <button type="button" class="btn small" onClick=${() => dismiss(a.id)}>Dismiss</button>
+          </li>`
+      )}
+    </ul>
+  </section>`;
+}
+
 export function ActivityPage() {
   const [, agents] = useAgents();
   const [appr, reloadAppr] = useApi('api/approvals');
+  const [usageOverview, reloadUsageOverview] = useApi('api/agents/usage/overview');
   const [tasks, reloadTasks] = useApi('api/tasks');
   const [learned] = useApi('api/agents/learned?limit=30');
   const [reminders, reloadReminders] = useApi('api/me/reminders');
@@ -323,6 +370,7 @@ export function ActivityPage() {
     />
     <${DecisionGatesBanner} />
     <${ActiveGoalsPanel} />
+    <${IdleQuotaAlertsBanner} overview=${usageOverview} reloadOverview=${reloadUsageOverview} />
     <h2>
       ${items.length > 0 && html`<${ActionDot} />`} Needs your approval${items.length ? ` · ${items.length}` : ''}
     </h2>
@@ -949,7 +997,9 @@ function NewAgent({ onDone, canCancel = true }) {
   const [zen] = useApi('api/model-endpoints/opencode-zen/models');
   const [tier, setTier] = useState('subscription');
   const action = usePageAction();
-  const list = (Array.isArray(clis) ? clis : []).filter((c) => c.kind === 'agent' && c.installed);
+  const list = (Array.isArray(clis) ? clis : []).filter(
+    (c) => c.kind === 'agent' && c.installed && c.enabled !== false
+  );
   const tiers = tierOptions(list, Array.isArray(endpoints) ? endpoints : [], zen?.models);
   const preferred = list.find((c) => c.id === f.preferredCli)?.id ?? list[0]?.id ?? f.preferredCli;
   const chain = tier === 'subscription' ? [] : tiers[tier].map((item) => item.choice);
@@ -1162,21 +1212,162 @@ function AgentActivityTab({ a }) {
 }
 
 function AgentProfile({ a, onSaved }) {
+  const [clis, reloadClis] = useApi('api/clis?readiness=1');
+  const [endpoints, reloadEndpoints] = useApi('api/model-endpoints');
+  const [overview, reloadOverview] = useApi('api/agents/usage/overview');
+  const [harnessOpen, setHarnessOpen] = useState(false);
+  const [modelOpen, setModelOpen] = useState(false);
+  const lastSyncRef = useRef(0);
+  useEffect(() => {
+    const sync = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - lastSyncRef.current < 15_000) return;
+      lastSyncRef.current = Date.now();
+      void reloadClis();
+      void reloadEndpoints();
+      void reloadOverview();
+    };
+    const onUsageChanged = () => {
+      void reloadClis();
+      void reloadOverview();
+    };
+    window.addEventListener('focus', sync);
+    document.addEventListener('visibilitychange', sync);
+    window.addEventListener('conclavehub:usage-changed', onUsageChanged);
+    return () => {
+      window.removeEventListener('focus', sync);
+      document.removeEventListener('visibilitychange', sync);
+      window.removeEventListener('conclavehub:usage-changed', onUsageChanged);
+    };
+  }, []);
+  const action = usePageAction();
+  const activeChainEndpoint =
+    Array.isArray(a.cliChain) && a.cliChain.length > 0 && a.cliChain[0]?.cli === a.preferredCli
+      ? a.cliChain[0]?.endpoint || ''
+      : '';
+  const effortLevels = getEffortLevelsForSelection(a.preferredCli || 'claude', a.preferredModel || '', overview);
+  const summary = formatSelectionSummary(
+    {
+      cli: a.preferredCli || 'claude',
+      endpoint: activeChainEndpoint,
+      model: a.preferredModel || '',
+      effort: a.preferredEffort || '',
+    },
+    clis,
+    endpoints
+  );
+  const saveQuick = (patch) =>
+    action.run('Saving…', async () => {
+      await actionRequest(`api/agents/${enc(a.id)}`, { method: 'PATCH', body: patch }, 'Check this agent and retry.');
+      await onSaved();
+      return 'Saved.';
+    });
   return html`<div class="pg-grid-2 fill-last">
-      <section class="pg-box">
+      <section class="pg-box stack">
         <dl class="facts">
           <dt>Role</dt>
           <dd>${a.role || '—'}</dd>
-          <dt>AI Engine</dt>
-          <dd>${a.preferredCli}${a.preferredModel ? ` · ${a.preferredModel}` : ''}</dd>
+          <dt>Harness</dt>
+          <dd>
+            <button
+              type="button"
+              class="engine-pick-card"
+              disabled=${!!action.busy}
+              onClick=${() => setHarnessOpen(true)}
+            >
+              <span class="engine-pick-main">
+                <span class="engine-pick-kicker">Harness</span>
+                <strong>${summary.cliLabel}</strong>
+              </span>
+              <span class="badge">Change</span>
+            </button>
+          </dd>
+          <dt>Model</dt>
+          <dd>
+            <button
+              type="button"
+              class="engine-pick-card"
+              disabled=${!!action.busy}
+              onClick=${() => setModelOpen(true)}
+            >
+              <span class="engine-pick-main">
+                <span class="engine-pick-kicker">${summary.sourceLabel}</span>
+                <strong>${summary.modelLabel}</strong>
+              </span>
+              <span class="badge">Change</span>
+            </button>
+          </dd>
+          <dt>Thinking</dt>
+          <dd>
+            <${EffortSlider}
+              levels=${effortLevels}
+              value=${a.preferredEffort || ''}
+              disabled=${!!action.busy}
+              ariaLabel="Thinking effort"
+              onChange=${(lvl) => void saveQuick({ preferredEffort: lvl || undefined })}
+            />
+          </dd>
           <dt>Computer</dt>
           <dd>${!a.host || a.host === 'local' ? 'This computer' : a.host}</dd>
           <dt>Tier</dt>
           <dd>${a.tier || '—'}</dd>
         </dl>
+        <${ActionStatus} action=${action} />
       </section>
       <${AssistantSwitch} a=${a} onSaved=${onSaved} />
     </div>
+    <${HarnessPickerModal}
+      open=${harnessOpen}
+      onClose=${() => setHarnessOpen(false)}
+      title=${`Harness for ${a.name}`}
+      selectedCli=${a.preferredCli || 'claude'}
+      clis=${clis}
+      onSelect=${(nextCli) => {
+        const keepProvider = activeChainEndpoint && nextCli.supportsCustomEndpoint !== false;
+        const nextModel = keepProvider ? a.preferredModel || '' : '';
+        const nextLevels = getEffortLevelsForSelection(nextCli.id, nextModel, overview);
+        const keepEffort = a.preferredEffort && nextLevels.includes(a.preferredEffort) ? a.preferredEffort : undefined;
+        void saveQuick({
+          preferredCli: nextCli.id,
+          preferredEffort: keepEffort,
+          ...(keepProvider ? {} : { preferredModel: undefined }),
+        });
+      }}
+    />
+    <${ModelPickerModal}
+      open=${modelOpen}
+      onClose=${() => setModelOpen(false)}
+      showEffort=${false}
+      title=${`Model for ${a.name}`}
+      cli=${a.preferredCli || 'claude'}
+      selectedEndpoint=${activeChainEndpoint}
+      selectedModel=${a.preferredModel || ''}
+      selectedEffort=${a.preferredEffort || ''}
+      clis=${clis}
+      endpoints=${endpoints}
+      onSelect=${({ endpoint, model }) => {
+        const nextLevels = getEffortLevelsForSelection(a.preferredCli || 'claude', model || '', overview);
+        const keepEffort = a.preferredEffort && nextLevels.includes(a.preferredEffort) ? a.preferredEffort : undefined;
+        void saveQuick({
+          preferredCli: a.preferredCli || 'claude',
+          preferredModel: model || undefined,
+          preferredEffort: keepEffort,
+          ...(endpoint
+            ? {
+                cliChain: [
+                  {
+                    cli: a.preferredCli || 'claude',
+                    endpoint,
+                    ...(model ? { model } : {}),
+                    ...(keepEffort ? { effort: keepEffort } : {}),
+                  },
+                ],
+              }
+            : activeChainEndpoint
+              ? { cliChain: [] }
+              : {}),
+        });
+      }}
+    />
     <${RolePack} a=${a} onSaved=${onSaved} />`;
 }
 
@@ -1295,15 +1486,6 @@ function RolePack({ a, onSaved }) {
   </section>`;
 }
 
-function engineValue(c) {
-  return c.endpoint ? `ep:${c.endpoint}` : `cli:${c.cli}`;
-}
-
-function parseEngineValue(val) {
-  if (val.startsWith('ep:')) return { cli: 'opencode', endpoint: val.slice(3) };
-  return { cli: val.slice(4) };
-}
-
 function cleanChainEntries(items) {
   return items
     .filter((c) => c && c.cli)
@@ -1311,267 +1493,276 @@ function cleanChainEntries(items) {
       cli: String(c.cli).trim(),
       ...(c.endpoint ? { endpoint: String(c.endpoint).trim() } : {}),
       ...(c.model && String(c.model).trim() ? { model: String(c.model).trim() } : {}),
+      ...(c.effort && String(c.effort).trim() ? { effort: String(c.effort).trim() } : {}),
     }))
     .slice(0, 12);
-}
-
-const CUSTOM_MODEL_SENTINEL = '__custom__';
-
-// Module-level cache of real harness-discovered models (`cliId -> CliModelsDiscoveryResult`)
-const cliModelsCache = new Map();
-
-function groupModelOptions(models) {
-  const groups = new Map();
-  for (const m of models) {
-    const key = m.group || '';
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(m);
-  }
-  return [...groups.entries()];
-}
-
-function modelsForEntry(entry, epList, discoveredMap) {
-  const seen = new Set();
-  const out = [];
-  const push = (id, label, group) => {
-    const v = String(id || '').trim();
-    if (!v || seen.has(v)) return;
-    seen.add(v);
-    out.push({ id: v, label: label || v, ...(group ? { group } : {}) });
-  };
-  if (entry.endpoint) {
-    const ep = epList.find((x) => x.id === entry.endpoint);
-    for (const m of ep?.models ?? []) push(m, m, ep?.label || ep?.id);
-    return { models: out, loading: false, source: 'endpoint', note: undefined };
-  }
-  const info = discoveredMap[entry.cli];
-  if (!info) {
-    return { models: [], loading: true, source: 'loading', note: undefined };
-  }
-  for (const m of info.models ?? []) push(m.id, m.label, m.group);
-  if (entry.cli === 'opencode') {
-    for (const ep of epList) {
-      for (const m of ep.models ?? []) push(m, m, ep.label || ep.id);
-    }
-  }
-  return { models: out, loading: false, source: info.source, note: info.note };
 }
 
 function FallbackChainEditor({ chain, onChange, clis, endpoints, disabled, hideAddButton = false }) {
   const cliList = (Array.isArray(clis) ? clis : []).filter((c) => c.kind === 'agent');
   const epList = Array.isArray(endpoints) ? endpoints : [];
-  const [customRows, setCustomRows] = useState({});
-  const [refreshingModels, setRefreshingModels] = useState(false);
-  const [discoveredMap, setDiscoveredMap] = useState(() => Object.fromEntries(cliModelsCache.entries()));
-
-  const neededCliIds = [...new Set(chain.filter((c) => c && c.cli && !c.endpoint).map((c) => c.cli))].sort();
-  const neededKey = neededCliIds.join(',');
-
-  const fetchHarnessModels = async (ids, forceRefresh = false) => {
-    const missing = forceRefresh ? ids : ids.filter((id) => !cliModelsCache.has(id));
-    if (!missing.length) return;
-    if (forceRefresh) setRefreshingModels(true);
-    try {
-      const q = `ids=${encodeURIComponent(missing.join(','))}${forceRefresh ? '&refresh=1' : ''}`;
-      const r = await api(`api/clis/models?${q}`);
-      const payload = r.ok ? (r.json?.data ?? r.json) : null;
-      if (payload && typeof payload === 'object') {
-        for (const [k, v] of Object.entries(payload)) {
-          cliModelsCache.set(k, v);
-        }
-        setDiscoveredMap(Object.fromEntries(cliModelsCache.entries()));
-      }
-    } finally {
-      if (forceRefresh) setRefreshingModels(false);
-    }
-  };
-
+  const [overview, reloadOverview] = useApi('api/agents/usage/overview');
   useEffect(() => {
-    if (!neededCliIds.length) return;
-    void fetchHarnessModels(neededCliIds, false);
-  }, [neededKey]);
+    const onUsageChanged = () => {
+      void reloadOverview();
+    };
+    window.addEventListener('conclavehub:usage-changed', onUsageChanged);
+    return () => window.removeEventListener('conclavehub:usage-changed', onUsageChanged);
+  }, []);
+  const [dragIdx, setDragIdx] = useState(-1);
+  const [overIdx, setOverIdx] = useState(-1);
+  const [picker, setPicker] = useState(null);
+  const listRef = useRef(null);
+  const dragRef = useRef({ active: false, from: -1, over: -1 });
 
-  const cliOptions = cliList.length
-    ? cliList
-    : [
-        { id: 'claude', name: 'Claude Code', installed: true },
-        { id: 'antigravity', name: 'Antigravity', installed: true },
-        { id: 'codex', name: 'Codex', installed: true },
-        { id: 'gemini', name: 'Gemini CLI', installed: true },
-        { id: 'opencode', name: 'OpenCode', installed: true },
-        { id: 'copilot', name: 'GitHub Copilot', installed: false },
-      ];
-
-  const move = (idx, dir) => {
+  const reorder = (from, to) => {
+    if (from < 0 || to < 0 || from === to || from >= chain.length || to >= chain.length) return;
     const next = [...chain];
-    const target = idx + dir;
-    if (target < 0 || target >= next.length) return;
-    [next[idx], next[target]] = [next[target], next[idx]];
-    setCustomRows({});
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved);
     onChange(next);
   };
 
-  const update = (idx, patch) => {
-    const next = chain.map((c, i) => (i === idx ? { ...c, ...patch } : c));
-    onChange(next);
-  };
+  const move = (idx, dir) => reorder(idx, idx + dir);
 
   const remove = (idx) => {
-    setCustomRows({});
     onChange(chain.filter((_, i) => i !== idx));
   };
 
-  const addNext = () => {
-    if (chain.length >= 12) return;
-    const used = new Set(chain.map((c) => engineValue(c)));
-    const nextCli =
-      cliOptions.find((c) => c.installed && !used.has(`cli:${c.id}`)) ??
-      cliOptions.find((c) => !used.has(`cli:${c.id}`));
-    if (nextCli) {
-      onChange([...chain, { cli: nextCli.id }]);
-      return;
-    }
-    const nextEp = epList.find((e) => !used.has(`ep:${e.id}`));
-    if (nextEp) {
-      onChange([...chain, { cli: 'opencode', endpoint: nextEp.id, model: nextEp.models?.[0] || '' }]);
-      return;
-    }
-    onChange([...chain, { cli: cliOptions[0]?.id || 'claude' }]);
-  };
+  const editingItem = picker?.mode === 'edit' ? chain[picker.idx] : null;
+  const defaultAddCli =
+    cliList.find((c) => c.installed && c.enabled !== false)?.id ||
+    cliList.find((c) => c.enabled !== false)?.id ||
+    'claude';
 
   return html`<div class="stack">
-    <ol class="chain-list">
-      ${chain.map((c, i) => {
-        const val = engineValue(c);
-        const { models, loading, note } = modelsForEntry(c, epList, discoveredMap);
-        const grouped = groupModelOptions(models);
-        const curModel = (c.model || '').trim();
-        const isKnown = !curModel || loading || models.some((m) => m.id === curModel);
-        const useCustom = Boolean(customRows[i]) || (!loading && !isKnown);
-        const selectVal = useCustom ? CUSTOM_MODEL_SENTINEL : curModel;
+    ${chain.length === 0
+      ? html`<p class="meta">No priority steps yet. Add a harness or model provider below.</p>`
+      : html`<ol class="chain-list" ref=${listRef}>
+          ${chain.map((c, i) => {
+            const summary = formatSelectionSummary(c, cliList, epList);
+            const dropDir =
+              overIdx === i && dragIdx >= 0 && dragIdx !== i
+                ? dragIdx > i
+                  ? ' is-drag-over-top'
+                  : ' is-drag-over-bottom'
+                : '';
+            const rowCls = 'chain-row' + (dragIdx === i ? ' is-dragging' : '') + dropDir;
 
-        return html`<li key=${`${i}-${val}`} class="chain-row">
-          <span
-            class=${'chain-step-num' + (i === 0 ? ' primary' : '')}
-            title=${i === 0 ? 'Primary engine' : `Fallback #${i}`}
-          >
-            #${i + 1}
-          </span>
-          <select
-            aria-label=${`Priority #${i + 1} engine`}
-            disabled=${disabled}
-            value=${val}
-            onChange=${(e) => {
-              const parsed = parseEngineValue(e.currentTarget.value);
-              const ep = parsed.endpoint ? epList.find((x) => x.id === parsed.endpoint) : null;
-              setCustomRows((prev) => ({ ...prev, [i]: false }));
-              update(i, { cli: parsed.cli, endpoint: parsed.endpoint, model: ep?.models?.[0] || '' });
-            }}
-          >
-            <optgroup label="Coding CLIs">
-              ${cliOptions.map(
-                (x) =>
-                  html`<option key=${'cli:' + x.id} value=${'cli:' + x.id}>
-                    ${x.name ?? x.label ?? x.id}${x.installed === false ? ' (not installed)' : ''}
-                  </option>`
-              )}
-              ${!c.endpoint &&
-              !cliOptions.some((x) => x.id === c.cli) &&
-              html`<option value=${'cli:' + c.cli}>${c.cli}</option>`}
-            </optgroup>
-            ${epList.length > 0 &&
-            html`<optgroup label="Model Providers (via OpenCode)">
-              ${epList.map(
-                (ep) => html`<option key=${'ep:' + ep.id} value=${'ep:' + ep.id}>${ep.label || ep.id}</option>`
-              )}
-            </optgroup>`}
-          </select>
-          <div class="chain-row-model">
-            <select
-              aria-label=${`Priority #${i + 1} model`}
-              title=${note || undefined}
-              disabled=${disabled}
-              value=${selectVal}
-              onChange=${(e) => {
-                const picked = e.currentTarget.value;
-                if (picked === CUSTOM_MODEL_SENTINEL) {
-                  setCustomRows((prev) => ({ ...prev, [i]: true }));
-                } else {
-                  setCustomRows((prev) => ({ ...prev, [i]: false }));
-                  update(i, { model: picked });
-                }
-              }}
-            >
-              <option value="">${loading ? 'Loading models from harness…' : 'Default (CLI setting)'}</option>
-              ${grouped.map(([grp, items]) =>
-                grp
-                  ? html`<optgroup key=${grp} label=${grp}>
-                      ${items.map((m) => html`<option key=${m.id} value=${m.id}>${m.label}</option>`)}
-                    </optgroup>`
-                  : items.map((m) => html`<option key=${m.id} value=${m.id}>${m.label}</option>`)
-              )}
-              ${curModel && loading && html`<option value=${curModel}>${curModel}</option>`}
-              <option value=${CUSTOM_MODEL_SENTINEL}>Custom model…</option>
-            </select>
-            ${useCustom &&
-            html`<input
-              aria-label=${`Priority #${i + 1} custom model ID`}
-              placeholder="Enter custom model ID…"
-              disabled=${disabled}
-              value=${c.model || ''}
-              onInput=${(e) => update(i, { model: e.currentTarget.value })}
-            />`}
-          </div>
-          <div class="chain-row-btns">
-            <button
-              type="button"
-              class="btn small"
-              disabled=${disabled || i === 0}
-              title="Move up"
-              aria-label=${`Move priority #${i + 1} up`}
-              onClick=${() => move(i, -1)}
-            >
-              ↑
-            </button>
-            <button
-              type="button"
-              class="btn small"
-              disabled=${disabled || i === chain.length - 1}
-              title="Move down"
-              aria-label=${`Move priority #${i + 1} down`}
-              onClick=${() => move(i, 1)}
-            >
-              ↓
-            </button>
-            <button
-              type="button"
-              class="btn small"
-              disabled=${disabled || chain.length <= 1}
-              title="Remove step"
-              aria-label=${`Remove priority #${i + 1}`}
-              onClick=${() => remove(i)}
-            >
-              ×
-            </button>
-          </div>
-        </li>`;
-      })}
-    </ol>
+            const finishDrag = (e) => {
+              if (!dragRef.current.active) return;
+              if (e?.currentTarget?.hasPointerCapture?.(e.pointerId)) {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              }
+              const { from, over } = dragRef.current;
+              dragRef.current = { active: false, from: -1, over: -1 };
+              setDragIdx(-1);
+              setOverIdx(-1);
+              reorder(from, over);
+            };
+
+            return html`<li key=${`${i}-${c.cli}-${c.endpoint || ''}-${c.model || ''}`} data-idx=${i} class=${rowCls}>
+              <div class="chain-row-lead">
+                <button
+                  type="button"
+                  class="chain-drag-handle"
+                  disabled=${disabled}
+                  aria-label=${`Drag priority #${i + 1} to reorder`}
+                  title="Drag to reorder"
+                  onPointerDown=${(e) => {
+                    if (disabled || (e.pointerType === 'mouse' && e.button !== 0)) return;
+                    e.preventDefault();
+                    e.currentTarget.setPointerCapture?.(e.pointerId);
+                    dragRef.current = { active: true, from: i, over: i };
+                    setDragIdx(i);
+                    setOverIdx(i);
+                  }}
+                  onPointerMove=${(e) => {
+                    if (!dragRef.current.active) return;
+                    const rows = [...(listRef.current?.querySelectorAll('.chain-row[data-idx]') ?? [])];
+                    if (!rows.length) return;
+                    let nextIdx = rows.length - 1;
+                    for (let rIdx = 0; rIdx < rows.length; rIdx++) {
+                      const rect = rows[rIdx].getBoundingClientRect();
+                      if (e.clientY < rect.top + rect.height / 2) {
+                        nextIdx = rIdx;
+                        break;
+                      }
+                    }
+                    if (nextIdx !== dragRef.current.over) {
+                      dragRef.current.over = nextIdx;
+                      setOverIdx(nextIdx);
+                    }
+                  }}
+                  onPointerUp=${finishDrag}
+                  onPointerCancel=${() => {
+                    dragRef.current = { active: false, from: -1, over: -1 };
+                    setDragIdx(-1);
+                    setOverIdx(-1);
+                  }}
+                >
+                  <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" style="pointer-events:none">
+                    <circle cx="5.5" cy="3.5" r="1.2" fill="currentColor" />
+                    <circle cx="10.5" cy="3.5" r="1.2" fill="currentColor" />
+                    <circle cx="5.5" cy="8" r="1.2" fill="currentColor" />
+                    <circle cx="10.5" cy="8" r="1.2" fill="currentColor" />
+                    <circle cx="5.5" cy="12.5" r="1.2" fill="currentColor" />
+                    <circle cx="10.5" cy="12.5" r="1.2" fill="currentColor" />
+                  </svg>
+                </button>
+                <span
+                  class=${'chain-step-num' + (i === 0 ? ' primary' : '')}
+                  title=${i === 0 ? 'Primary choice' : `Fallback #${i}`}
+                >
+                  #${i + 1}
+                </span>
+              </div>
+              <button
+                type="button"
+                class="chain-pick-card is-harness"
+                disabled=${disabled}
+                onClick=${() => setPicker({ kind: 'harness', mode: 'edit', idx: i })}
+              >
+                <span class="chain-pick-kicker">Harness</span>
+                <strong class="chain-pick-val">${summary.cliLabel}</strong>
+              </button>
+              <button
+                type="button"
+                class="chain-pick-card is-model"
+                disabled=${disabled}
+                onClick=${() => setPicker({ kind: 'model', mode: 'edit', idx: i })}
+              >
+                <span class="chain-pick-kicker">${summary.sourceLabel}</span>
+                <strong class="chain-pick-val">${summary.modelLabel}</strong>
+              </button>
+              <${EffortSlider}
+                compact=${true}
+                levels=${getEffortLevelsForSelection(c.cli, c.model, overview)}
+                value=${c.effort || ''}
+                disabled=${disabled}
+                ariaLabel=${`Effort for priority #${i + 1}`}
+                onChange=${(nextEffort) =>
+                  onChange(
+                    chain.map((item, idx) => {
+                      if (idx !== i) return item;
+                      const { effort: _drop, ...rest } = item;
+                      return nextEffort ? { ...rest, effort: nextEffort } : rest;
+                    })
+                  )}
+              />
+              <div class="chain-row-btns">
+                <button
+                  type="button"
+                  class="btn small"
+                  disabled=${disabled || i === 0}
+                  title="Move up"
+                  aria-label=${`Move priority #${i + 1} up`}
+                  onClick=${() => move(i, -1)}
+                >
+                  ↑
+                </button>
+                <button
+                  type="button"
+                  class="btn small"
+                  disabled=${disabled || i === chain.length - 1}
+                  title="Move down"
+                  aria-label=${`Move priority #${i + 1} down`}
+                  onClick=${() => move(i, 1)}
+                >
+                  ↓
+                </button>
+                <button
+                  type="button"
+                  class="btn small"
+                  disabled=${disabled}
+                  title="Remove step"
+                  aria-label=${`Remove priority #${i + 1}`}
+                  onClick=${() => remove(i)}
+                >
+                  ×
+                </button>
+              </div>
+            </li>`;
+          })}
+        </ol>`}
     ${!hideAddButton &&
     html`<div class="pg-actions">
-      <button type="button" class="btn small" disabled=${disabled || chain.length >= 12} onClick=${addNext}>
-        + Add fallback engine
-      </button>
-      ${neededCliIds.length > 0 &&
-      html`<button
+      <button
         type="button"
-        class="btn small"
-        disabled=${disabled || refreshingModels}
-        onClick=${() => void fetchHarnessModels(neededCliIds, true)}
+        class="btn small primary"
+        disabled=${disabled || chain.length >= 12}
+        onClick=${() => setPicker({ kind: 'harness', mode: 'add' })}
       >
-        ${refreshingModels ? 'Refreshing models…' : 'Refresh harness models'}
-      </button>`}
+        + Add priority step
+      </button>
     </div>`}
+    <${HarnessPickerModal}
+      open=${picker?.kind === 'harness'}
+      closeOnSelect=${picker?.mode !== 'add'}
+      onClose=${() => setPicker(null)}
+      title=${picker?.mode === 'edit' ? `Harness for priority #${(picker?.idx ?? 0) + 1}` : 'Step 1: Choose harness'}
+      selectedCli=${editingItem?.cli || defaultAddCli}
+      clis=${clis}
+      onSelect=${(nextCli) => {
+        if (picker?.mode === 'edit') {
+          onChange(
+            chain.map((item, idx) => {
+              if (idx !== picker.idx) return item;
+              const keepProvider = Boolean(item.endpoint) && nextCli.supportsCustomEndpoint !== false;
+              const nextModel = keepProvider ? item.model || '' : '';
+              const nextLevels = getEffortLevelsForSelection(nextCli.id, nextModel, overview);
+              const keepEffort = item.effort && nextLevels.includes(item.effort) ? item.effort : '';
+              return {
+                cli: nextCli.id,
+                ...(keepProvider ? { endpoint: item.endpoint, ...(item.model ? { model: item.model } : {}) } : {}),
+                ...(keepEffort ? { effort: keepEffort } : {}),
+              };
+            })
+          );
+          setPicker(null);
+        } else {
+          setPicker({ kind: 'model', mode: 'add', cli: nextCli.id });
+        }
+      }}
+    />
+    <${ModelPickerModal}
+      open=${picker?.kind === 'model'}
+      onClose=${() => setPicker(null)}
+      showEffort=${false}
+      title=${picker?.mode === 'edit' ? `Model for priority #${(picker?.idx ?? 0) + 1}` : 'Step 2: Choose model'}
+      cli=${picker?.mode === 'add' ? picker.cli : editingItem?.cli || defaultAddCli}
+      selectedEndpoint=${editingItem?.endpoint || ''}
+      selectedModel=${editingItem?.model || ''}
+      selectedEffort=${editingItem?.effort || ''}
+      clis=${clis}
+      endpoints=${endpoints}
+      onSelect=${({ endpoint, model }) => {
+        if (picker?.mode === 'edit') {
+          onChange(
+            chain.map((item, idx) => {
+              if (idx !== picker.idx) return item;
+              const nextLevels = getEffortLevelsForSelection(item.cli, model || '', overview);
+              const keepEffort = item.effort && nextLevels.includes(item.effort) ? item.effort : '';
+              return {
+                cli: item.cli,
+                ...(endpoint ? { endpoint } : {}),
+                ...(model ? { model } : {}),
+                ...(keepEffort ? { effort: keepEffort } : {}),
+              };
+            })
+          );
+        } else if (picker?.mode === 'add' && chain.length < 12) {
+          onChange([
+            ...chain,
+            {
+              cli: picker.cli,
+              ...(endpoint ? { endpoint } : {}),
+              ...(model ? { model } : {}),
+            },
+          ]);
+        }
+      }}
+    />
   </div>`;
 }
 
@@ -1579,7 +1770,7 @@ function FallbackChainEditor({ chain, onChange, clis, endpoints, disabled, hideA
 function CliChain({ a, onSaved }) {
   const [usage] = useApi('api/agents/usage');
   const [quota] = useApi('api/agents/quota');
-  const [clis] = useApi('api/clis');
+  const [clis] = useApi('api/clis?readiness=1');
   const [endpoints] = useApi('api/model-endpoints');
   const action = usePageAction();
 
@@ -3092,38 +3283,40 @@ function QuotaFloors({ usage }) {
 /** Global fallback priority chain: #1 -> #2 -> #3 whenever usage runs dry. */
 function GlobalPriorityCard({ agents }) {
   const [quota, reloadQuota] = useApi('api/agents/quota');
-  const [clis] = useApi('api/clis');
-  const [endpoints] = useApi('api/model-endpoints');
+  const [clis, reloadClis] = useApi('api/clis?readiness=1');
+  const [endpoints, reloadEndpoints] = useApi('api/model-endpoints');
   const [freeData, reloadFree] = useApi('api/agents/free-models');
+  const lastSyncRef = useRef(0);
+  useEffect(() => {
+    const sync = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - lastSyncRef.current < 15_000) return;
+      lastSyncRef.current = Date.now();
+      void reloadClis();
+      void reloadEndpoints();
+    };
+    const onUsageChanged = () => {
+      void reloadClis();
+      void reloadQuota();
+    };
+    window.addEventListener('focus', sync);
+    document.addEventListener('visibilitychange', sync);
+    window.addEventListener('conclavehub:usage-changed', onUsageChanged);
+    return () => {
+      window.removeEventListener('focus', sync);
+      document.removeEventListener('visibilitychange', sync);
+      window.removeEventListener('conclavehub:usage-changed', onUsageChanged);
+    };
+  }, []);
   const action = usePageAction();
+  const [activeTier, setActiveTier] = useState('lead');
   const [leadDraft, setLeadDraft] = useState(null);
   const [workerDraft, setWorkerDraft] = useState(null);
-  const [autoFreeDraft, setAutoFreeDraft] = useState(null);
 
   const savedLead = Array.isArray(quota?.defaultCliChain) ? quota.defaultCliChain : [];
   const savedWorker = Array.isArray(quota?.defaultWorkerCliChain) ? quota.defaultWorkerCliChain : [];
-  const savedAutoFree = quota?.autoAppendFreeFallback !== false;
   const freeModels = Array.isArray(freeData?.models) ? freeData.models : [];
-  const installed = (Array.isArray(clis) ? clis : []).filter((c) => c.kind === 'agent' && c.installed);
-  const currentLead =
-    leadDraft ??
-    (savedLead.length
-      ? savedLead
-      : installed.length
-        ? installed.slice(0, 3).map((c) => ({ cli: c.id }))
-        : [{ cli: 'claude' }]);
-  const currentWorker =
-    workerDraft ??
-    (savedWorker.length
-      ? savedWorker
-      : freeModels.length
-        ? freeModels.slice(0, 4).map(({ cli, model, endpoint }) => ({
-            cli,
-            ...(model ? { model } : {}),
-            ...(endpoint ? { endpoint } : {}),
-          }))
-        : currentLead);
-  const currentAutoFree = autoFreeDraft ?? savedAutoFree;
+  const currentLead = leadDraft ?? savedLead;
+  const currentWorker = workerDraft ?? savedWorker;
 
   const saveGlobal = () => {
     const cleanedLead = cleanChainEntries(currentLead);
@@ -3136,14 +3329,13 @@ function GlobalPriorityCard({ agents }) {
           body: {
             defaultCliChain: cleanedLead,
             defaultWorkerCliChain: cleanedWorker,
-            autoAppendFreeFallback: currentAutoFree,
+            autoAppendFreeFallback: false,
           },
         },
         'Could not save fallback priorities.'
       );
       setLeadDraft(null);
       setWorkerDraft(null);
-      setAutoFreeDraft(null);
       await reloadQuota();
       return `Saved Lead (${cleanedLead.length}) and Worker (${cleanedWorker.length}) priorities.`;
     });
@@ -3166,7 +3358,6 @@ function GlobalPriorityCard({ agents }) {
         );
         setLeadDraft(null);
         setWorkerDraft(null);
-        setAutoFreeDraft(null);
         await Promise.all([reloadQuota(), reloadFree()]);
         const count = res?.discovered?.length ?? 0;
         return applyToAgents
@@ -3190,58 +3381,82 @@ function GlobalPriorityCard({ agents }) {
     </div>
 
     <div class="stack">
-      <div class="pg-card stack">
-        <div class="pg-row-between">
-          <strong>Lead / Architect Priority</strong>
-          <span class="badge">High-end first</span>
+      <div class="prio-toolbar">
+        <div class="prio-tier-tabs" role="tablist" aria-label="Fallback priority role">
+          <button
+            type="button"
+            role="tab"
+            aria-selected=${activeTier === 'lead'}
+            class=${activeTier === 'lead' ? 'prio-tier-tab active' : 'prio-tier-tab'}
+            onClick=${() => setActiveTier('lead')}
+          >
+            <span>Lead / Architect</span>
+            <span class="prio-tier-count">${currentLead.length}</span>
+            ${leadDraft !== null &&
+            html`<span class="prio-tier-dot" title="Unsaved changes" aria-hidden="true"></span>`}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected=${activeTier === 'worker'}
+            class=${activeTier === 'worker' ? 'prio-tier-tab active' : 'prio-tier-tab'}
+            onClick=${() => setActiveTier('worker')}
+          >
+            <span>Worker / Subagent</span>
+            <span class="prio-tier-count">${currentWorker.length}</span>
+            ${workerDraft !== null &&
+            html`<span class="prio-tier-dot" title="Unsaved changes" aria-hidden="true"></span>`}
+          </button>
         </div>
-        <p class="meta">
-          Used by Workspace Leads (e.g. Mira). Falls back down the chain and into $0 free models if paid quota hits 0%.
-        </p>
-        <${FallbackChainEditor}
-          chain=${currentLead}
-          onChange=${setLeadDraft}
-          clis=${clis}
-          endpoints=${endpoints}
-          disabled=${!!action.busy}
-        />
+
+        <div class="prio-toolbar-actions">
+          <button type="button" class="btn small" disabled=${!!action.busy} onClick=${() => populateFree(false)}>
+            Populate free models
+          </button>
+          ${agents.length > 0 &&
+          html`<button type="button" class="btn small" disabled=${!!action.busy} onClick=${() => populateFree(true)}>
+            Apply tiered defaults to ${agents.length} agents
+          </button>`}
+        </div>
       </div>
 
-      <div class="pg-card stack">
-        <div class="pg-row-between">
-          <strong>Worker / Subagent Priority</strong>
-          <span class="badge">Fast & $0 free first</span>
-        </div>
-        <p class="meta">
-          Used by teammates (Arun, Lena, Nova, Theo). Rotates across free models automatically to avoid rate limits.
-        </p>
-        <${FallbackChainEditor}
-          chain=${currentWorker}
-          onChange=${setWorkerDraft}
-          clis=${clis}
-          endpoints=${endpoints}
-          disabled=${!!action.busy}
-        />
-      </div>
+      ${activeTier === 'lead'
+        ? html`<div class="pg-card stack" role="tabpanel">
+            <div class="pg-row-between">
+              <strong>Lead / Architect Priority</strong>
+              <span class="badge">High-end first</span>
+            </div>
+            <p class="meta">
+              Used by Workspace Leads (e.g. Mira). Falls back down the chain and into $0 free models if paid quota hits
+              0%.
+            </p>
+            <${FallbackChainEditor}
+              key="lead"
+              chain=${currentLead}
+              onChange=${setLeadDraft}
+              clis=${clis}
+              endpoints=${endpoints}
+              disabled=${!!action.busy}
+            />
+          </div>`
+        : html`<div class="pg-card stack" role="tabpanel">
+            <div class="pg-row-between">
+              <strong>Worker / Subagent Priority</strong>
+              <span class="badge">Fast & $0 free first</span>
+            </div>
+            <p class="meta">
+              Used by teammates (Arun, Lena, Nova, Theo). Rotates across free models automatically to avoid rate limits.
+            </p>
+            <${FallbackChainEditor}
+              key="worker"
+              chain=${currentWorker}
+              onChange=${setWorkerDraft}
+              clis=${clis}
+              endpoints=${endpoints}
+              disabled=${!!action.busy}
+            />
+          </div>`}
     </div>
-
-    <label class="pg-check-chip" style="align-self:flex-start">
-      <input
-        type="checkbox"
-        checked=${currentAutoFree}
-        disabled=${!!action.busy}
-        onChange=${(e) => setAutoFreeDraft(e.currentTarget.checked)}
-      />
-      <span>
-        Auto-append discovered $0 free models as universal fallback tail
-        ${freeModels.length > 0
-          ? ` (${freeModels
-              .slice(0, 3)
-              .map((m) => m.model || m.cli)
-              .join(', ')}${freeModels.length > 3 ? ` +${freeModels.length - 3} more` : ''})`
-          : ''}
-      </span>
-    </label>
 
     <div class="pg-actions">
       <button
@@ -3252,42 +3467,120 @@ function GlobalPriorityCard({ agents }) {
       >
         ${action.busy || 'Save priorities'}
       </button>
-      <button type="button" class="btn small" disabled=${!!action.busy} onClick=${() => populateFree(false)}>
-        Populate free models
-      </button>
-      ${agents.length > 0 &&
-      html`<button type="button" class="btn small" disabled=${!!action.busy} onClick=${() => populateFree(true)}>
-        Apply tiered defaults to ${agents.length} agents
-      </button>`}
     </div>
     <${ActionStatus} action=${action} />
   </section>`;
 }
 
+/** Format large token counts concisely in K / M / B so bar rows stay compact. */
+function fmtCompactTokens(n) {
+  const v = Number(n) || 0;
+  if (v >= 1_000_000_000) return `${(v / 1_000_000_000).toFixed(1).replace(/\.0$/, '')}B`;
+  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (v >= 1_000) return `${(v / 1_000).toFixed(v >= 100_000 ? 0 : 1).replace(/\.0$/, '')}K`;
+  return String(Math.round(v));
+}
+
 /** One coding agent's plan: shows individual 5-hour, weekly, monthly & model-group windows when available. */
+function cleanProviderLabel(label) {
+  return String(label || '')
+    .replace('OpenRouter (free models)', 'OpenRouter Free')
+    .replace('OpenCode Zen (free models)', 'OpenCode Zen');
+}
+
 function LimitCard({ u }) {
+  const label = cleanProviderLabel(u.label);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, []);
+  const benched = u.benchedUntil && u.benchedUntil > now;
   if (u.tier === 'local') {
     const up = u.remainingPct > 0;
     return html`<li class="pg-card pg-limit">
       <div class="pg-limit-top">
-        <strong class="grow">${u.label}</strong
-        ><span class=${'pg-state ' + (up ? 'up' : 'down')}>${up ? 'Running' : 'Not reachable'}</span>
+        <strong class="grow">${label}</strong>
+        <span class="badge">Local</span>
+        <span class=${'pg-state ' + (up ? 'up' : 'down')}>${up ? 'Running' : 'Not reachable'}</span>
       </div>
-      <span class="meta">On this computer, no plan limit.${up ? '' : ` Start the model server to use it.`}</span>
+      <span class="meta">On this computer, no plan limit.${up ? '' : ' Start the model server to use it.'}</span>
+    </li>`;
+  }
+  const fmtReset = (ts) => {
+    if (!ts) return '';
+    const diff = ts - now;
+    let rel = '';
+    if (diff > 60_000) {
+      const mins = Math.floor(diff / 60_000);
+      const days = Math.floor(mins / 1440);
+      const hrs = Math.floor((mins % 1440) / 60);
+      rel = days > 0 ? (hrs > 0 ? `${days}d ${hrs}h` : `${days}d`) : hrs > 0 ? `${hrs}h ${mins % 60}m` : `${mins}m`;
+    } else if (diff > 1000) {
+      rel = `${Math.ceil(diff / 1000)}s`;
+    }
+    const local = new Date(ts).toLocaleString([], {
+      weekday: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      ...clockOpts(),
+    });
+    return rel ? `resets in ${rel} (${local})` : `resets ${local}`;
+  };
+  if (u.tier === 'api' || u.tier === 'free') {
+    const up = u.remainingPct === undefined ? true : u.remainingPct > 0;
+    const badgeLabel = u.tier === 'free' ? 'Free API' : 'API';
+    const windows = Array.isArray(u.windows) && u.windows.length > 0 ? u.windows : null;
+    const noQuotaApi = !windows && (u.source === 'gemini' || u.source === 'nvidia');
+    const pct = noQuotaApi || u.remainingPct === undefined ? null : Math.round(u.remainingPct);
+    const noteText =
+      noQuotaApi && up
+        ? 'Quota not exposed by API — auto-rotates on 429'
+        : u.note || (pct !== null ? `${pct}% remaining` : 'Configured');
+    return html`<li class="pg-card pg-limit stack">
+      <div class="pg-limit-top">
+        <strong class="grow">${label}</strong>
+        <span class="badge">${badgeLabel}</span>
+        ${benched && html`<span class="badge warn">Benched</span>`}
+        <span class=${'pg-state ' + (up && !benched ? 'up' : 'down')}>
+          ${benched ? 'Benched' : up ? 'Ready' : 'Limit / Offline'}
+        </span>
+        ${pct !== null && html`<span class="pg-big">${pct}%</span>`}
+      </div>
+      ${windows
+        ? html`<div class="limit-windows">
+            ${windows.map((w) => {
+              const wp = Math.round(w.remainingPct);
+              const barCls = wp < 15 ? 'low' : wp < 35 ? 'warn' : '';
+              return html`<div key=${w.id} class="limit-win-row">
+                <div class="limit-win-head">
+                  <span class="limit-win-label"><span>${w.label}</span></span>
+                  <span class="mono">
+                    <strong>${wp}%</strong> left${w.resetsAt ? ` · ${fmtReset(w.resetsAt)}` : ''}
+                  </span>
+                </div>
+                <${SegmentedUsageBar} pct=${wp} segments=${segmentsForWindow(w)} />
+              </div>`;
+            })}
+          </div>`
+        : pct !== null &&
+          html`<div class="limit-win-bar" aria-hidden="true">
+            <span
+              class=${pct < 15 ? 'low' : pct < 35 ? 'warn' : ''}
+              style=${{ width: `${Math.max(0, Math.min(100, pct))}%` }}
+            ></span>
+          </div>`}
+      <span class="meta">${noteText}</span>
     </li>`;
   }
   const pct = u.remainingPct === undefined ? null : Math.round(u.remainingPct);
-  const benched = u.benchedUntil && u.benchedUntil > Date.now();
   const windows = Array.isArray(u.windows) && u.windows.length > 0 ? u.windows : null;
-  const fmtReset = (ts) =>
-    ts
-      ? `resets ${new Date(ts).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit', ...clockOpts() })}`
-      : '';
   return html`<li class="pg-card pg-limit stack">
     <div class="pg-limit-top">
       <strong class="grow">${u.label}</strong>
+      ${u.probing && html`<span class="badge">Checking…</span>`}
       ${benched && html`<span class="badge warn">Benched</span>`}
-      <span class="pg-big">${pct === null ? '—' : `${pct}%`}</span>
+      ${!(u.probing && pct === null) && html`<span class="pg-big">${pct === null ? '—' : `${pct}%`}</span>`}
     </div>
     ${windows
       ? html`<div class="limit-windows">
@@ -3304,20 +3597,23 @@ function LimitCard({ u }) {
                   <strong>${wp}%</strong> left${w.resetsAt ? ` · ${fmtReset(w.resetsAt)}` : ''}
                 </span>
               </div>
-              <div class="limit-win-bar" aria-hidden="true">
-                <span class=${barCls} style=${{ width: `${Math.max(0, Math.min(100, wp))}%` }}></span>
-              </div>
+              <${SegmentedUsageBar} pct=${wp} segments=${segmentsForWindow(w)} />
             </div>`;
           })}
         </div>`
-      : html`<span class="pg-meter wide" aria-hidden="true"
-            ><span style=${{ width: (pct ?? 0) + '%' }} class=${pct !== null && pct < 20 ? 'low' : ''}></span
-          ></span>
-          <span class="meta"
-            >${pct === null ? 'No reading' : `${pct}% left`}${u.resetsAt ? ` · ${fmtReset(u.resetsAt)}` : ''}${u.note
-              ? ` · ${u.note}`
-              : ''}</span
-          >`}
+      : u.probing && pct === null
+        ? html`<div class="stack" aria-busy="true">
+            <span class="skeleton-line w-60"></span>
+            <span class="skeleton-line w-90"></span>
+          </div>`
+        : html`<span class="pg-meter wide" aria-hidden="true"
+              ><span style=${{ width: (pct ?? 0) + '%' }} class=${pct !== null && pct < 20 ? 'low' : ''}></span
+            ></span>
+            <span class="meta"
+              >${pct === null ? 'No reading' : `${pct}% left`}${u.resetsAt ? ` · ${fmtReset(u.resetsAt)}` : ''}${u.note
+                ? ` · ${u.note}`
+                : ''}</span
+            >`}
     ${windows && u.note && html`<span class="meta">${u.note}</span>`}
   </li>`;
 }
@@ -3325,41 +3621,168 @@ function LimitCard({ u }) {
 export function UsagePage() {
   const [agents, , , agentsRaw] = useAgents();
   const [usage, reload] = useApi('api/agents/usage');
+  const [overview, reloadOverview] = useApi('api/agents/usage/overview');
+  const [ratingsData, reloadRatings] = useApi('api/agents/ratings');
   const [credits, reloadCredits] = useApi('api/credits/balance');
   const [tasks] = useApi('api/tasks');
   const [tok, setTok] = useState(null);
+  const [updatedAt, setUpdatedAt] = useState(null);
+  const [now, setNow] = useState(() => Date.now());
+  const lastSyncRef = useRef(0);
+  useEffect(() => {
+    if (usage && !updatedAt) setUpdatedAt(Date.now());
+  }, [usage]);
+  useEffect(() => {
+    if (!updatedAt) return;
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), 10_000);
+    return () => clearInterval(t);
+  }, [updatedAt]);
   useEffect(() => {
     if (agentsRaw === null) return;
     if (!agents.length) return setTok([]);
     Promise.all(agents.map((a) => api(`api/agents/${enc(a.id)}/insights`).then((r) => [a, data(r)]))).then(setTok);
   }, [agentsRaw, agents.length]);
+  useEffect(() => {
+    const syncLive = async (force = false) => {
+      if (document.visibilityState !== 'visible') return;
+      if (!force && Date.now() - lastSyncRef.current < 15_000) return;
+      lastSyncRef.current = Date.now();
+      await api('api/agents/usage/refresh', { method: 'POST', body: {} }).catch(() => null);
+      await Promise.all([reload(), reloadOverview(), reloadCredits()]);
+      setUpdatedAt(Date.now());
+      window.dispatchEvent(new Event('conclavehub:usage-changed'));
+    };
+    const onFocus = () => void syncLive(false);
+    const offSse = subscribe('agent:usage', () => {
+      void Promise.all([reload(), reloadOverview()]);
+      setUpdatedAt(Date.now());
+    });
+    const t = setInterval(() => void syncLive(true), 60_000);
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    return () => {
+      clearInterval(t);
+      offSse();
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    };
+  }, []);
   const action = usePageAction();
   const refresh = () =>
     action.run('Reading…', async () => {
-      await actionRequest('api/agents/usage/refresh', { method: 'POST', body: {} }, 'Select Read again to retry.');
+      lastSyncRef.current = Date.now();
+      await actionRequest(
+        'api/agents/usage/refresh',
+        { method: 'POST', body: { force: true } },
+        'Select Read again to retry.'
+      );
       await reloadCredits();
+      await reloadOverview();
+      await reloadRatings();
       if (!(await reload())) throw new Error('Could not read plan limits. Select Read again to retry.');
+      setUpdatedAt(Date.now());
+      window.dispatchEvent(new Event('conclavehub:usage-changed'));
       return 'Plan limits refreshed.';
     });
   const max = Math.max(1, ...(tok ?? []).map(([, v]) => v?.weekTokens ?? 0));
   const reroutes = (Array.isArray(tasks) ? tasks : []).filter((t) => /reroute/i.test(t.reason ?? '')).slice(0, 15);
+  const harnessSubs = Array.isArray(usage) ? usage.filter((u) => u.tier === 'subscription') : [];
+  const modelProviders = Array.isArray(usage) ? usage.filter((u) => u.tier !== 'subscription') : [];
+  const formatAgo = (ts) => {
+    if (!ts) return '';
+    const diffSec = Math.max(0, Math.floor((now - ts) / 1000));
+    if (diffSec < 5) return 'just now';
+    if (diffSec < 60) return `${diffSec}s ago`;
+    if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+    if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+    return `${Math.floor(diffSec / 86400)}d ago`;
+  };
+  const updatedText = updatedAt ? formatAgo(updatedAt) : '';
+  const exactUpdated = updatedAt ? new Date(updatedAt).toLocaleTimeString() : '';
   return html`<main class="page wide">
     <${PageHead}
       title="Usage"
-      lead="Plan limits per coding agent, tokens per agent. When one drops below its floor, new work moves to the next in the agent's chain."
+      lead="Harness subscriptions (5h/weekly CLI limits) and Model Providers (API keys, free cloud tiers, and local servers)."
     >
-      <button class="btn" disabled=${!!action.busy} onClick=${refresh}>${action.busy || 'Read again'}</button>
+      <div class="refresh-row">
+        ${updatedText &&
+        html`<span class="meta refresh-updated" title=${exactUpdated}>Last updated ${updatedText}</span>`}
+        <button
+          type="button"
+          class=${'btn refresh-btn' + (action.busy ? ' is-spinning' : '')}
+          disabled=${!!action.busy}
+          onClick=${refresh}
+        >
+          <svg
+            viewBox="0 0 24 24"
+            width="14"
+            height="14"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            aria-hidden="true"
+          >
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" stroke-linecap="round" />
+            <path d="M21 3v6h-6" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span>${action.busy || 'Refresh'}</span>
+        </button>
+      </div>
     <//>
     <${ActionStatus} action=${action} />
+    <${IdleQuotaAlertsBanner} overview=${overview} reloadOverview=${reloadOverview} />
     <section class="pg-sec" aria-labelledby="us-lim">
-      <h2 id="us-lim">Plan limits (5-hour, weekly & model windows)</h2>
+      <h2 id="us-lim">Harness Subscriptions (Coding CLIs)</h2>
       <${LoadStatus} value=${usage} />
+      ${usage === null &&
+      html`<div class="pg-grid-2 fill-last" aria-busy="true" aria-label="Loading usage">
+        ${[0, 1, 2, 3].map(
+          (i) =>
+            html`<div key=${i} class="skeleton-card">
+              <div class="skeleton-row">
+                <span class="skeleton-line w-60"></span>
+                <span class="skeleton-pill"></span>
+              </div>
+              <span class="skeleton-line w-40"></span>
+              <span class="skeleton-line w-90"></span>
+            </div>`
+        )}
+      </div>`}
       ${Array.isArray(usage) &&
-      (usage.length
+      (harnessSubs.length
         ? html`<ul class="pg-grid-2 fill-last plain">
-            ${usage.map((u) => html`<${LimitCard} key=${u.source} u=${u} />`)}
+            ${harnessSubs.map((u) => html`<${LimitCard} key=${u.source} u=${u} />`)}
           </ul>`
-        : html`<p class="pg-none">No plan readings yet. Click Read again after signing in to a coding CLI.</p>`)}
+        : html`<p class="pg-none">
+            No subscription CLI readings yet. Sign in to a coding CLI in
+            <a href=${BASE + 'settings?tab=Coding+CLIs'} onClick=${link('/settings?tab=Coding+CLIs')}>
+              Settings → Coding CLIs</a
+            >
+            and click Read again.
+          </p>`)}
+    </section>
+    <section class="pg-sec" aria-labelledby="us-prov">
+      <div class="row-head">
+        <h2 id="us-prov">Model Providers (API & Local)</h2>
+        <span class="spacer"></span>
+        <a
+          class="btn small"
+          href=${BASE + 'settings?tab=Model+Providers'}
+          onClick=${link('/settings?tab=Model+Providers')}
+        >
+          Manage Model Providers
+        </a>
+      </div>
+      ${Array.isArray(usage) &&
+      (modelProviders.length
+        ? html`<ul class="pg-grid-2 fill-last plain">
+            ${modelProviders.map((u) => html`<${LimitCard} key=${u.source} u=${u} />`)}
+          </ul>`
+        : html`<p class="pg-none">
+            No API or local Model Providers configured yet. Add OpenRouter, NVIDIA, Groq, Ollama, or custom API keys in
+            Settings → Model Providers.
+          </p>`)}
     </section>
     <${GlobalPriorityCard} agents=${agents} />
     <div class="pg-cols">
@@ -3376,13 +3799,13 @@ export function UsagePage() {
                   return html`<div
                     key=${a.id}
                     class="pg-bar-row"
-                    title=${`${n.toLocaleString()} total since the start`}
+                    title=${`${w.toLocaleString()} this week · ${n.toLocaleString()} total`}
                   >
                     <span>${a.name}</span>
                     <span class="pg-meter wide" aria-hidden="true"
                       ><span style=${{ width: (w / max) * 100 + '%' }}></span
                     ></span>
-                    <span class="meta">${w.toLocaleString()}</span>
+                    <span class="meta">${fmtCompactTokens(w)}</span>
                   </div>`;
                 })}
                 <p class="meta">Claude sessions only: other coding agents keep no dated usage.</p>
@@ -3436,6 +3859,59 @@ export function UsagePage() {
       </section>`}
       <${QuotaFloors} usage=${Array.isArray(usage) ? usage : []} />
     </div>
+    <section class="pg-sec" aria-labelledby="us-qual">
+      <div class="row-head">
+        <h2 id="us-qual">Answer Quality (Local R&D)</h2>
+        <span class="spacer"></span>
+        ${ratingsData?.summary?.totalRated > 0 &&
+        html`<button
+          type="button"
+          class="btn small"
+          onClick=${async () => {
+            const r = await api('api/agents/ratings/export');
+            const payload = data(r);
+            if (!payload) return;
+            const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `conclavehub-ratings-${new Date().toISOString().slice(0, 10)}.json`;
+            a.click();
+            URL.revokeObjectURL(url);
+          }}
+        >
+          Export JSON
+        </button>`}
+      </div>
+      ${!ratingsData?.summary?.totalRated
+        ? html`<p class="pg-none">
+            No answer ratings yet. Click 👍 or 👎 on any agent reply in chat — stored locally only.
+          </p>`
+        : html`<div class="pg-box stack">
+            <div class="row-head">
+              <span class="pg-big">${ratingsData.summary.upRatePct}% 👍</span>
+              <span class="meta">
+                ${ratingsData.summary.up} up · ${ratingsData.summary.down} down
+                ${ratingsData.summary.costPerUpUsd !== null
+                  ? ` · $${ratingsData.summary.costPerUpUsd.toFixed(4)} / 👍`
+                  : ''}
+              </span>
+            </div>
+            ${ratingsData.summary.byModel.length > 0 &&
+            html`<div class="pg-bars">
+              ${ratingsData.summary.byModel.map(
+                (m) =>
+                  html`<div key=${m.key} class="pg-bar-row">
+                    <span>${m.key}</span>
+                    <span class="pg-meter wide" aria-hidden="true"
+                      ><span style=${{ width: m.upRatePct + '%' }}></span
+                    ></span>
+                    <span class="meta">${m.upRatePct}% (${m.up}/${m.total})</span>
+                  </div>`
+              )}
+            </div>`}
+          </div>`}
+    </section>
   </main>`;
 }
 
@@ -3797,7 +4273,7 @@ export function ComputersPage() {
   const ws = Array.isArray(wss) ? wss : [];
   const live = Array.isArray(sessions) ? sessions.filter((x) => x.pid).length : 0;
   const installedClis = (Array.isArray(clis) ? clis : [])
-    .filter((c) => c.kind === 'agent' && c.installed)
+    .filter((c) => c.kind === 'agent' && c.installed && c.enabled !== false)
     .map((c) => c.id);
   const localCases = Array.from(
     new Set(
@@ -5239,8 +5715,10 @@ const SETTINGS_TAB_ALIASES = {
 };
 
 const SETTINGS_LEADS = {
-  'Coding CLIs': 'Install and check sign-in status for coding CLI tools on this computer.',
-  'Model Providers': 'Optional API keys, ConclaveHub Credits, free cloud tiers, embeddings, and local model hardware.',
+  'Coding CLIs':
+    'Harnesses (CLI runners) installed on this computer — checks whether each CLI binary is installed. Manage subscriptions & API keys in Model Providers.',
+  'Model Providers':
+    'CLI subscriptions, direct API keys (Anthropic, OpenAI, ConclaveHub Credits), free cloud APIs, and local model servers.',
   'MCP & IDEs': 'Connect remote MCP tool servers, sync across installed CLIs, and link external IDEs.',
   Automations: 'Recurring cron jobs, proactive heartbeat checks, PA briefs, and lifecycle hooks.',
   Channels: 'Two-way messaging bridges for Telegram, Discord, Slack, WhatsApp, Matrix, and webhooks.',
@@ -5647,6 +6125,7 @@ export const NAV = [
     'M5 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4M19 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4M19 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4M7 10l10-4M7 11l10 7',
   ],
   ['/usage', 'Usage', 'M4 20V10M10 20V4M16 20v-7M22 20H2'],
+  ['/traces', 'Traces', 'M3 12h4l3-8 4 16 3-8h4'],
   ['/computers', 'Computers', 'M3 4h18v12H3zM8 20h8M12 16v4'],
   [
     '/settings',

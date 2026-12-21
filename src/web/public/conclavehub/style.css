@@ -3106,6 +3106,154 @@ button.file-card {
   font-size: 20px;
   font-weight: 400;
 }
+.team-ws-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+  margin-bottom: 8px;
+}
+.team-ws-wrap {
+  position: relative;
+}
+.team-folder-btn {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  padding: 4px;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.14);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition: background-color 0.15s;
+}
+.team-folder-btn:hover,
+.team-folder-btn.on {
+  background: rgba(255, 255, 255, 0.24);
+}
+.team-folder-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 14px);
+  grid-template-rows: repeat(2, 14px);
+  gap: 3px;
+}
+.ws-logo-mini {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  font-size: 8px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.24);
+  color: var(--ui-white);
+}
+.ws-logo-mini svg {
+  width: 10px;
+  height: 10px;
+}
+.ws-logo-mini img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.team-ws-pop {
+  position: fixed;
+  right: auto;
+  width: 260px;
+  max-height: min(460px, 78vh);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--ui-shadow-pop);
+  z-index: 60;
+}
+.team-ws-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.team-ws-search {
+  width: 100%;
+  height: var(--ui-control-h-sm);
+  padding: 0 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-2);
+  color: var(--ui-text);
+  font: inherit;
+  font-size: 13px;
+}
+.team-ws-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  max-height: 300px;
+}
+.team-ws-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: var(--ui-radius-md);
+  color: var(--ui-text);
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 500;
+}
+.team-ws-item:hover {
+  background: var(--ui-surface-2);
+}
+.team-ws-item.on {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  font-weight: 600;
+}
+.team-ws-item .ws-logo-side {
+  flex: none;
+  background: var(--ui-surface-3);
+  color: var(--ui-text);
+  border-radius: 6px;
+}
+.team-ws-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.team-ws-unread {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--ui-accent);
+  flex: none;
+}
+.team-ws-plus {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--ui-radius-md);
+  border: 1px solid var(--ui-border);
+  display: grid;
+  place-items: center;
+  font-size: 16px;
+  line-height: 1;
+}
+.team-ws-foot {
+  border-top: 1px solid var(--ui-border);
+  padding-top: 8px;
+}
 
 /* Channel sidebar: categories in small capitals, 32px rows, a 4px accent bar on the open channel. */
 .chat-side {
@@ -10522,7 +10670,7 @@ a.chat-path:hover .chat-path-name {
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--sp-3);
 }
 .engine-list li {
@@ -10534,9 +10682,6 @@ a.chat-path:hover .chat-path-name {
   border: 1px solid var(--border);
   border-radius: var(--card-radius);
   background: var(--surface);
-}
-.engine-list > :last-child:nth-child(odd) {
-  grid-column: 1 / -1;
 }
 .engine-list .name {
   font-weight: 600;
@@ -10562,7 +10707,12 @@ a.chat-path:hover .chat-path-name {
   user-select: all;
   font-size: 12px;
 }
-@media (max-width: 768px) {
+@media (max-width: 960px) {
+  .engine-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 640px) {
   .engine-list {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -15791,4 +15941,199 @@ dialog.task-brief {
     align-items: flex-start;
     gap: 3px;
   }
+}
+
+/* GlobalHeader Usage ring + popover */
+.usage-ring-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+}
+.usage-ring-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+.usage-ring {
+  display: block;
+}
+.usage-ring-track {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.28);
+  stroke-width: 3;
+}
+.usage-ring-arc {
+  fill: none;
+  stroke: var(--ui-white);
+  stroke-width: 3;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.25s ease;
+}
+.usage-ring-btn.tone-ok .usage-ring-arc {
+  stroke: var(--ui-dark-ok);
+}
+.usage-ring-btn.tone-warn .usage-ring-arc {
+  stroke: var(--ui-warn);
+}
+.usage-ring-btn.tone-low .usage-ring-arc {
+  stroke: var(--ui-dark-bad);
+}
+.usage-pop {
+  display: flex;
+  flex-direction: column;
+  width: min(320px, calc(100vw - 24px));
+  padding: 0;
+  overflow: hidden;
+  color: var(--ui-text);
+}
+.usage-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--ui-border);
+  background: var(--ui-surface);
+}
+.usage-pop-head strong {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ui-text);
+}
+.usage-pop-refresh {
+  width: 28px;
+  height: 28px;
+  color: var(--ui-muted);
+}
+.usage-pop-refresh:hover {
+  color: var(--ui-text);
+}
+@keyframes usage-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.usage-pop-refresh.spinning svg {
+  animation: usage-spin 0.8s linear infinite;
+}
+.usage-pop-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 10px 12px;
+  max-height: min(340px, 55vh);
+  overflow-y: auto;
+}
+.usage-pop-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.usage-pop-kicker {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ui-muted);
+}
+.usage-pop-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 9px;
+  border-radius: var(--ui-radius-md);
+  border: 1px solid var(--ui-border);
+  background: var(--ui-surface-2);
+}
+.usage-pop-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.usage-pop-name {
+  font-weight: 600;
+  color: var(--ui-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.usage-pop-pct {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ui-text);
+  white-space: nowrap;
+}
+.usage-pop-bar {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--ui-border);
+  overflow: hidden;
+}
+.usage-pop-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--ui-accent);
+  border-radius: 999px;
+}
+.usage-pop-bar > span.warn {
+  background: var(--ui-warn);
+}
+.usage-pop-bar > span.low {
+  background: var(--ui-error);
+}
+.usage-pop-reset {
+  font-size: 11px;
+  color: var(--ui-muted);
+  white-space: nowrap;
+}
+.usage-pop-win-row {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) 34px;
+  align-items: center;
+  gap: 6px;
+}
+.usage-pop-win-row.is-single {
+  grid-template-columns: minmax(0, 1fr) 34px;
+}
+.usage-pop-win-tag {
+  font-size: 10.5px;
+  color: var(--ui-muted);
+  font-weight: 600;
+}
+.usage-pop-win-pct {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ui-text);
+  text-align: right;
+}
+.usage-pop-empty {
+  margin: 4px 0;
+}
+.usage-pop-foot {
+  border-top: 1px solid var(--ui-border);
+  background: var(--ui-surface);
+  padding: 6px;
+}
+.usage-pop-more {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--ui-radius-md);
+  color: var(--ui-text);
+  text-decoration: none;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.usage-pop-more:hover {
+  background: var(--ui-surface-2);
+  color: var(--ui-accent);
+}
+.usage-pop-arrow {
+  margin-left: auto;
+  color: var(--ui-muted);
 }

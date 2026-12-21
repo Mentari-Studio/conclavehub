@@ -124,3 +124,63 @@ export async function readClaudeOAuthCredentials(now: number = Date.now()): Prom
 
   return fileResult ?? { status: 'missing' };
 }
+
+const DEFAULT_REFRESH_COOLDOWN_MS = 10 * 60_000;
+let inFlightRefresh: Promise<ClaudeOAuthCredentials> | null = null;
+let lastRefreshAttemptAt = -Infinity;
+
+export function resetClaudeRefreshCooldownForTests(): void {
+  inFlightRefresh = null;
+  lastRefreshAttemptAt = -Infinity;
+}
+
+export interface RefreshClaudeOAuthOptions {
+  now?: number;
+  cooldownMs?: number;
+  execFn?: (args: string[], timeoutMs: number) => Promise<void>;
+  readCreds?: (now: number) => Promise<ClaudeOAuthCredentials>;
+}
+
+function defaultExecClaude(args: string[], timeoutMs: number): Promise<void> {
+  return new Promise((resolve) => {
+    execFile('claude', args, { timeout: timeoutMs, encoding: 'utf-8' }, () => resolve());
+  });
+}
+
+/**
+ * Spawns `claude` itself so Claude Code rotates and writes its own OAuth token
+ * without ConclaveHub racing refresh-token rotation. Single-flight + 10-minute cooldown.
+ */
+export function refreshClaudeOAuthViaCli(opts: RefreshClaudeOAuthOptions = {}): Promise<ClaudeOAuthCredentials> {
+  const now = opts.now ?? Date.now();
+  const cooldownMs = opts.cooldownMs ?? DEFAULT_REFRESH_COOLDOWN_MS;
+  const readCreds = opts.readCreds ?? readClaudeOAuthCredentials;
+
+  if (inFlightRefresh) return inFlightRefresh;
+
+  if (process.env.VITEST && !opts.execFn) {
+    return readCreds(now);
+  }
+
+  if (now - lastRefreshAttemptAt < cooldownMs) {
+    return readCreds(now);
+  }
+
+  const execFn = opts.execFn ?? defaultExecClaude;
+  lastRefreshAttemptAt = now;
+
+  inFlightRefresh = (async () => {
+    await execFn(['auth', 'status'], 5_000).catch(() => {});
+    const afterStatus = await readCreds(Date.now());
+    if (afterStatus.status === 'ok') return afterStatus;
+
+    await execFn(['-p', '--no-session-persistence', '--max-turns', '1', '--model', 'haiku', 'ok'], 15_000).catch(
+      () => {}
+    );
+    return readCreds(Date.now());
+  })().finally(() => {
+    inFlightRefresh = null;
+  });
+
+  return inFlightRefresh;
+}

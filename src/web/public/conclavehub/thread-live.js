@@ -64,9 +64,10 @@ export function threadSummaries(tasks, waiting = new Set(), byChannel = false) {
       put(t.to, state, t.title);
     }
     const open = list.filter((t) => OPEN.has(t.state)).length;
+    const live = open > 0 || list.some((t) => t.state === 'review');
     for (const t of list) {
       if (t.from === 'human' || agents.has(t.from)) continue;
-      agents.set(t.from, { id: t.from, state: open ? 'working' : 'done', doing: open ? 'Waiting on the team' : '' });
+      agents.set(t.from, { id: t.from, state: live ? 'working' : 'done', doing: live ? 'Waiting on the team' : '' });
     }
     const ended = list.map((t) => t.endedAt ?? t.updatedAt ?? 0);
     out.set(key, {
@@ -76,10 +77,10 @@ export function threadSummaries(tasks, waiting = new Set(), byChannel = false) {
       done: list.filter((t) => t.state === 'done').length,
       failed: list.filter((t) => t.state === 'failed').length,
       open,
-      live: open > 0,
+      live,
       needs: [...agents.values()].some((a) => a.state === 'needs'),
       startedAt: Math.min(...list.map((t) => t.createdAt)),
-      endedAt: open ? undefined : Math.max(...ended),
+      endedAt: live ? undefined : Math.max(...ended),
       agents: [...agents.values()].sort((a, b) => STATE_RANK[a.state] - STATE_RANK[b.state]),
     });
   }
@@ -593,14 +594,14 @@ export function LiveCard({ summary, workflow, agents, onAgent, onWatch, onThread
       </span>
       <span class="live-space"></span>
       ${onWatch &&
-      (isLive || needs) &&
       html`<button
         type="button"
         class="btn small primary live-watch"
         aria-label=${needs ? 'Watch meeting, needs your approval' : undefined}
+        disabled=${!(summary?.live || summary?.needs)}
         onClick=${onWatch}
       >
-        Watch meeting
+        ${summary && !summary.live && !summary.needs ? 'Meeting over' : 'Watch meeting'}
       </button>`}
       ${open > 0 &&
       !asking &&
@@ -673,7 +674,7 @@ function FinishedDashboard({ summary, workflow, agents, onAgent, onOpenDiscussio
     let alive = true;
     const at = [origin.workspace, origin.channel, origin.thread].map(encodeURIComponent);
     api(`api/workspaces/${at[0]}/channels/${at[1]}/threads/${at[2]}/token-budget`).then(
-      (r) => alive && r.ok && setTokens(r.json.data.tokens)
+      (r) => alive && r.ok && setTokens(r.json.data)
     );
     api('api/agents/learned?limit=200').then((r) => alive && r.ok && setLearned(learnedInThread(r.json.data, summary)));
     return () => {
@@ -688,13 +689,15 @@ function FinishedDashboard({ summary, workflow, agents, onAgent, onOpenDiscussio
   const subline = wfTasks.length
     ? `All ${doneCount} todos crossed off${workflow?.editedLabel ? ` · ${workflow.editedLabel}` : ''}`
     : `${doneCount}/${totalCount} tasks finished`;
-  const tokenVal = !origin
-    ? '—'
-    : tokens === null
-      ? '…'
-      : compactTokens(tokens) === 'Tokens'
-        ? '0'
-        : compactTokens(tokens);
+  const breakdown = tokens?.breakdown;
+  const unclassified = breakdown ? tokens.tokens - breakdown.input - breakdown.output : 0;
+  const tokenStats = breakdown
+    ? [
+        ['Tokens In', breakdown.input],
+        ['Tokens Out', breakdown.output],
+        ...(unclassified > 0 ? [['Unclassified Tokens', unclassified]] : []),
+      ]
+    : [['Tokens Used', tokens?.tokens]];
   const teamIds = recap.agents.length > 0 ? recap.agents : [...agents.keys()].slice(0, 3);
   const modelText = models.length === 1 ? modelName(models[0]) : models.length > 1 ? `${models.length} models` : '';
 
@@ -731,10 +734,15 @@ function FinishedDashboard({ summary, workflow, agents, onAgent, onOpenDiscussio
           <span class="dash-kpi-val">${elapsed((summary.endedAt ?? Date.now()) - summary.startedAt)}</span>
           <span class="dash-kpi-lbl">Total Time</span>
         </div>
-        <div class="dash-kpi">
-          <span class="dash-kpi-val" title=${tokens?.toLocaleString() || undefined}>${tokenVal}</span>
-          <span class="dash-kpi-lbl">Tokens Used</span>
-        </div>
+        ${tokenStats.map(
+          ([label, count]) =>
+            html`<div class="dash-kpi" key=${label}>
+              <span class="dash-kpi-val" title=${count?.toLocaleString()}>
+                ${count === undefined ? (origin ? '…' : '—') : count === 0 ? '0' : compactTokens(count)}
+              </span>
+              <span class="dash-kpi-lbl">${label}</span>
+            </div>`
+        )}
         ${learned !== null &&
         html`<div class="dash-kpi">
           <span class="dash-kpi-val">${learned > 0 ? `+${learned}` : '0'}</span>
@@ -782,7 +790,7 @@ function FinishedDashboard({ summary, workflow, agents, onAgent, onOpenDiscussio
       summary=${summary}
       workflow=${workflow}
       agents=${agents}
-      tokens=${tokens}
+      tokens=${tokens?.tokens}
       learned=${learned}
       previewPage=${page}
       onClose=${() => setSummaryOpen(false)}
@@ -908,6 +916,23 @@ function GoalSummaryModal({
           ${data?.executiveSummary || `${title} completed (${doneCount}/${checklist.length} steps done).`}
         </div>
       </div>
+
+      ${data?.weeklyQuota &&
+      html`<section class="sum-box" aria-labelledby="goal-weekly-quota">
+        <h4 class="sum-sec-title" id="goal-weekly-quota">Weekly quota change</h4>
+        ${data.weeklyQuota.length
+          ? html`<p class="meta">Account-wide change between this goal’s quota snapshots.</p>
+              <ul class="sum-list">
+                ${data.weeklyQuota.map(
+                  (row) =>
+                    html`<li key=${row.source}>
+                      <strong>${row.label}</strong>
+                      <span>${row.beforePct}% → ${row.afterPct}% remaining · ${row.usedPoints} pp used</span>
+                    </li>`
+                )}
+              </ul>`
+          : html`<p class="meta">No comparable weekly quota readings were recorded for this goal.</p>`}
+      </section>`}
 
       <div class="sum-grid-2">
         <div class="sum-box">

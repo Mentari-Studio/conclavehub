@@ -4183,22 +4183,19 @@ choose_launch_mode() {
         fi
         return 0
     fi
+    if [[ -n "$SERVICE_TYPE" ]]; then
+        LAUNCH_CHOICE="2"
+        info "Background service enabled by default ($SERVICE_TYPE; opt out with CONCLAVEHUB_SKIP_SYSTEMD=1 or --no-start)."
+        return 0
+    fi
     if [[ "$NONINTERACTIVE" == "1" ]] || ! has_tty; then
         LAUNCH_CHOICE="3"
-        info "No interactive terminal: not starting ConclaveHub (run 'conclavehub web' when ready)"
+        info "No service manager available (or skipped): not starting ConclaveHub (run 'conclavehub web' when ready)"
         return 0
     fi
 
-    echo -e "  ${BOLD}3/3  Run ConclaveHub in the background?${NC}"
+    echo -e "  ${BOLD}3/3  Start ConclaveHub?${NC}"
     echo ""
-    if [[ -n "$SERVICE_TYPE" ]]; then
-        local label="a systemd service"
-        [[ "$SERVICE_TYPE" == "launchd" ]] && label="a LaunchAgent"
-        if prompt_yes_no "Run ConclaveHub as $label that starts on boot?" "y"; then
-            LAUNCH_CHOICE="2"
-            return 0
-        fi
-    fi
     if prompt_yes_no "Start ConclaveHub in this terminal when the install finishes? (Ctrl+C stops it)" "y"; then
         LAUNCH_CHOICE="1"
     else

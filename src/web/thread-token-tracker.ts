@@ -85,7 +85,7 @@ export function createThreadTokenTracker(deps: {
         const eventId = createHash('sha256')
           .update(JSON.stringify([entry.id, path, stableKey, key?.startsWith('usage:') ? null : event.at]))
           .digest('hex');
-        const crossed = recordThreadTokens(mark.origin, eventId, event.tokens);
+        const crossed = recordThreadTokens(mark.origin, eventId, event.tokens, event.breakdown);
         if (crossed) await deps.crossed(crossed).catch(() => {});
       }
       if (!reader.read.more) break;

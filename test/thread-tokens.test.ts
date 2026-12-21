@@ -25,6 +25,24 @@ it('persists a separate optional limit, counts revised samples once and preserve
   expect(threadTokens(first)).toEqual({ tokens: 70, limit: null, reached: false });
 });
 
+it('adds a split to a replayed total without double counting and updates revised samples', () => {
+  recordThreadTokens(first, 'legacy', 15);
+  recordThreadTokens(first, 'sample', 40);
+  recordThreadTokens(second, 'sample', 40, { input: 30, output: 10 });
+  recordThreadTokens(second, 'sample', 40, { input: 30, output: 10 });
+  recordThreadTokens(second, 'sample', 45, { input: 30, output: 15 });
+  setThreadTokenLimit(first, 65);
+  expect(threadTokens(first)).toEqual({
+    tokens: 60,
+    limit: 65,
+    reached: false,
+    breakdown: { input: 30, output: 15 },
+  });
+  expect(threadTokens(second).tokens).toBe(0);
+  recordThreadTokens(first, 'invalid', 3, { input: 3, output: 2 });
+  expect(threadTokens(first)).toMatchObject({ tokens: 63, breakdown: { input: 30, output: 15 } });
+});
+
 it('attributes a shared transcript by turn, counts a dedicated worker, and replays safely after restart', async () => {
   const home = await mkdtemp(join(tmpdir(), 'conclavehub-thread-token-test-'));
   const originAt = Date.now();
@@ -62,8 +80,18 @@ it('attributes a shared transcript by turn, counts a dedicated worker, and repla
     tracker.track('worker', first, originAt, true);
     setThreadTokenLimit(first, 25);
     await tracker.refresh();
-    expect(threadTokens(first)).toEqual({ tokens: 31, limit: 25, reached: true });
-    expect(threadTokens(second)).toEqual({ tokens: 20, limit: null, reached: false });
+    expect(threadTokens(first)).toEqual({
+      tokens: 31,
+      limit: 25,
+      reached: true,
+      breakdown: { input: 29, output: 2 },
+    });
+    expect(threadTokens(second)).toEqual({
+      tokens: 20,
+      limit: null,
+      reached: false,
+      breakdown: { input: 19, output: 1 },
+    });
     expect(deps.crossed).toHaveBeenCalledExactlyOnceWith(first);
     expect(deps.interrupt).not.toHaveBeenCalled();
     tracker.track('chat', first, originAt + 50);

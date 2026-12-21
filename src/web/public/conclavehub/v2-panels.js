@@ -300,7 +300,6 @@ const DAEMON_CLI_FALLBACK = [
   { id: 'codex', name: 'Codex', installed: true },
   { id: 'antigravity', name: 'Antigravity', installed: true },
   { id: 'opencode', name: 'OpenCode', installed: true },
-  { id: 'gemini', name: 'Gemini CLI', installed: true },
   { id: 'copilot', name: 'GitHub Copilot', installed: false },
 ];
 
@@ -1033,7 +1032,7 @@ export function CronSettings() {
             <select id="cron-cli" value=${cli} onChange=${(e) => setCli(e.currentTarget.value)}>
               <option value="claude">Claude</option>
               <option value="codex">Codex</option>
-              <option value="gemini">Gemini</option>
+              <option value="antigravity">Antigravity</option>
               <option value="opencode">OpenCode</option>
             </select>
           </div>

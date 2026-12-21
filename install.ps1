@@ -1,7 +1,35 @@
-# ConclaveHub Windows One-Line Installer
-# Usage: iwr -useb https://conclavehub.com/install.ps1 | iex
+# ConclaveHub Windows One-Line Installer & Uninstaller
+# Install:   iwr -useb https://conclavehub.com/install.ps1 | iex
+# Uninstall: & ([scriptblock]::Create((iwr -useb https://conclavehub.com/install.ps1))) -Uninstall [-Purge]
+
+param(
+  [switch]$Uninstall,
+  [switch]$Purge
+)
 
 $ErrorActionPreference = "Stop"
+
+if ($Uninstall) {
+  Write-Host ""
+  Write-Host "Uninstalling ConclaveHub..." -ForegroundColor Yellow
+  if (Get-Command conclavehub -ErrorAction SilentlyContinue) {
+    try { conclavehub uninstall $(if ($Purge) { "--purge" }) } catch { conclavehub service uninstall }
+  }
+  Get-Process -Name "node" -ErrorAction SilentlyContinue | Where-Object {
+    $_.CommandLine -match "conclavehub"
+  } | Stop-Process -Force -ErrorAction SilentlyContinue
+  npm uninstall -g conclavehub
+  if ($Purge) {
+    foreach ($dir in @(
+      (Join-Path $env:LOCALAPPDATA "conclavehub"),
+      (Join-Path $HOME ".conclavehub")
+    )) {
+      if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
+    }
+  }
+  Write-Host "ConclaveHub uninstalled." -ForegroundColor Green
+  exit 0
+}
 
 Write-Host ""
 Write-Host "ConclaveHub Installer for Windows" -ForegroundColor Cyan

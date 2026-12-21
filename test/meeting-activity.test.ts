@@ -48,7 +48,7 @@ describe('activity transcripts', () => {
         message: {
           id: 'msg',
           model: 'model-one',
-          usage: { input_tokens: 4, output_tokens: 6 },
+          usage: { input_tokens: 1, cache_read_input_tokens: 2, cache_creation_input_tokens: 1, output_tokens: 6 },
           content: [
             { type: 'thinking', thinking: 'Compare both cases.' },
             { type: 'tool_use', id: 'tool1', name: 'Bash', input: { command: 'npm test' } },
@@ -73,7 +73,12 @@ describe('activity transcripts', () => {
     await writeFile(path, body);
     const reader = createActivityReader({ format: 'claude-jsonl', path }, 20);
     const buffer = new ActivityBuffer();
-    for (const { key, event } of await reader.read()) buffer.add(key, event);
+    const rows = await reader.read();
+    expect(rows.find(({ event }) => event.kind === 'usage')?.event).toMatchObject({
+      tokens: 10,
+      breakdown: { input: 4, output: 6 },
+    });
+    for (const { key, event } of rows) buffer.add(key, event);
     const snap = buffer.snapshot(false, 2030);
     expect(snap).toMatchObject({
       prompt: 'password=[REDACTED] Review <script>',
@@ -149,7 +154,7 @@ describe('activity transcripts', () => {
             type: 'token_count',
             info: {
               model_context_window: 100,
-              last_token_usage: { input_tokens: 30, total_tokens: 40 },
+              last_token_usage: { input_tokens: 30, cached_input_tokens: 20, output_tokens: 10, total_tokens: 40 },
               total_token_usage: { total_tokens: 40 },
             },
           },
@@ -167,7 +172,12 @@ describe('activity transcripts', () => {
     expect(source?.path).toBe(path);
     const reader = createActivityReader(source!, at);
     const buffer = new ActivityBuffer();
-    for (const { key, event } of await reader.read()) buffer.add(key, event);
+    const rows = await reader.read();
+    expect(rows.find(({ event }) => event.kind === 'usage' && event.tokens !== undefined)?.event).toMatchObject({
+      tokens: 40,
+      breakdown: { input: 30, output: 10 },
+    });
+    for (const { key, event } of rows) buffer.add(key, event);
     expect(buffer.snapshot(false, at + 1001)).toMatchObject({
       prompt: 'Run tests',
       test: true,
@@ -309,7 +319,7 @@ describe('activity transcripts', () => {
       CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
       CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
       INSERT INTO session VALUES ('own', NULL), ('other', NULL);
-      INSERT INTO message VALUES ('msg', 'own', 15, 15, '{"role":"assistant","modelID":"test-model","tokens":{"total":24}}');
+      INSERT INTO message VALUES ('msg', 'own', 15, 15, '{"role":"assistant","modelID":"test-model","tokens":{"total":24,"input":5,"output":2,"reasoning":1,"cache":{"read":15,"write":1}}}');
       INSERT INTO message VALUES ('wrong', 'other', 15, 15, '{"role":"user"}');
       INSERT INTO part VALUES ('secret', 'wrong', 'other', 20, 20, '{"type":"text","text":"another session"}');
     `);
@@ -327,7 +337,12 @@ describe('activity transcripts', () => {
       for (const { key, event } of await reader.read()) buffer.add(key, event);
     };
     try {
-      await apply();
+      const rows = await reader.read();
+      expect(rows.find(({ event }) => event.kind === 'usage')?.event).toMatchObject({
+        tokens: 24,
+        breakdown: { input: 21, output: 3 },
+      });
+      for (const { key, event } of rows) buffer.add(key, event);
       expect(buffer.snapshot(true, 25)).toMatchObject({ active: { name: 'bash', at: 20 }, tokens: 24 });
       db.prepare('UPDATE part SET data = ?, time_updated = 50 WHERE id = ?').run(
         JSON.stringify({

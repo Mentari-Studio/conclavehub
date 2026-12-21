@@ -12,9 +12,13 @@
  * @module plan-usage-latest
  */
 
+import { readingsFromPlanUsage } from '../agents/usage-monitor.js';
+
 let latest: Record<string, unknown> | null = null;
+const observedAt = new Map<string, number>();
 
 export function setLatestPlanUsage(value: Record<string, unknown>): Record<string, unknown> {
+  observedAt.set('claude', Date.now());
   // The Claude status route replaces the Claude part; the host-polled providers ride along.
   const codex = latest?.codex;
   const copilot = latest?.copilot;
@@ -27,6 +31,7 @@ export function setLatestPlanUsage(value: Record<string, unknown>): Record<strin
 }
 
 export function setLatestCodexPlanUsage(value: object | null): Record<string, unknown> {
+  observedAt.set('codex', Date.now());
   latest = { ...(latest ?? {}), codex: value };
   return latest;
 }
@@ -38,4 +43,11 @@ export function setLatestCopilotPlanUsage(value: object | null): Record<string, 
 
 export function getLatestPlanUsage(): Record<string, unknown> | null {
   return latest;
+}
+
+export function getObservedPlanUsageReadings() {
+  return readingsFromPlanUsage(latest, Date.now()).flatMap((reading) => {
+    const at = observedAt.get(reading.source);
+    return at === undefined ? [] : [{ ...reading, at }];
+  });
 }

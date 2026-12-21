@@ -17,6 +17,7 @@ import { AgentStoreError, serialized } from './agent-store.js';
 import { groupsOf } from './chat-access.js';
 import { db, tx } from './conclavehub-db.js';
 import { redactSecrets } from './text-safety.js';
+import { ansiToMarkdown } from '../utils/ansi-to-markdown.js';
 import { TASK_CHANNEL, type Workspace } from './workspace-store.js';
 
 export const MAX_MESSAGE_CHARS = 8000;
@@ -268,7 +269,7 @@ export function appendMessage(ws: Workspace, input: AppendInput, now = Date.now(
       throw new AgentStoreError(`#${input.channel} is archived; unarchive it to write there`, 'refused');
     if (chan?.readOnly && input.author.kind === 'agent')
       throw new AgentStoreError(`#${input.channel} is read-only: only the owner posts there`, 'refused');
-    const text = input.author.kind === 'agent' ? redactSecrets(input.text) : input.text;
+    const text = input.author.kind === 'agent' ? redactSecrets(ansiToMarkdown(input.text)) : input.text;
     if (!text.trim() && !input.files?.length) throw new AgentStoreError('Empty message', 'invalid');
     if (input.thread) {
       const root = getMessage(ws.id, input.channel, input.thread);

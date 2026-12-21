@@ -30,18 +30,21 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { LAUNCHD_LABEL, SYSTEMD_UNIT } from './config/service-names.js';
-import { CONCLAVEHUB_INSTANCE, dataPath } from './config/instance.js';
+import { CONCLAVEHUB_INSTANCE, dataPath, getDataDir } from './config/instance.js';
 import { EXEC_TIMEOUT_MS } from './config/exec-timeout.js';
 import {
   buildBaseUrl,
   buildStatusUrl,
   buildWebArgs,
+  daemonStatus,
   logFilePath,
   probeServer,
+  startDaemon,
+  stopDaemon,
   type WebLaunchOptions,
 } from './daemon-control.js';
 
@@ -435,4 +438,97 @@ export async function serviceStatus(options: WebLaunchOptions): Promise<ServiceS
   const probe = await probeServer(buildStatusUrl(options), 2000);
 
   return { kind, name, unitPath, installed, loaded, responding: probe.up, version: probe.version, url };
+}
+
+export interface OneStepInstallResult {
+  ok: boolean;
+  url: string;
+  mode: 'service' | 'daemon' | 'skipped';
+  message: string;
+  unitPath?: string;
+  warnings?: string[];
+}
+
+export async function performOneStepInstall(
+  options: WebLaunchOptions & { noService?: boolean },
+  deps: {
+    installSvc?: typeof installService;
+    startDmn?: typeof startDaemon;
+  } = {}
+): Promise<OneStepInstallResult> {
+  const url = buildBaseUrl(options);
+  if (options.noService) {
+    const startDmn = deps.startDmn ?? startDaemon;
+    const res = await startDmn(options);
+    return {
+      ok: res.ok,
+      url,
+      mode: res.ok ? 'daemon' : 'skipped',
+      message: res.message ?? (res.ok ? 'daemon started' : 'daemon failed to start'),
+    };
+  }
+  const installSvc = deps.installSvc ?? installService;
+  const svcRes = await installSvc(options);
+  return {
+    ok: svcRes.ok,
+    url,
+    mode: 'service',
+    message: svcRes.message,
+    ...(svcRes.unitPath ? { unitPath: svcRes.unitPath } : {}),
+    ...(svcRes.warnings ? { warnings: svcRes.warnings } : {}),
+  };
+}
+
+export interface OneStepUninstallResult {
+  ok: boolean;
+  serviceRemoved: boolean;
+  daemonStopped: boolean;
+  purgedDataDir?: string;
+  messages: string[];
+}
+
+export async function performOneStepUninstall(
+  options: WebLaunchOptions & { purge?: boolean },
+  deps: {
+    uninstallSvc?: typeof uninstallService;
+    stopDmn?: typeof stopDaemon;
+    dmnStatus?: typeof daemonStatus;
+    dataDir?: () => string;
+    removeDir?: (dir: string) => void;
+  } = {}
+): Promise<OneStepUninstallResult> {
+  const messages: string[] = [];
+  const uninstallSvc = deps.uninstallSvc ?? uninstallService;
+  const svcRes = uninstallSvc();
+  const serviceRemoved = svcRes.ok;
+  messages.push(svcRes.message);
+
+  let daemonStopped = false;
+  const dmnStatus = deps.dmnStatus ?? daemonStatus;
+  const stopDmn = deps.stopDmn ?? stopDaemon;
+  const st = await dmnStatus(options).catch(() => ({ running: false }));
+  if (st.running) {
+    const stopped = await stopDmn(options);
+    daemonStopped = stopped.ok;
+    messages.push(stopped.message ?? (stopped.ok ? 'daemon stopped' : 'daemon stop failed'));
+  }
+
+  let purgedDataDir: string | undefined;
+  if (options.purge) {
+    const dir = (deps.dataDir ?? getDataDir)();
+    if (existsSync(dir)) {
+      const rm = deps.removeDir ?? ((d: string) => rmSync(d, { recursive: true, force: true }));
+      rm(dir);
+      purgedDataDir = dir;
+      messages.push(`removed data directory ${dir}`);
+    }
+  }
+
+  return {
+    ok: true,
+    serviceRemoved,
+    daemonStopped,
+    ...(purgedDataDir ? { purgedDataDir } : {}),
+    messages,
+  };
 }

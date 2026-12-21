@@ -222,7 +222,12 @@ import { getAuthUser, MAX_ROUTE_PARAM_LENGTH, requireAdmin } from './route-helpe
 import { mutateSettingsFile } from './settings-writer.js';
 import { migrateAgentSkillDefault } from './agent-skill-default-migration.js';
 import { sealStoredHostKeys } from '../custom-model-hosts-writer.js';
-import { getLatestPlanUsage, setLatestCodexPlanUsage, setLatestCopilotPlanUsage } from './plan-usage-latest.js';
+import {
+  getLatestPlanUsage,
+  getObservedPlanUsageReadings,
+  setLatestCodexPlanUsage,
+  setLatestCopilotPlanUsage,
+} from './plan-usage-latest.js';
 import { telemetrySignature } from '../usage-telemetry.js';
 import { readCodexPlanUsage, resolveCodexBinaryPath } from '../utils/codex-cli-resolver.js';
 import { isCopilotAvailable } from '../utils/copilot-cli-resolver.js';
@@ -300,6 +305,7 @@ import {
   registerAgentRoutes,
   registerAgentKnowledgeRoutes,
   registerAgentOrgRoutes,
+  registerTraceRoutes,
   registerHostRoutes,
   registerAgentSkillRoutes,
   registerAdminRoutes,
@@ -418,7 +424,8 @@ import { registerSupportRoutes } from './routes/support-routes.js';
 import { createSupportService, findRepoRoot, spawnRestartHelper } from '../agents/support.js';
 import { deliverSnapshotIfNeeded } from '../agents/agent-launch.js';
 import { appendMessage } from '../agents/chat-store.js';
-import { agentLaunchPayload } from './routes/agent-routes.js';
+import { agentEffortPayload, agentLaunchPayload } from './routes/agent-routes.js';
+import { recordFlightEvent } from '../agents/flight-recorder.js';
 
 /**
  * Get or generate a self-signed TLS certificate for HTTPS.
@@ -1893,6 +1900,10 @@ export class WebServer extends EventEmitter {
       const chat = createChatService({
         threadBudgetReached,
         trackTurn: usage.track,
+        weeklyQuotaReadings: () => [
+          ...getObservedPlanUsageReadings(),
+          ...rt.monitor.list().filter((reading) => reading.source === 'antigravity' || reading.source === 'cursor'),
+        ],
         start: async (ws, agent, prompt) => {
           // Use the same quota-aware auto-router as delegated tasks (bench failover, free-mode, sensitive-data).
           const syntheticTask = {
@@ -1914,28 +1925,71 @@ export class WebServer extends EventEmitter {
           const viaEndpoint = picked.endpoint ? picked : undefined;
           const mode = picked.cli;
           const model = picked.model;
-          const data = await injectJson('/api/quick-start', {
-            agentId: agent.id,
-            mode,
-            caseName: ws.caseName,
-            sessionName: `${agent.name} · ${ws.name}`.slice(0, 128),
-            agentFirstPrompt: prompt,
-            ...(viaEndpoint
+          const effort = picked.effort ?? agent.preferredEffort;
+          const endpointEffort = agentEffortPayload(mode, effort);
+          const codexEndpointCfg =
+            mode === 'codex'
               ? {
-                  ...(mode === 'codex' && process.env.CONCLAVEHUB_AGENT_CODEX_SANDBOX !== 'strict'
-                    ? { codexConfig: { dangerouslyBypassApprovals: true } }
+                  ...(endpointEffort.codexConfig as Record<string, unknown> | undefined),
+                  ...(process.env.CONCLAVEHUB_AGENT_CODEX_SANDBOX !== 'strict'
+                    ? { dangerouslyBypassApprovals: true }
                     : {}),
-                  customModel: {
-                    endpointId: viaEndpoint.endpoint,
-                    modelId: viaEndpoint.model,
-                    confirmed: true,
-                    confirmedContext: true,
-                  },
                 }
-              : agentLaunchPayload(mode, model)),
-          });
-          if (typeof data.sessionId !== 'string') throw new Error('quick-start returned no session');
-          return data.sessionId;
+              : undefined;
+          const startedAt = Date.now();
+          try {
+            const data = await injectJson('/api/quick-start', {
+              agentId: agent.id,
+              mode,
+              caseName: ws.caseName,
+              sessionName: `${agent.name} · ${ws.name}`.slice(0, 128),
+              agentFirstPrompt: prompt,
+              ...(viaEndpoint
+                ? {
+                    ...endpointEffort,
+                    ...(codexEndpointCfg && Object.keys(codexEndpointCfg).length > 0
+                      ? { codexConfig: codexEndpointCfg }
+                      : {}),
+                    customModel: {
+                      endpointId: viaEndpoint.endpoint,
+                      modelId: viaEndpoint.model,
+                      confirmed: true,
+                      confirmedContext: true,
+                    },
+                  }
+                : agentLaunchPayload(mode, model, effort)),
+            });
+            if (typeof data.sessionId !== 'string') throw new Error('quick-start returned no session');
+            recordFlightEvent({
+              traceId: ws.caseName || ws.id,
+              phase: 'launch',
+              kind: 'session.start',
+              workspaceId: ws.id,
+              agentId: agent.id,
+              sessionId: data.sessionId,
+              summary: `Chat session ${mode}${model ? `/${model}` : ''}${effort ? ` (${effort})` : ''}`,
+              data: {
+                mode,
+                model,
+                endpoint: viaEndpoint?.endpoint,
+                effort,
+                durationMs: Date.now() - startedAt,
+              },
+            });
+            return data.sessionId;
+          } catch (err) {
+            recordFlightEvent({
+              traceId: ws.caseName || ws.id,
+              phase: 'launch',
+              kind: 'session.start_error',
+              level: 'error',
+              workspaceId: ws.id,
+              agentId: agent.id,
+              summary: err instanceof Error ? err.message : String(err),
+              data: { mode, model, endpoint: viaEndpoint?.endpoint, effort, durationMs: Date.now() - startedAt },
+            });
+            throw err;
+          }
         },
         send: async (id, prompt) => {
           // A session from before the mark may run on a model that is no longer allowed here.
@@ -1993,6 +2047,12 @@ export class WebServer extends EventEmitter {
         },
         () => chat.checkLimitFallbacks()
       );
+      registerTraceRoutes(this.app, {
+        screen: (sessionId) => {
+          const muxName = this.sessions.get(sessionId)?.muxName;
+          return muxName ? (this.mux.capturePaneText?.(muxName) ?? null) : null;
+        },
+      });
       this.chatIdleListener = (sessionId) => chat.notifyIdle(sessionId);
       this.chatService = chat;
       registerChatRoutes(
@@ -4311,9 +4371,9 @@ export class WebServer extends EventEmitter {
       const binaryPath = resolveCodexBinaryPath();
       const usage = binaryPath ? await readCodexPlanUsage(binaryPath, APP_VERSION) : null;
       const signature = usage ? telemetrySignature(usage) : '';
+      const snapshot = setLatestCodexPlanUsage(usage);
       if (signature === this.lastCodexUsageSignature) return;
       this.lastCodexUsageSignature = signature;
-      const snapshot = setLatestCodexPlanUsage(usage);
       this.cachedLightState = null;
       this.broadcast(SseEvent.SessionStatusTelemetry, snapshot);
     } finally {

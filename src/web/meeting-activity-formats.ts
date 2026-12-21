@@ -33,11 +33,26 @@ function say(emit: Emit, at: number, role: Role, raw: unknown) {
   if (text) emit({ kind: 'say', at, role, text });
 }
 
-function usage(emit: Emit, at: number, parts: unknown[], rawModel?: unknown, context?: number, key?: string) {
+function sumTokens(parts: unknown[]) {
   const reported = parts.map(numeric).filter((n) => n !== undefined);
-  const tokens = reported.length ? reported.reduce((sum, n) => sum + n, 0) : undefined;
+  return reported.length ? reported.reduce((sum, n) => sum + n, 0) : undefined;
+}
+
+function usage(
+  emit: Emit,
+  at: number,
+  inputParts: unknown[],
+  outputParts: unknown[],
+  { total, rawModel, context, key }: { total?: unknown; rawModel?: unknown; context?: number; key?: string } = {}
+) {
+  const input = sumTokens(inputParts);
+  const output = sumTokens(outputParts);
+  const tokens = numeric(total) ?? sumTokens([input, output]);
   const model = safeText(rawModel, 100);
-  if (tokens !== undefined || model || context !== undefined) emit({ kind: 'usage', at, tokens, model, context }, key);
+  const breakdown = input !== undefined && output !== undefined ? { input, output } : undefined;
+  if (tokens !== undefined || model || context !== undefined) {
+    emit({ kind: 'usage', at, tokens, ...(breakdown && { breakdown }), model, context }, key);
+  }
 }
 
 function tool(emit: Emit, at: number, rawId: unknown, rawName: unknown, rawInput: unknown, running = true) {
@@ -143,14 +158,10 @@ function parseClaude(row: Record<string, unknown>, emit: Emit) {
   }
   if (row.type === 'assistant') {
     const u = record(m.usage);
-    usage(
-      emit,
-      at,
-      [u.input_tokens, u.output_tokens, u.cache_creation_input_tokens, u.cache_read_input_tokens],
-      m.model,
-      undefined,
-      string(m.id) && `usage:${m.id}`
-    );
+    usage(emit, at, [u.input_tokens, u.cache_creation_input_tokens, u.cache_read_input_tokens], [u.output_tokens], {
+      rawModel: m.model,
+      key: string(m.id) && `usage:${m.id}`,
+    });
   }
 }
 
@@ -161,7 +172,7 @@ function parseCodex(row: Record<string, unknown>, emit: Emit) {
   if (message && (message.shape !== 'response' || (message.role === 'user' && !isCodexInjectedContext(message.text)))) {
     say(emit, at, message.role, message.text);
   }
-  if (row.type === 'turn_context') usage(emit, at, [], p.model);
+  if (row.type === 'turn_context') usage(emit, at, [], [], { rawModel: p.model });
   if (row.type === 'response_item') {
     if (p.type === 'reasoning') say(emit, at, 'thought', codexContentText(p.summary) || codexContentText(p.content));
     if (p.type === 'function_call' || p.type === 'custom_tool_call')
@@ -191,7 +202,11 @@ function parseCodex(row: Record<string, unknown>, emit: Emit) {
     const size = numeric(info.model_context_window);
     const input = numeric(last.input_tokens);
     const context = size && input !== undefined ? Math.min(100, (100 * input) / size) : undefined;
-    usage(emit, at, [last.total_tokens], undefined, context, total === undefined ? undefined : `usage:${total}`);
+    usage(emit, at, [last.input_tokens], [last.output_tokens], {
+      total: last.total_tokens,
+      context,
+      key: total === undefined ? undefined : `usage:${total}`,
+    });
   }
 }
 
@@ -201,7 +216,7 @@ function parseAntigravity(row: Record<string, unknown>, emit: Emit) {
   if (row.type === 'PLANNER_RESPONSE') {
     say(emit, at, 'assistant', row.content);
     say(emit, at, 'thought', row.thinking);
-    usage(emit, at, [row.input_tokens, row.output_tokens], row.model);
+    usage(emit, at, [row.input_tokens], [row.output_tokens], { rawModel: row.model });
     for (const [i, c] of array(row.tool_calls).map(record).entries()) {
       const id =
         c.id ?? c.tool_use_id ?? (numeric(row.step_index) !== undefined ? `${row.step_index}:${i}` : undefined);
@@ -238,8 +253,8 @@ function parseCopilot(row: Record<string, unknown>, emit: Emit) {
     const ok = d.success === false ? false : undefined;
     result(emit, at, d.toolCallId, ok, exitCode, data.content ?? data.output);
   }
-  if (row.type === 'assistant.usage') usage(emit, at, [d.inputTokens, d.outputTokens], d.model);
-  if (row.type === 'session.model_change') usage(emit, at, [], d.selectedModel);
+  if (row.type === 'assistant.usage') usage(emit, at, [d.inputTokens], [d.outputTokens], { rawModel: d.model });
+  if (row.type === 'session.model_change') usage(emit, at, [], [], { rawModel: d.selectedModel });
 }
 
 export const jsonlFormats = {
@@ -268,14 +283,11 @@ export function openCodeRow(row: Record<string, unknown>) {
       if (data.role !== 'assistant') return;
       const t = record(data.tokens);
       const cache = record(t.cache);
-      usage(
-        emit,
-        numeric(times.completed) ?? at,
-        numeric(t.total) !== undefined ? [t.total] : [t.input, t.output, t.reasoning, cache.read, cache.write],
-        data.modelID,
-        undefined,
-        `usage:${row.id}`
-      );
+      usage(emit, numeric(times.completed) ?? at, [t.input, cache.read, cache.write], [t.output, t.reasoning], {
+        total: t.total,
+        rawModel: data.modelID,
+        key: `usage:${row.id}`,
+      });
     } else if (data.type === 'text' || data.type === 'reasoning') {
       if (data.synthetic || (times.start !== undefined && times.end === undefined)) return;
       if (data.type === 'reasoning') say(emit, at, 'thought', data.text);

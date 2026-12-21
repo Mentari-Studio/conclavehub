@@ -1744,4 +1744,24 @@ export function registerSystemRoutes(
     reply.type(mimeMap[ext] ?? 'image/png');
     return fs.readFile(filepath);
   });
+
+  app.post('/api/client-errors', async (req) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+    const id = str(b.id, 32) || `err-${randomBytes(4).toString('hex')}`;
+    const record = {
+      id,
+      at: Date.now(),
+      path: str(b.path, 240) || '/',
+      name: str(b.name, 80) || 'Error',
+      message: str(b.message, 1000) || 'Unknown client error',
+      stack: str(b.stack, 4000),
+      mode: b.mode === 'dev' ? 'dev' : 'user',
+      userAgent: str(b.userAgent, 240),
+    };
+    const logPath = dataPath('client-errors.jsonl');
+    await fs.mkdir(dirname(logPath), { recursive: true });
+    await fs.appendFile(logPath, `${JSON.stringify(record)}\n`, 'utf8');
+    return { success: true, data: { id, saved: true } };
+  });
 }

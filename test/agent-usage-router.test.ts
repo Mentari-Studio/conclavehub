@@ -71,7 +71,7 @@ describe('usage readers', () => {
       'GEMINI MODELS\n  Weekly Limit Remaining\n    [█████░] 98.57%\n  Five Hour Limit Remaining\n    [████░░] 95.37%\n' +
         'CLAUDE AND GPT MODELS\n  Weekly Limit Remaining\n    [██░░░░] 50.00%\n  Five Hour Limit Remaining\n    [█░░░░░] 22.00%'
     );
-    expect(parsed.remainingPct).toBe(22);
+    expect(parsed.remainingPct).toBe(95.37);
     expect(parsed.windows).toEqual([
       { id: 'gemini:weekly', label: 'Weekly', group: 'Gemini', remainingPct: 98.57 },
       { id: 'gemini:5-hour', label: '5-hour', group: 'Gemini', remainingPct: 95.37 },
@@ -108,7 +108,7 @@ describe('usage readers', () => {
         'GEMINI MODELS\n  Weekly Limit Remaining\n    [█████░] 98.57%\n  Five Hour Limit Remaining\n    [████░░] 95.37%\n' +
           'CLAUDE AND GPT MODELS\n  Weekly Limit Remaining\n    [██░░░░] 50.00%'
       )
-    ).toBe(50);
+    ).toBe(95.37);
     expect(parseUsageScreen('nothing here 300% used')).toBeUndefined();
     expect(parseOpenRouterKey({ data: { free_model_daily_requests: { used: 40, limit: 50, remaining: 10 } } })).toEqual(
       {

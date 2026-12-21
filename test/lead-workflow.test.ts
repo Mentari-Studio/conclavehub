@@ -17,6 +17,7 @@ import {
   type ChatTypingEvent,
 } from '../src/web/chat-service.js';
 import { resetConclaveHubDbForTests } from '../src/agents/conclavehub-db.js';
+import type { UsageReading } from '../src/agents/usage-monitor.js';
 
 let ws: Workspace;
 let prompts: Array<{ agent: string; prompt: string }>;
@@ -24,7 +25,7 @@ let broadcasts: number;
 let typingEvents: ChatTypingEvent[];
 let clock: number;
 
-function makeService() {
+function makeService(overrides: Partial<ChatDeps> = {}) {
   const deps: ChatDeps = {
     start: async (_ws, agent, prompt) => {
       prompts.push({ agent: agent.id, prompt });
@@ -45,6 +46,7 @@ function makeService() {
     sleep: async (ms) => {
       clock += ms;
     },
+    ...overrides,
   };
   return createChatService(deps);
 }
@@ -355,6 +357,56 @@ describe('Lead Delegation Workflow & Agent edit_message', () => {
     await expect(
       chat.respondLeadWorkflow(ws, user, { channel: 'general', messageId: wfMsg.id, action: 'revise' })
     ).rejects.toThrow(/locked/i);
+  });
+
+  it.each(['manual', 'auto'])('reports the observed weekly quota change after %s approval', async (mode) => {
+    const start = clock;
+    const reset = start + 86_400_000;
+    const reading = (source: string, remainingPct: number, at: number, resetsAt = reset): UsageReading => ({
+      source,
+      label: source,
+      tier: 'subscription',
+      at,
+      windows: [{ id: 'sevenDay', label: 'Weekly', remainingPct, resetsAt }],
+    });
+    let readings = [reading('Codex', 84, start), reading('Claude Code', 20, start), reading('Stale', 60, start)];
+    const chat = makeService({ weeklyQuotaReadings: () => readings, verifyFinalGate: async () => ({ ok: true }) });
+    const user = { id: 'boss', name: 'Boss' };
+    const lead = { id: 'lead', name: 'Architect' };
+    const root = await chat.postHuman(
+      ws,
+      { channel: 'general', text: 'Check quota snapshots' },
+      { kind: 'human', ...user }
+    );
+    await settle();
+    const plan = { title: 'Check quota', stage: 'plan' as const, plan: { steps: [{ title: 'Verify' }] } };
+    const message = await chat.postAgent(ws, lead, {
+      channel: 'general',
+      thread: root.id,
+      text: 'Quota workflow',
+      leadWorkflow: mode === 'manual' ? plan : { ...plan, stage: 'thinking', autoApprove: true },
+    });
+    const edit = { channel: 'general', messageId: message.id };
+    if (mode === 'manual') await chat.respondLeadWorkflow(ws, user, { ...edit, action: 'approve' });
+    else await chat.editAgentMessage(ws, lead, { ...edit, leadWorkflow: plan });
+    await chat.editAgentMessage(ws, lead, { ...edit, checklistDone: ['step-1'] });
+    clock += 60_000;
+    readings = [reading('Codex', 79.5, clock), reading('Claude Code', 95, clock, reset + 86_400_000), readings[2]];
+    const complete = await chat.editAgentMessage(ws, lead, { ...edit, completeWorkflow: true });
+    expect(complete.leadWorkflow?.stage).toBe('completed');
+    readings = [reading('Codex', 70, clock + 1000)];
+
+    const app = Fastify();
+    registerChatRoutes(app, chat);
+    try {
+      const response = await app.inject(`/api/workspaces/${ws.id}/channels/general/threads/${root.id}/summary`);
+      expect(response.statusCode).toBe(200);
+      expect(response.json().data.weeklyQuota).toEqual([
+        { source: 'Codex', label: 'Codex', beforePct: 84, afterPct: 79.5, usedPoints: 4.5 },
+      ]);
+    } finally {
+      await app.close();
+    }
   });
 
   it('aggregates Goal Summary detail payload (clarify answers, planning ref, checklist, files, breakdown)', async () => {

@@ -5890,7 +5890,9 @@ export class Session extends EventEmitter {
             process.kill(pid, 'SIGKILL');
           }
         } catch (err) {
-          console.warn('[Session] Failed to send SIGKILL to process (already terminated):', err);
+          if ((err as NodeJS.ErrnoException)?.code !== 'ESRCH') {
+            console.warn('[Session] Failed to send SIGKILL to process:', err);
+          }
         }
 
         // Also try to kill any child processes in the process group
@@ -5899,7 +5901,9 @@ export class Session extends EventEmitter {
             process.kill(-pid, 'SIGKILL');
           }
         } catch (err) {
-          console.warn('[Session] Failed to send SIGKILL to process group (may not exist):', err);
+          if ((err as NodeJS.ErrnoException)?.code !== 'ESRCH') {
+            console.warn('[Session] Failed to send SIGKILL to process group:', err);
+          }
         }
       } else {
         // Server shutdown: just detach — the process lives on inside tmux
