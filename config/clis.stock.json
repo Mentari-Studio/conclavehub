@@ -106,7 +106,7 @@
     "id": "gemini",
     "label": "Gemini",
     "shortBadge": "GM",
-    "enabled": true,
+    "enabled": false,
     "order": 30,
     "kind": "agent",
     "discovery": {
