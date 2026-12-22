@@ -12,6 +12,13 @@ export function renderProSettingsTab() {
   return null;
 }
 
+/** Pro shows the license form here; Community Edition keeps its own License page. */
+export const ProLicensePanel = null;
+
+export function ProBanner() {
+  return null;
+}
+
 export function SessionCollabBar() {
   return null;
 }

@@ -68,6 +68,7 @@ import {
   PRO_SETTINGS_GROUPS,
   PRO_SETTINGS_LEADS,
   PRO_SETTINGS_TABS,
+  ProLicensePanel,
   renderProSettingsTab,
   SessionCollabBar,
 } from './pro-panels.js';
@@ -5802,7 +5803,8 @@ export function SettingsPage({ me, multiUser }) {
       ${tab === 'Backups' && html`<${Backups} />`} ${tab === 'Safety' && html`<${Safety} />`}
       ${tab === 'Appearance' && html`<${Appearance} />`}
       ${tab === 'Announcement' && html`<${AnnouncementSettings} me=${me} />`}
-      ${tab === 'Notifications' && html`<${NotifySettings} />`} ${tab === 'License' && html`<${LicenseSettings} />`}
+      ${tab === 'Notifications' && html`<${NotifySettings} />`}
+      ${tab === 'License' && html`<${ProLicensePanel ?? LicenseSettings} />`}
       ${tab === 'Audit log' && html`<${AuditLogSettings} />`}
       ${tab === 'Custom emoji' && html`<${CustomEmojiSettings} />`}
       ${tab === 'Users' && html`<${AdminUsersSettings} />`} ${tab === 'Groups' && html`<${GroupsSettings} />`}

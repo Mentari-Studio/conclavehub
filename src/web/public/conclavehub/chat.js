@@ -15,6 +15,7 @@ import { uiConfirm } from './modal.js';
 import { NAV, clockOpts } from './pages.js';
 import { onEventConnection, subscribe } from './events.js';
 import { BASE, currentPath, link, navigate } from './router.js';
+import { ProBanner } from './pro-panels.js';
 import { agentAvatar } from './avatar.js';
 import { AddAgentsDialog, WorkspacePage, noteOpened } from './workspaces.js';
 import { WorkspaceLogo } from './workspace-logo.js';
@@ -3634,6 +3635,7 @@ export function GlobalHeader({ me, shell, children }) {
         <${MeMenu} me=${me} shell=${shell} />
       </div>
     </header>
+    <${ProBanner} me=${me} />
     <${AnnouncementBar} />`;
 }
 
