@@ -5529,7 +5529,7 @@ const LICENSE_COMPARISON_ROWS = [
     'Managed 24/7 Cloud Host',
   ],
   ['Runs while your PC is off', 'No (sleeps with PC)', 'Depends on your server', 'Yes · 24/7 Always On'],
-  ['Users & RBAC', '1 owner', '25–50 team seats · RBAC', 'Team seats · RBAC'],
+  ['Users & RBAC', '1 owner', '5 or 15 users · RBAC', 'Team seats · RBAC'],
   ['Coding CLIs, Worktrees, MCP & 3D Avatars', '✓ Unlimited', '✓ Unlimited', '✓ Unlimited'],
   ['SSO / OAuth2 & Audit Log Export', '—', '✓ Google, GitHub, OIDC + JSONL', '✓ Included'],
   ['Encrypted S3 / R2 Backups & Push Relay', '—', '✓ S3/R2 + Zero-VPN Relay + FCM', '✓ Auto daily snapshots + Relay'],
@@ -5568,7 +5568,7 @@ function LicenseSettings() {
           <h3 id="lic-pro-h" style="margin:0">ConclaveHub Pro (Self-Hosted)</h3>
           <span class="badge">For teams</span>
         </div>
-        <div class="license-price">Self-hosted <small>· 25–50 team seats</small></div>
+        <div class="license-price">Self-hosted <small>· 5 or 15 users</small></div>
         <p class="hint">Run on your own VPS, garage server, or Proxmox node with full enterprise controls.</p>
         <ul class="license-perks">
           <li><span>Multi-user RBAC, Admin / Member / Viewer roles & per-seat spend caps</span></li>
