@@ -181,6 +181,41 @@ export function formatSelectionSummary(sel, clis = [], endpoints = []) {
   };
 }
 
+/**
+ * The order an agent really runs on, and where it comes from. Mirrors `chainOf` in src/agents/auto-router.ts:
+ * the agent's own order, else the Worker or Lead order from Usage, else its single preferred engine.
+ */
+export function effectiveChain(agent, quota, isLead) {
+  if (agent.cliChain?.length) return { from: 'own', chain: agent.cliChain };
+  if (!isLead && quota?.defaultWorkerCliChain?.length) return { from: 'worker', chain: quota.defaultWorkerCliChain };
+  if (quota?.defaultCliChain?.length) return { from: 'lead', chain: quota.defaultCliChain };
+  return {
+    from: 'agent',
+    chain: [{ cli: agent.preferredCli || 'claude', ...(agent.preferredModel ? { model: agent.preferredModel } : {}) }],
+  };
+}
+
+/** Read-only engine order with the quota left on each step. */
+export function EngineList({ chain, usage, clis, endpoints, effort }) {
+  const readings = Array.isArray(usage) ? usage : [];
+  return html`<ol class="pg-chain-list">
+    ${chain.map((c, i) => {
+      const src = c.endpoint || c.cli;
+      const r = readings.find((x) => x.source === src || x.source.startsWith(src + ':'));
+      const pct = r?.remainingPct === undefined ? null : Math.round(r.remainingPct);
+      const s = formatSelectionSummary({ ...c, effort: c.effort || effort }, clis, endpoints);
+      return html`<li key=${i} class="pg-chain">
+        <span class="pg-chain-n">${i + 1}</span>
+        <span class="grow engine-step">
+          <strong>${s.cliLabel}</strong>
+          <span class="meta">${s.modelLabel}${c.endpoint ? ` via ${s.sourceLabel}` : ''}${s.effortLabel}</span>
+        </span>
+        ${pct !== null && html`<span class=${'pg-left' + (pct < 20 ? ' low' : '')}>${pct}% left</span>`}
+      </li>`;
+    })}
+  </ol>`;
+}
+
 export function HarnessPickerModal({
   open,
   onClose,

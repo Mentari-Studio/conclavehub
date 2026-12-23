@@ -96,9 +96,9 @@ const WAIT_SIGNALS = ['stop', 'idle', 'exit', 'working', 'blocked'] as const;
  * Caching hints the 2026-07-28 revision REQUIRES on `server/discover` and `tools/list`
  * results (Claude Code 2.1.296 rejects a modern `tools/list` without them, so the
  * server connects and shows no tools: measured). The tool list is fixed for the life of
- * this process and the same for every caller, hence a long TTL and public scope.
+ * this process, hence a long TTL.
  */
-const CACHE_HINTS = { ttlMs: 3_600_000, cacheScope: 'public' } as const;
+const CACHE_HINTS = { ttlMs: 3_600_000, cacheScope: 'private' } as const;
 
 const SERVER_INSTRUCTIONS =
   'ConclaveHub runs AI coding agent CLIs (Claude Code, Codex, Gemini CLI, OpenCode, Antigravity, Grok, DeepSeek, OMP) ' +
@@ -189,6 +189,39 @@ const timeoutProperty = {
   maximum: MAX_WAIT_MS,
   description: `How long to wait, in ms (default ${DEFAULT_WAIT_MS}, max ${MAX_WAIT_MS}). Keep it under your own tool-call timeout; call again to keep waiting.`,
 };
+
+const LEAD_ONLY_TOOLS = [
+  'lead_quick_task',
+  'lead_clarify',
+  'lead_propose_plan',
+  'lead_start_team_planning',
+  'lead_start_research',
+  'lead_sync_workers',
+  'lead_complete_workflow',
+  'answer_worker_prompt',
+  'list_pending_prompts',
+  'resolve_decision',
+  'escalate_decision',
+  'get_usage_overview',
+];
+const ASSISTANT_ONLY_TOOLS = ['workspaces_overview', 'workspaces_search', 'reminder'];
+/** Raw session control: team agents hand work over with delegate_task instead. */
+const SESSION_TOOLS = ['start_session', 'send_prompt', 'wait_for_session', 'interrupt_session', 'delete_session'];
+
+/**
+ * The tools one role is shown (`/api/agents/self/tool-profile`). A shorter list costs fewer tokens and gives a weak
+ * model fewer wrong choices. Not a permission: a hidden tool still answers, and the server checks every call.
+ */
+export function toolsForRole(tools: ToolDefinition[], role: unknown): ToolDefinition[] {
+  const hidden = new Set(
+    role === 'lead'
+      ? [...ASSISTANT_ONLY_TOOLS, ...SESSION_TOOLS]
+      : role === 'member'
+        ? [...LEAD_ONLY_TOOLS, ...ASSISTANT_ONLY_TOOLS, ...SESSION_TOOLS]
+        : []
+  );
+  return tools.filter((t) => !hidden.has(t.name));
+}
 
 /**
  * The tools, in a fixed order (the spec asks for deterministic `tools/list` output, which
@@ -779,6 +812,28 @@ const AGENT_TOOL_DEFINITIONS: ToolDefinition[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
   {
+    name: 'lead_quick_task',
+    title: 'Hand one small change to one worker (Lead)',
+    description:
+      'For one small, clear change: starts it with one worker at once, with no questions, team planning or plan approval. ' +
+      'It closes by itself once the result passes its check. Use lead_clarify when the work has several steps or is unclear.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        channel: { type: 'string', maxLength: 44 },
+        thread: { type: 'string', maxLength: 30, description: 'Thread root message ID' },
+        to: { type: 'string', maxLength: 40, description: 'Agent id of the worker (list_agents)' },
+        title: { type: 'string', minLength: 1, maxLength: 200 },
+        brief: { type: 'string', minLength: 1, maxLength: 20000 },
+        scope: { type: 'string', minLength: 1, maxLength: 2000, description: 'Files or modules the worker may change' },
+        acceptance_criteria: { type: 'string', minLength: 1, maxLength: 2000 },
+      },
+      required: ['channel', 'thread', 'to', 'title', 'brief', 'scope', 'acceptance_criteria'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  {
     name: 'lead_clarify',
     title: 'Ask structured multiple-choice clarification questions (Lead)',
     description:
@@ -790,6 +845,13 @@ const AGENT_TOOL_DEFINITIONS: ToolDefinition[] = [
         thread: { type: 'string', maxLength: 30, description: 'Thread root message ID' },
         title: { type: 'string', minLength: 1, maxLength: 200 },
         text: { type: 'string', maxLength: 2000, description: 'Short intro message shown above the wizard card' },
+        agents: {
+          type: 'array',
+          items: { type: 'string', maxLength: 80 },
+          maxItems: 50,
+          description:
+            'Agent ids whose area this touches: only they join team planning. When unsure, include them; leave out to ask everyone.',
+        },
         questions: {
           type: 'array',
           minItems: 1,
@@ -830,7 +892,7 @@ const AGENT_TOOL_DEFINITIONS: ToolDefinition[] = [
     name: 'lead_propose_plan',
     title: 'Propose an execution plan for user approval (Lead)',
     description:
-      'Present a concise step-by-step Plan card in the thread awaiting user approval. Pass message_id to update your existing lead_clarify message in place, or omit it to post a new plan message.',
+      'Present a concise step-by-step Plan card in the thread awaiting user approval. Give every step a worker: once approved, ConclaveHub hands the steps out itself, in order. Work that passes the tests is merged without you; you check the results that add or change tests. Pass message_id to update your existing lead_clarify message in place, or omit it to post a new plan message.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -853,11 +915,25 @@ const AGENT_TOOL_DEFINITIONS: ToolDefinition[] = [
             properties: {
               title: { type: 'string', maxLength: 240 },
               detail: { type: 'string', maxLength: 500 },
-              worker: { type: 'string', maxLength: 80 },
+              worker: { type: 'string', maxLength: 80, description: 'Agent id who does this step' },
+              tests: {
+                type: 'string',
+                maxLength: 500,
+                description: 'What must be tested for this step: normal cases, edge cases, errors',
+              },
+              parallel: {
+                type: 'boolean',
+                description: 'True only when it can run at the same time as the step before it, on other files',
+              },
             },
             required: ['title'],
             additionalProperties: false,
           },
+        },
+        verify: {
+          type: 'string',
+          maxLength: 300,
+          description: "Command that runs the project's tests, e.g. npm test. ConclaveHub runs it on every result.",
         },
         research_notes: {
           type: 'array',
@@ -883,7 +959,7 @@ const AGENT_TOOL_DEFINITIONS: ToolDefinition[] = [
     name: 'lead_start_team_planning',
     title: 'Start autonomous team planning in #agent-discussion (Lead)',
     description:
-      'Open a bounded (max 3 rounds) team planning thread in #agent-discussion with all workspace agents before compiling the final Plan via lead_propose_plan.',
+      'Open a team planning thread in #agent-discussion with the agents involved before compiling the final Plan via lead_propose_plan. One round, more only while a conflict is open.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -892,7 +968,18 @@ const AGENT_TOOL_DEFINITIONS: ToolDefinition[] = [
         message_id: { type: 'string', maxLength: 40, description: 'Lead workflow message ID from lead_clarify' },
         title: { type: 'string', minLength: 1, maxLength: 200 },
         goal_context: { type: 'string', minLength: 1, maxLength: 6000, description: 'User request + Clarify answers' },
-        max_rounds: { type: 'integer', minimum: 1, maximum: 3, description: 'Default 3 rounds' },
+        max_rounds: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 3,
+          description: 'Limit while conflicts stay open (default 3)',
+        },
+        agents: {
+          type: 'array',
+          items: { type: 'string', maxLength: 80 },
+          maxItems: 50,
+          description: 'Agent ids to ask; leave out for those named in lead_clarify, or everyone.',
+        },
       },
       required: ['channel', 'thread', 'message_id', 'title', 'goal_context'],
       additionalProperties: false,
@@ -1670,6 +1757,10 @@ function structuredResult(structured: Record<string, unknown>, isError = false):
   return { text: JSON.stringify(structured, null, 2), structured, isError };
 }
 
+/** Non-empty strings of an array argument. */
+const readNames = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string' && v.trim() !== '').slice(0, 50) : [];
+
 // Argument readers: the schema in tools/list is advisory to the client, so every value
 // is checked again here and a bad one is an isError result the model can correct.
 function readString(
@@ -2330,6 +2421,38 @@ export function createToolRunner(deps: ToolRunnerDeps) {
         signal
       );
     },
+    async lead_quick_task(args, signal) {
+      const title = readString(args, 'title', { required: true, max: 200 })!;
+      const to = readString(args, 'to', { required: true, max: 40 })!;
+      const task = {
+        to,
+        title,
+        brief: readString(args, 'brief', { required: true, max: 20000 }),
+        scope: readString(args, 'scope', { required: true, max: 2000 }),
+        acceptanceCriteria: readString(args, 'acceptance_criteria', { required: true, max: 2000 }),
+        planStepId: 'step-1',
+      };
+      await agentCall(
+        {
+          method: 'POST',
+          path: '/api/agents/self/post',
+          body: {
+            channel: readString(args, 'channel', { required: true, max: 44 }),
+            thread: readString(args, 'thread', { required: true, max: 30 }),
+            text: title,
+            leadWorkflow: {
+              title,
+              stage: 'goal',
+              workflowMode: 'fast',
+              plan: { steps: [{ title, worker: to }] },
+              tasks: [{ id: 'step-1', label: `${to} — ${title}`.slice(0, 240), status: 'pending' }],
+            },
+          },
+        },
+        signal
+      );
+      return agentCall({ method: 'POST', path: '/api/agents/self/delegate', body: task }, signal);
+    },
     async lead_clarify(args, signal) {
       const channel = readString(args, 'channel', { required: true, max: 44 });
       const thread = readString(args, 'thread', { required: true, max: 30 });
@@ -2337,6 +2460,10 @@ export function createToolRunner(deps: ToolRunnerDeps) {
       const text =
         readString(args, 'text', { max: 2000 }) || `Clarification needed before drafting plan for "${title}":`;
       const rawQuestions = Array.isArray(args.questions) ? args.questions : [];
+      if (!rawQuestions.length)
+        throw new ToolError(
+          'Nothing was asked: `questions` is empty. If the request is clear, call lead_propose_plan now.'
+        );
       const questions = rawQuestions.map((q: Record<string, unknown>, idx: number) => ({
         id: typeof q.id === 'string' && q.id ? q.id : `q${idx + 1}`,
         question: String(q.question || ''),
@@ -2352,7 +2479,13 @@ export function createToolRunner(deps: ToolRunnerDeps) {
             channel,
             thread,
             text,
-            leadWorkflow: { title, stage: 'clarify', workflowMode: 'strict', questions },
+            leadWorkflow: {
+              title,
+              stage: 'clarify',
+              workflowMode: 'strict',
+              questions,
+              ...(readNames(args.agents).length ? { involved: readNames(args.agents) } : {}),
+            },
           },
         },
         signal
@@ -2365,6 +2498,7 @@ export function createToolRunner(deps: ToolRunnerDeps) {
       const title = readString(args, 'title', { required: true, max: 200 });
       const subtitle = readString(args, 'subtitle', { max: 300 });
       const text = readString(args, 'text', { max: 2000 }) || `Proposed execution plan for "${title}":`;
+      const verify = readString(args, 'verify', { max: 300 });
       const steps = Array.isArray(args.steps) ? args.steps : [];
       const rawNotes = Array.isArray(args.research_notes) ? args.research_notes : [];
       const researchNotes = rawNotes
@@ -2379,7 +2513,7 @@ export function createToolRunner(deps: ToolRunnerDeps) {
       const leadWorkflow = {
         title,
         stage: 'plan',
-        plan: { ...(subtitle ? { subtitle } : {}), steps },
+        plan: { ...(subtitle ? { subtitle } : {}), steps, ...(verify ? { verify } : {}) },
         ...(researchNotes.length ? { researchNotes } : {}),
         tasks,
       };
@@ -2420,6 +2554,7 @@ export function createToolRunner(deps: ToolRunnerDeps) {
             title,
             goalContext,
             ...(maxRounds !== undefined ? { maxRounds } : {}),
+            ...(readNames(args.agents).length ? { participants: readNames(args.agents) } : {}),
           },
         },
         signal
@@ -2915,6 +3050,11 @@ export function createToolRunner(deps: ToolRunnerDeps) {
     has(name: string): boolean {
       return Object.prototype.hasOwnProperty.call(tools, name);
     },
+    /** This session's agent role, or undefined (a plain session, or the server did not say). */
+    async role(): Promise<unknown> {
+      const res = await call({ method: 'GET', path: '/api/agents/self/tool-profile' }).catch(() => undefined);
+      return (res?.json?.data as { role?: unknown } | undefined)?.role;
+    },
     async run(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
       try {
         return await tools[name](args, signal);
@@ -2972,6 +3112,11 @@ export function createMcpServer(options: McpServerOptions) {
     clientId: `conclavehub-mcp-${randomBytes(4).toString('hex')}`,
     now: options.now,
   });
+  /** Asked once per process, so the list stays the same for the client's prompt cache. All tools when unknown. */
+  let roleTools: Promise<ToolDefinition[]> | undefined;
+  async function listForRole(): Promise<ToolDefinition[]> {
+    return config.selfId ? toolsForRole(tools, await runner.role()) : tools;
+  }
   const inflight = new Map<JsonRpcId, AbortController>();
   let closed = false;
 
@@ -3048,7 +3193,8 @@ export function createMcpServer(options: McpServerOptions) {
         sendResult(id, {}, modern);
         return;
       case 'tools/list':
-        sendResult(id, modern ? { tools, ...CACHE_HINTS } : { tools }, modern);
+        roleTools ??= listForRole();
+        sendResult(id, modern ? { tools: await roleTools, ...CACHE_HINTS } : { tools: await roleTools }, modern);
         return;
       case 'tools/call': {
         const name = params.name;

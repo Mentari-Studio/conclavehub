@@ -2577,3 +2577,227 @@ dialog.modal-sheet.provider-modal:not([open]) {
     grid-template-columns: 1fr;
   }
 }
+
+/* Usage statistics (UsagePage): cards, bar chart, sortable table. */
+.us-stats {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-4);
+}
+.us-stats h3 {
+  margin: 0 0 var(--ui-space-2);
+  font-size: 15px;
+}
+.us-stats .row-head h3 {
+  margin: 0;
+}
+.us-stats .row-head {
+  flex-wrap: wrap;
+  row-gap: var(--ui-space-2);
+}
+.us-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
+  gap: var(--ui-space-3);
+}
+.us-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  min-width: 0;
+}
+.us-kpi .pg-big {
+  overflow-wrap: anywhere;
+}
+.us-chart-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+}
+.us-readout {
+  min-height: 1.4em;
+  margin: 0;
+}
+.us-chart {
+  height: 180px;
+  border-bottom: 1px solid var(--ui-border);
+  border-radius: 4px;
+}
+.us-chart:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+.us-chart svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.us-chart rect {
+  fill: var(--ui-accent);
+  opacity: 0.55;
+}
+.us-chart rect.on {
+  opacity: 1;
+}
+.us-axis {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+}
+.us-stats .us-bar-row {
+  grid-template-columns: minmax(80px, 170px) minmax(0, 1fr) 56px;
+}
+.us-stats .us-bar-row .trunc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.us-stats .pg-cols > .pg-box {
+  min-width: 0;
+}
+.us-sort {
+  all: unset;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  white-space: nowrap;
+}
+.us-sort:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+.us-table td.trunc {
+  max-width: 220px;
+}
+.us-table td.num {
+  white-space: nowrap;
+}
+
+/* Agent tiles (Learning) and the agent picker: one height, long roles cut with an ellipsis. */
+.panel.agent-tile {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--ui-space-3);
+  width: 100%;
+  height: 100%;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.panel.agent-tile:hover {
+  border-color: var(--ui-accent);
+}
+.agent-tile-text {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.agent-tile-text > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-tile .av,
+.picker-card .av,
+.agent-pick .av {
+  flex: none;
+  border-radius: var(--ui-radius-md);
+}
+.picker-grid.agents {
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+}
+.picker-card.with-av {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--ui-space-2);
+}
+.agent-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+}
+
+/* Agent engine order (EngineList). */
+.engine-step {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--ui-space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Learning > Memory. */
+.mem-search {
+  display: flex;
+  gap: var(--ui-space-2);
+}
+.mem-search input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: var(--ui-control-h);
+  padding: 0 var(--ui-space-3);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  font: inherit;
+}
+.mem-list > li {
+  padding: var(--ui-space-3) 0;
+  border-top: 1px solid var(--ui-border);
+  overflow-wrap: anywhere;
+}
+.mem-list > li:first-child {
+  border-top: 0;
+}
+.mem-tool {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-3);
+}
+.mem-tool > .grow {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.mem-import {
+  display: flex;
+  gap: var(--ui-space-2);
+  min-width: 0;
+}
+.pg-box .mem-import select {
+  width: auto;
+  max-width: 160px;
+  height: var(--ui-control-h-sm);
+  min-height: 0;
+  padding: 0 var(--ui-space-2);
+}
+.hub-live {
+  height: var(--ui-control-h-sm);
+  padding: 0 10px;
+}
+
+/* Settings sidebar: icons, and rows tight enough to scan every section. */
+.pg-nav-group .pg-nav-list button {
+  min-height: 34px;
+  padding-block: 4px;
+}
+.pg-nav-group .pg-nav-list li {
+  padding: 0;
+}
+.pg-nav-group .pg-nav-heading {
+  padding-inline: 20px;
+}
+.pg-nav-ico {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}

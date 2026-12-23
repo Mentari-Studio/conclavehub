@@ -201,6 +201,7 @@ describe('protocol: both eras', () => {
       'report_result',
       'post_message',
       'edit_message',
+      'lead_quick_task',
       'lead_clarify',
       'lead_propose_plan',
       'lead_start_team_planning',

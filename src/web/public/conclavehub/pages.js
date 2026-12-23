@@ -10,8 +10,10 @@ import { api, errorText } from './api.js';
 import { uiAlert, uiConfirm } from './modal.js';
 import {
   EffortSlider,
+  EngineList,
   HarnessPickerModal,
   ModelPickerModal,
+  effectiveChain,
   formatSelectionSummary,
   getEffortLevelsForSelection,
 } from './model-picker.js';
@@ -64,6 +66,7 @@ import {
   STT_LANGUAGES,
   SkillWorkshopPanel,
 } from './v2-panels.js';
+import * as proPanels from './pro-panels.js';
 import {
   PRO_SETTINGS_GROUPS,
   PRO_SETTINGS_LEADS,
@@ -1102,9 +1105,7 @@ export function AgentsPage({ id, tab }) {
   const [list, , reload, raw] = useAgents();
   const [q, setQ] = useState('');
   const [adding, setAdding] = useState(false);
-  const shown = list.filter((a) =>
-    `${a.name} ${a.role ?? ''} ${a.preferredCli ?? ''}`.toLowerCase().includes(q.toLowerCase())
-  );
+  const shown = list.filter((a) => `${a.name} ${a.role ?? ''}`.toLowerCase().includes(q.toLowerCase()));
   const cur = id ?? list[0]?.id;
   const missing = id && Array.isArray(raw) && !list.some((a) => a.id === id);
   return html`<div class="pg-two pg-agents">
@@ -1134,7 +1135,7 @@ export function AgentsPage({ id, tab }) {
       <input
         class="pg-nav-search"
         type="search"
-        placeholder="Name, role, CLI"
+        placeholder="Name or role"
         aria-label="Find an agent"
         value=${q}
         onInput=${(e) => setQ(e.target.value)}
@@ -1155,8 +1156,7 @@ export function AgentsPage({ id, tab }) {
               >
                 <img class="av" src=${agentAvatar(a)} alt="" width="32" height="32" />
                 <span class="grow"
-                  ><span class="name">${a.name}</span
-                  ><span class="sub">${a.role ? `${roleTitle(a.role)} · ` : ''}${a.preferredCli}</span></span
+                  ><span class="name">${a.name}</span><span class="sub">${a.role ? roleTitle(a.role) : ''}</span></span
                 >
               </a>
             </li>`
@@ -1195,7 +1195,8 @@ const AGENT_TABS = ['Overview', 'Personality', 'Memory', 'Skills', 'Activity'];
 function AgentOverview({ a, onSaved, onAppearanceSaved }) {
   return html`<div class="stack">
     <${AgentProfile} a=${a} onSaved=${onSaved} />
-    <${CliChain} a=${a} onSaved=${onSaved} />
+    <${AgentEngine} a=${a} onSaved=${onSaved} />
+    <${RolePack} a=${a} onSaved=${onSaved} />
     <${AgentMcpAccess} agent=${a} onSaved=${onSaved} />
     <section class="pg-box stack">
       <h2>Appearance</h2>
@@ -1213,163 +1214,20 @@ function AgentActivityTab({ a }) {
 }
 
 function AgentProfile({ a, onSaved }) {
-  const [clis, reloadClis] = useApi('api/clis?readiness=1');
-  const [endpoints, reloadEndpoints] = useApi('api/model-endpoints');
-  const [overview, reloadOverview] = useApi('api/agents/usage/overview');
-  const [harnessOpen, setHarnessOpen] = useState(false);
-  const [modelOpen, setModelOpen] = useState(false);
-  const lastSyncRef = useRef(0);
-  useEffect(() => {
-    const sync = () => {
-      if (document.visibilityState !== 'visible' || Date.now() - lastSyncRef.current < 15_000) return;
-      lastSyncRef.current = Date.now();
-      void reloadClis();
-      void reloadEndpoints();
-      void reloadOverview();
-    };
-    const onUsageChanged = () => {
-      void reloadClis();
-      void reloadOverview();
-    };
-    window.addEventListener('focus', sync);
-    document.addEventListener('visibilitychange', sync);
-    window.addEventListener('conclavehub:usage-changed', onUsageChanged);
-    return () => {
-      window.removeEventListener('focus', sync);
-      document.removeEventListener('visibilitychange', sync);
-      window.removeEventListener('conclavehub:usage-changed', onUsageChanged);
-    };
-  }, []);
-  const action = usePageAction();
-  const activeChainEndpoint =
-    Array.isArray(a.cliChain) && a.cliChain.length > 0 && a.cliChain[0]?.cli === a.preferredCli
-      ? a.cliChain[0]?.endpoint || ''
-      : '';
-  const effortLevels = getEffortLevelsForSelection(a.preferredCli || 'claude', a.preferredModel || '', overview);
-  const summary = formatSelectionSummary(
-    {
-      cli: a.preferredCli || 'claude',
-      endpoint: activeChainEndpoint,
-      model: a.preferredModel || '',
-      effort: a.preferredEffort || '',
-    },
-    clis,
-    endpoints
-  );
-  const saveQuick = (patch) =>
-    action.run('Saving…', async () => {
-      await actionRequest(`api/agents/${enc(a.id)}`, { method: 'PATCH', body: patch }, 'Check this agent and retry.');
-      await onSaved();
-      return 'Saved.';
-    });
   return html`<div class="pg-grid-2 fill-last">
-      <section class="pg-box stack">
-        <dl class="facts">
-          <dt>Role</dt>
-          <dd>${a.role || '—'}</dd>
-          <dt>Harness</dt>
-          <dd>
-            <button
-              type="button"
-              class="engine-pick-card"
-              disabled=${!!action.busy}
-              onClick=${() => setHarnessOpen(true)}
-            >
-              <span class="engine-pick-main">
-                <span class="engine-pick-kicker">Harness</span>
-                <strong>${summary.cliLabel}</strong>
-              </span>
-              <span class="badge">Change</span>
-            </button>
-          </dd>
-          <dt>Model</dt>
-          <dd>
-            <button
-              type="button"
-              class="engine-pick-card"
-              disabled=${!!action.busy}
-              onClick=${() => setModelOpen(true)}
-            >
-              <span class="engine-pick-main">
-                <span class="engine-pick-kicker">${summary.sourceLabel}</span>
-                <strong>${summary.modelLabel}</strong>
-              </span>
-              <span class="badge">Change</span>
-            </button>
-          </dd>
-          <dt>Thinking</dt>
-          <dd>
-            <${EffortSlider}
-              levels=${effortLevels}
-              value=${a.preferredEffort || ''}
-              disabled=${!!action.busy}
-              ariaLabel="Thinking effort"
-              onChange=${(lvl) => void saveQuick({ preferredEffort: lvl || undefined })}
-            />
-          </dd>
-          <dt>Computer</dt>
-          <dd>${!a.host || a.host === 'local' ? 'This computer' : a.host}</dd>
-          <dt>Tier</dt>
-          <dd>${a.tier || '—'}</dd>
-        </dl>
-        <${ActionStatus} action=${action} />
-      </section>
-      <${AssistantSwitch} a=${a} onSaved=${onSaved} />
-    </div>
-    <${HarnessPickerModal}
-      open=${harnessOpen}
-      onClose=${() => setHarnessOpen(false)}
-      title=${`Harness for ${a.name}`}
-      selectedCli=${a.preferredCli || 'claude'}
-      clis=${clis}
-      onSelect=${(nextCli) => {
-        const keepProvider = activeChainEndpoint && nextCli.supportsCustomEndpoint !== false;
-        const nextModel = keepProvider ? a.preferredModel || '' : '';
-        const nextLevels = getEffortLevelsForSelection(nextCli.id, nextModel, overview);
-        const keepEffort = a.preferredEffort && nextLevels.includes(a.preferredEffort) ? a.preferredEffort : undefined;
-        void saveQuick({
-          preferredCli: nextCli.id,
-          preferredEffort: keepEffort,
-          ...(keepProvider ? {} : { preferredModel: undefined }),
-        });
-      }}
-    />
-    <${ModelPickerModal}
-      open=${modelOpen}
-      onClose=${() => setModelOpen(false)}
-      showEffort=${false}
-      title=${`Model for ${a.name}`}
-      cli=${a.preferredCli || 'claude'}
-      selectedEndpoint=${activeChainEndpoint}
-      selectedModel=${a.preferredModel || ''}
-      selectedEffort=${a.preferredEffort || ''}
-      clis=${clis}
-      endpoints=${endpoints}
-      onSelect=${({ endpoint, model }) => {
-        const nextLevels = getEffortLevelsForSelection(a.preferredCli || 'claude', model || '', overview);
-        const keepEffort = a.preferredEffort && nextLevels.includes(a.preferredEffort) ? a.preferredEffort : undefined;
-        void saveQuick({
-          preferredCli: a.preferredCli || 'claude',
-          preferredModel: model || undefined,
-          preferredEffort: keepEffort,
-          ...(endpoint
-            ? {
-                cliChain: [
-                  {
-                    cli: a.preferredCli || 'claude',
-                    endpoint,
-                    ...(model ? { model } : {}),
-                    ...(keepEffort ? { effort: keepEffort } : {}),
-                  },
-                ],
-              }
-            : activeChainEndpoint
-              ? { cliChain: [] }
-              : {}),
-        });
-      }}
-    />
-    <${RolePack} a=${a} onSaved=${onSaved} />`;
+    <section class="pg-box stack">
+      <h2>Profile</h2>
+      <dl class="facts">
+        <dt>Role</dt>
+        <dd>${a.role || '—'}</dd>
+        <dt>Computer</dt>
+        <dd>${!a.host || a.host === 'local' ? 'This computer' : a.host}</dd>
+        <dt>Tier</dt>
+        <dd>${a.tier || '—'}</dd>
+      </dl>
+    </section>
+    <${AssistantSwitch} a=${a} onSaved=${onSaved} />
+  </div>`;
 }
 
 /** Personal assistant: what the agent may read beyond its own workspace. The user's grant, off by default. */
@@ -1767,126 +1625,84 @@ function FallbackChainEditor({ chain, onChange, clis, endpoints, disabled, hideA
   </div>`;
 }
 
-/** The agent's coding engine fallback priority: follow global order or configure a custom chain per agent. */
-function CliChain({ a, onSaved }) {
+/** What this agent runs on: the team default owned by Usage, or an order of its own. The only place to change it. */
+function AgentEngine({ a, onSaved }) {
   const [usage] = useApi('api/agents/usage');
   const [quota] = useApi('api/agents/quota');
   const [clis] = useApi('api/clis?readiness=1');
   const [endpoints] = useApi('api/model-endpoints');
+  const [wss] = useApi('api/workspaces');
   const action = usePageAction();
-
-  const hasCustom = Array.isArray(a.cliChain) && a.cliChain.length > 0;
-  const globalChain = Array.isArray(quota?.defaultCliChain) ? quota.defaultCliChain : [];
-  const [mode, setMode] = useState(() => (hasCustom ? 'custom' : 'global'));
-  const [draft, setDraft] = useState(() =>
-    hasCustom
-      ? a.cliChain
-      : globalChain.length
-        ? globalChain
-        : [{ cli: a.preferredCli, ...(a.preferredModel ? { model: a.preferredModel } : {}) }]
-  );
-
+  const hasOwn = a.cliChain?.length > 0;
+  const [own, setOwn] = useState(hasOwn);
+  const [draft, setDraft] = useState(null);
   useEffect(() => {
-    const customNow = Array.isArray(a.cliChain) && a.cliChain.length > 0;
-    setMode(customNow ? 'custom' : 'global');
-    if (customNow) setDraft(a.cliChain);
-    else if (globalChain.length) setDraft(globalChain);
-    else setDraft([{ cli: a.preferredCli, ...(a.preferredModel ? { model: a.preferredModel } : {}) }]);
-  }, [a.id, JSON.stringify(a.cliChain ?? []), JSON.stringify(globalChain)]);
+    setOwn(hasOwn);
+    setDraft(null);
+  }, [a.id, JSON.stringify(a.cliChain ?? [])]);
 
-  const u = Array.isArray(usage) ? usage : [];
+  if (!quota || quota.error || !wss || wss.error)
+    return html`<section class="pg-box stack">
+      <h2>AI engine</h2>
+      <${LoadStatus} value=${quota?.error ? quota : wss} />
+    </section>`;
 
-  const saveGlobal = () =>
-    action.run('Switching to global priority…', async () => {
-      await actionRequest(
-        `api/agents/${enc(a.id)}`,
-        { method: 'PATCH', body: { cliChain: [] } },
-        'Could not switch to global priority.'
-      );
-      if (onSaved) await onSaved();
-      return `${a.name} now follows the global fallback priority.`;
+  const alwaysLead = a.roleId === 'lead' || !!a.permissions?.assistant;
+  const leads = wss.filter((w) => w.lead === a.id);
+  const team = { ...a, cliChain: [] };
+  const asLead = effectiveChain(team, quota, true);
+  const asWorker = effectiveChain(team, quota, false);
+  const orders = alwaysLead
+    ? [asLead]
+    : leads.length && asWorker.from === 'worker'
+      ? [{ ...asLead, where: `In ${leads.map((w) => w.name).join(', ')}, where ${a.name} leads` }, asWorker]
+      : [asWorker];
+  const NOTE = {
+    lead: 'Lead order from Usage',
+    worker: 'Worker order from Usage',
+    agent: 'No team order is set on Usage yet, so this agent runs on one engine',
+  };
+  const chain = draft ?? (hasOwn ? a.cliChain : orders[0].chain);
+
+  const save = (body, done) =>
+    action.run('Saving…', async () => {
+      await actionRequest(`api/agents/${enc(a.id)}`, { method: 'PATCH', body }, 'Could not save the AI engine.');
+      await onSaved();
+      return done;
     });
-
-  const saveCustom = () => {
-    const cleaned = cleanChainEntries(draft);
-    if (!cleaned.length) return;
-    void action.run('Saving priority order…', async () => {
-      await actionRequest(
-        `api/agents/${enc(a.id)}`,
-        {
-          method: 'PATCH',
-          body: {
-            preferredCli: cleaned[0].cli,
-            ...(cleaned[0].model ? { preferredModel: cleaned[0].model } : {}),
-            cliChain: cleaned,
-          },
-        },
-        'Could not save engine priority order.'
-      );
-      if (onSaved) await onSaved();
-      return `Saved custom priority chain (${cleaned.length} step${cleaned.length === 1 ? '' : 's'}).`;
-    });
+  const saveOwn = () => {
+    const cleaned = cleanChainEntries(chain);
+    const [first] = cleaned;
+    if (!first) return;
+    void save(
+      {
+        cliChain: cleaned,
+        preferredCli: first.cli,
+        preferredModel: (!first.endpoint && first.model) || null,
+        preferredEffort: null,
+      },
+      `Saved. ${a.name} now uses its own order.`
+    );
   };
 
-  const activePreview =
-    globalChain.length > 0
-      ? globalChain
-      : [{ cli: a.preferredCli, ...(a.preferredModel ? { model: a.preferredModel } : {}) }];
-
-  return html`<section class="pg-box stack">
+  return html`<section class="pg-box stack" aria-labelledby="ag-engine">
     <div class="pg-row-between">
-      <div>
-        <h2>AI Engine & Fallback Priority</h2>
-        <p class="meta">When #1 runs out of 5-hour or weekly quota, new work automatically shifts to #2, then #3.</p>
+      <div class="grow">
+        <h2 id="ag-engine">AI engine</h2>
+        <p class="meta">What ${a.name} runs on. Work starts on 1 and moves down when a plan runs out.</p>
       </div>
-      <div class="pg-actions" role="radiogroup" aria-label="Priority mode">
-        <button
-          type="button"
-          class=${'btn small' + (mode === 'global' ? ' primary' : '')}
-          aria-pressed=${mode === 'global'}
-          onClick=${() => setMode('global')}
-        >
-          Global priority
+      <div class="pg-chips" role="group" aria-label="Engine order">
+        <button type="button" class=${own ? '' : 'on'} aria-pressed=${!own} onClick=${() => setOwn(false)}>
+          Team default
         </button>
-        <button
-          type="button"
-          class=${'btn small' + (mode === 'custom' ? ' primary' : '')}
-          aria-pressed=${mode === 'custom'}
-          onClick=${() => setMode('custom')}
-        >
-          Custom for ${a.name}
+        <button type="button" class=${own ? 'on' : ''} aria-pressed=${own} onClick=${() => setOwn(true)}>
+          Only for ${a.name}
         </button>
       </div>
     </div>
-    ${mode === 'global'
-      ? html`<div class="stack">
-          <ol class="pg-chain-list">
-            ${activePreview.map((c, i) => {
-              const src = c.endpoint || c.cli;
-              const r = u.find((x) => x.source === src || x.source.startsWith(src + ':'));
-              const pct = r?.remainingPct === undefined ? null : Math.round(r.remainingPct);
-              return html`<li key=${i} class="pg-chain">
-                <span class="pg-chain-n">${i + 1}</span>
-                <span class="grow mono"
-                  >${c.endpoint ? `${c.endpoint} (${c.cli})` : c.cli}${c.model ? ` · ${c.model}` : ''}</span
-                >
-                <span class=${'pg-left' + (pct === null ? ' none' : pct < 20 ? ' low' : '')}
-                  >${pct === null ? 'no reading' : `${pct}% left`}</span
-                >
-              </li>`;
-            })}
-          </ol>
-          <div class="pg-actions">
-            ${hasCustom &&
-            html`<button type="button" class="btn small primary" disabled=${!!action.busy} onClick=${saveGlobal}>
-              Use global priority
-            </button>`}
-            <a class="btn small" href=${BASE + 'usage'} onClick=${link('/usage')}>Edit global priority on Usage →</a>
-          </div>
-        </div>`
-      : html`<div class="stack">
-          <${FallbackChainEditor}
-            chain=${draft}
+    ${own
+      ? html`<${FallbackChainEditor}
+            chain=${chain}
             onChange=${setDraft}
             clis=${clis}
             endpoints=${endpoints}
@@ -1896,13 +1712,40 @@ function CliChain({ a, onSaved }) {
             <button
               type="button"
               class="btn small primary"
-              disabled=${!!action.busy || !draft.length}
-              onClick=${saveCustom}
+              disabled=${!!action.busy || !chain.length || (hasOwn && !draft)}
+              onClick=${saveOwn}
             >
-              ${action.busy || 'Save custom order'}
+              ${action.busy || `Save for ${a.name}`}
             </button>
-          </div>
-        </div>`}
+          </div>`
+      : html`${orders.map(
+            (o) =>
+              html`<div key=${o.from}>
+                <p class="meta">
+                  ${o.where ? `${o.where}: ` : orders.length > 1 ? 'Everywhere else: ' : ''}${NOTE[o.from]}
+                </p>
+                <${EngineList}
+                  chain=${o.chain}
+                  usage=${usage}
+                  clis=${clis}
+                  endpoints=${endpoints}
+                  effort=${a.preferredEffort}
+                />
+              </div>`
+          )}
+          <div class="pg-actions">
+            ${hasOwn &&
+            html`<button
+              type="button"
+              class="btn small primary"
+              disabled=${!!action.busy}
+              onClick=${() =>
+                save({ cliChain: [], preferredEffort: null }, `Saved. ${a.name} now follows the team default.`)}
+            >
+              ${action.busy || 'Use team default'}
+            </button>`}
+            <a class="btn small" href=${BASE + 'usage'} onClick=${link('/usage')}>Edit team default on Usage</a>
+          </div>`}
     <${ActionStatus} action=${action} />
   </section>`;
 }
@@ -3055,8 +2898,8 @@ function TeamKnowledge({ agents, directory, onPick, onOpenSkill }) {
   return html`<section class="pg-box stack" aria-label="Team knowledge">
     <div class="pg-row-between">
       <div>
-        <h2>Agents & Knowledge</h2>
-        <p class="meta">Click any agent to inspect their graph, or click a shared skill below to read it inline.</p>
+        <h2>Agents</h2>
+        <p class="meta">Choose an agent to see how its skills and memories connect.</p>
       </div>
       <a class="btn small" href=${BASE + 'settings?tab=Your+profile'} onClick=${link('/settings?tab=Your+profile')}>
         Edit About You
@@ -3066,19 +2909,13 @@ function TeamKnowledge({ agents, directory, onPick, onOpenSkill }) {
       ${agents.map(
         (a) =>
           html`<li key=${a.id}>
-            <button
-              type="button"
-              class="panel pg-row-between"
-              style="width:100%;text-align:left;cursor:pointer"
-              onClick=${() => onPick(a.id)}
-            >
+            <button type="button" class="panel agent-tile" onClick=${() => onPick(a.id)}>
               <img class="av" src=${agentAvatar(a)} alt="" width="36" height="36" />
-              <span class="grow" style="min-width:0">
-                <strong class="name block">${a.name}</strong>
-                ${a.role && html`<span class="meta block">${roleTitle(a.role)}</span>`}
-                ${skills && html`<span class="meta block">${privateSkills.get(a.id) ?? 0} skills</span>`}
+              <span class="agent-tile-text">
+                <strong>${a.name}</strong>
+                <span class="meta" title=${a.role ?? ''}>${a.role ? roleTitle(a.role) : 'No role'}</span>
+                <span class="meta">${skills ? skillCount(privateSkills.get(a.id) ?? 0) : '…'}</span>
               </span>
-              <span aria-hidden="true">→</span>
             </button>
           </li>`
       )}
@@ -3103,104 +2940,233 @@ function TeamKnowledge({ agents, directory, onPick, onOpenSkill }) {
   </section>`;
 }
 
+const skillCount = (n) => `${n} skill${n === 1 ? '' : 's'}`;
+
+/** Pick one agent, or the whole team, in the same kind of dialog as the harness and model pickers. */
+function AgentPickerModal({ agents, selected, onSelect, onClose }) {
+  const ref = useRef(null);
+  const [q, setQ] = useState('');
+  useEffect(() => ref.current?.showModal(), []);
+  const words = q.trim().toLowerCase();
+  const shown = agents.filter((a) => `${a.name} ${a.role ?? ''}`.toLowerCase().includes(words));
+  const pick = (id) => {
+    onSelect(id);
+    onClose();
+  };
+  return html`<dialog
+    ref=${ref}
+    class="modal-sheet picker-modal"
+    aria-labelledby="agent-picker-title"
+    onClose=${onClose}
+    onClick=${(e) => e.target === ref.current && onClose()}
+  >
+    <div class="modal-sheet-head">
+      <h2 id="agent-picker-title">Choose an agent</h2>
+      <button type="button" class="btn small" aria-label="Close" onClick=${onClose}>×</button>
+    </div>
+    <div class="picker-search-wrap">
+      <input
+        type="search"
+        class="picker-search"
+        placeholder="Search by name or role…"
+        aria-label="Search agents"
+        autofocus
+        value=${q}
+        onInput=${(e) => setQ(e.currentTarget.value)}
+      />
+    </div>
+    <div class="modal-sheet-body picker-body">
+      <div class="picker-grid agents">
+        ${!words &&
+        html`<button
+          type="button"
+          class=${'picker-card' + (selected ? '' : ' is-selected')}
+          aria-pressed=${!selected}
+          onClick=${() => pick('')}
+        >
+          <span class="picker-card-title">All agents</span>
+          <span class="picker-card-meta">The whole team</span>
+        </button>`}
+        ${shown.map(
+          (a) =>
+            html`<button
+              key=${a.id}
+              type="button"
+              class=${'picker-card with-av' + (selected === a.id ? ' is-selected' : '')}
+              aria-pressed=${selected === a.id}
+              onClick=${() => pick(a.id)}
+            >
+              <img class="av" src=${agentAvatar(a)} alt="" width="32" height="32" />
+              <span class="agent-tile-text">
+                <span class="picker-card-title">${a.name}</span>
+                <span class="picker-card-meta">${a.role ? roleTitle(a.role) : 'No role'}</span>
+              </span>
+            </button>`
+        )}
+      </div>
+      ${!shown.length && html`<p class="pg-none">No agent matches your search.</p>`}
+    </div>
+  </dialog>`;
+}
+
+const LEARNING_TABS = ['Knowledge', 'Learned', 'Memory'];
+const LEARNED_PAGE = 10;
+
+/** The learned feed as a table: one row per skill (its newest version), ten at a time. */
+function LearnedTable({ agent, byId, learned, waitingCount, onOpenSkill }) {
+  const [period, setPeriod] = useState(7);
+  const [limit, setLimit] = useState(LEARNED_PAGE);
+  const since = period ? Date.now() - period * 86_400_000 : 0;
+  // The feed is newest first, so the first entry of a skill is its latest version.
+  const seen = new Set();
+  const shown = (Array.isArray(learned) ? learned : []).filter((e) => {
+    const key = `${e.agentId}/${e.name}`;
+    if (e.at < since || (agent && e.agentId !== agent.id) || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return html`<section class="pg-box stack" aria-labelledby="lg-feed">
+    <div class="pg-row-between">
+      <div class="grow">
+        <h2 id="lg-feed">${agent ? `What ${agent.name} learned` : 'What agents learned'} (${shown.length})</h2>
+        <p class="meta">New and improved skills. Open one to read, approve or pin it.</p>
+      </div>
+      ${waitingCount > 0 && html`<span class="badge warn">${waitingCount} waiting for approval</span>`}
+      <select
+        aria-label="Period"
+        data-no-dirty
+        value=${period}
+        onChange=${(e) => {
+          setPeriod(Number(e.target.value));
+          setLimit(LEARNED_PAGE);
+        }}
+      >
+        <option value="1">Today</option>
+        <option value="7">Last 7 days</option>
+        <option value="30">Last 30 days</option>
+        <option value="0">All time</option>
+      </select>
+    </div>
+    <${LoadStatus} value=${learned} />
+    ${Array.isArray(learned) &&
+    (shown.length
+      ? html`<div class="pg-table-wrap">
+            <table class="pg-data-table">
+              <thead>
+                <tr>
+                  <th scope="col">Skill</th>
+                  ${!agent && html`<th scope="col">Agent</th>`}
+                  <th scope="col">Updated</th>
+                  <th scope="col">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${shown.slice(0, limit).map((e) => {
+                  const owner = byId.get(e.agentId) ?? { id: e.agentId, name: who(byId, e.agentId) };
+                  return html`<tr key=${`${e.agentId}/${e.name}`}>
+                    <td class="trunc">
+                      <button
+                        type="button"
+                        class="linkish"
+                        onClick=${() =>
+                          onOpenSkill({ name: e.name, agent: owner, status: e.status, version: e.version })}
+                      >
+                        ${e.name}
+                      </button>
+                      ${' '}<span class="meta">v${e.version}</span>
+                    </td>
+                    ${!agent && html`<td>${owner.name}</td>`}
+                    <td>${ago(e.at)}</td>
+                    <td title=${e.blocked ?? ''}>
+                      <span class=${'badge' + (e.status === 'draft' ? ' warn' : '')}>
+                        ${e.status === 'draft' ? 'Waiting for OK' : 'Active'}
+                      </span>
+                    </td>
+                  </tr>`;
+                })}
+              </tbody>
+            </table>
+          </div>
+          ${shown.length > limit &&
+          html`<div class="pg-actions">
+            <button type="button" class="btn small" onClick=${() => setLimit(limit + LEARNED_PAGE)}>
+              Show more (${shown.length - limit} left)
+            </button>
+          </div>`}`
+      : html`<p class="pg-none">Nothing learned in this period.</p>`)}
+  </section>`;
+}
+
 export function LearningPage({ waitingCount }) {
   const [agents, byId, , agentData] = useAgents();
+  const [tab, setTab] = useQueryTab('tab', 'Knowledge', LEARNING_TABS);
   const [pick, setPick] = useState('');
-  const [period, setPeriod] = useState(7);
+  const [picking, setPicking] = useState(false);
   const [learned, reloadLearned] = useApi('api/agents/learned?limit=200');
   const [openSkill, setOpenSkill] = useState(null);
   const action = usePageAction();
   const agent = byId.get(pick);
-  const since = period ? Date.now() - period * 86_400_000 : 0;
-  const shown = (Array.isArray(learned) ? learned : []).filter(
-    (e) => e.at >= since && (!agent || e.agentId === agent.id)
-  );
   return html`<main class="page wide">
-    <${PageHead}
-      title="Learning"
-      lead="Explore what your agents have learned, inspect skills inline without leaving this page, and consolidate memories."
-    >
-      <div class="pg-actions">
-        <div class="field inline">
-          <label for="lg-a">Agent</label>
-          <select id="lg-a" data-no-dirty value=${agent?.id ?? ''} onChange=${(e) => setPick(e.target.value)}>
-            <option value="">All agents (team)</option>
-            ${agents.map((a) => html`<option key=${a.id} value=${a.id}>${a.name}</option>`)}
-          </select>
-        </div>
-        <div class="field inline">
-          <label for="lg-p">Period</label>
-          <select id="lg-p" data-no-dirty value=${period} onChange=${(e) => setPeriod(Number(e.target.value))}>
-            <option value="1">Today</option>
-            <option value="7">Last 7 days</option>
-            <option value="30">Last 30 days</option>
-            <option value="0">All time</option>
-          </select>
-        </div>
-      </div>
+    <${PageHead} title="Learning" lead="What your agents know, what they learned lately, and what they remember.">
+      ${agents.length > 0 &&
+      html`<button type="button" class="btn agent-pick" aria-haspopup="dialog" onClick=${() => setPicking(true)}>
+        ${agent && html`<img class="av" src=${agentAvatar(agent)} alt="" width="24" height="24" />`}
+        <span>${agent ? agent.name : 'All agents'}</span>
+        <span class="meta">Change</span>
+      </button>`}
     <//>
     <${ActionStatus} action=${action} />
     ${agentData === null && html`<p class="hint pg-loading-tall">Loading…</p>`}<${LoadStatus}
       error=${agentData?.error}
     />
-    ${agent
-      ? html`<section class="pg-graph-box" aria-label=${`Knowledge of ${agent?.name ?? 'the agent'}`}>
-          <${Graph} key=${agent.id} agent=${agent} onOpenSkill=${setOpenSkill} />
-          <p class="meta pg-legend">● skill · ○ memory · dashed line: shared words</p>
-        </section>`
-      : agents.length
-        ? html`<${TeamKnowledge}
+    ${Array.isArray(agentData) &&
+    !agents.length &&
+    html`<${Empty}
+      title="No agents yet"
+      action=${html`<a class="btn primary" href=${BASE + 'agents'} onClick=${link('/agents')}>Open Agents</a>`}
+    >
+      Agents' skills and memories appear here as they learn.
+    <//>`}
+    ${agents.length > 0 &&
+    html`<${Tabs} tabs=${LEARNING_TABS} tab=${tab} setTab=${setTab} label="Learning" /> ${tab === 'Knowledge' &&
+      (agent
+        ? html`<section class="pg-graph-box" aria-label=${`Knowledge of ${agent.name}`}>
+            <${Graph} key=${agent.id} agent=${agent} onOpenSkill=${setOpenSkill} />
+            <p class="meta pg-legend">● skill · ○ memory · dashed line: shared words</p>
+          </section>`
+        : html`<${TeamKnowledge}
             agents=${agents}
             directory=${agentData}
             onPick=${setPick}
             onOpenSkill=${setOpenSkill}
-          />`
-        : Array.isArray(agentData) &&
-          html`<${Empty}
-            title="No agents yet"
-            action=${html`<a class="btn primary" href=${BASE + 'agents'} onClick=${link('/agents')}>Open Agents</a>`}
+          />`)}
+      ${tab === 'Learned' &&
+      html`<${LearnedTable}
+        key=${pick}
+        agent=${agent}
+        byId=${byId}
+        learned=${learned}
+        waitingCount=${waitingCount}
+        onOpenSkill=${setOpenSkill}
+      />`}
+      ${tab === 'Memory' &&
+      (agent
+        ? html`<${LearningToolsPanel} key=${agent.id} agent=${agent} />`
+        : html`<${Empty}
+            title="Choose an agent"
+            action=${html`<button type="button" class="btn primary" onClick=${() => setPicking(true)}>
+              Choose an agent
+            </button>`}
           >
-            Agents' skills and memories appear here as they learn.
-          <//>`}
-
-    <section class="pg-box stack" aria-labelledby="lg-feed">
-      <div class="pg-row-between">
-        <div>
-          <h2 id="lg-feed">${agent ? `What ${agent.name} learned` : 'What agents learned'} (${shown.length})</h2>
-          <p class="meta">Click any skill below to inspect, approve, or pin it right here.</p>
-        </div>
-        ${waitingCount > 0 && html`<span class="badge warn">${waitingCount} waiting for approval</span>`}
-      </div>
-      <${LoadStatus} value=${learned} />
-      ${Array.isArray(learned) &&
-      (shown.length
-        ? html`<ul class="pg-grid-2 fill-last plain">
-            ${shown.map((e, i) => {
-              const agObj = byId.get(e.agentId) ?? { id: e.agentId, name: who(byId, e.agentId) };
-              return html`<li key=${`${e.agentId}-${e.name}-${i}`}>
-                <button
-                  type="button"
-                  class="panel pg-row-between"
-                  style="width:100%;text-align:left;cursor:pointer"
-                  onClick=${() => setOpenSkill({ name: e.name, agent: agObj, status: e.status, version: e.version })}
-                >
-                  <span class="grow" style="min-width:0">
-                    <strong>${e.name}</strong> <span class="meta">v${e.version}</span>
-                    <span class="meta block">
-                      ${who(byId, e.agentId)} · ${ago(e.at)}${e.blocked ? ` · ${e.blocked}` : ''}
-                    </span>
-                  </span>
-                  <span class=${'badge' + (e.status === 'draft' ? ' warn' : '')}>
-                    ${e.status === 'draft' ? 'Waiting OK' : 'Active'}
-                  </span>
-                </button>
-              </li>`;
-            })}
-          </ul>`
-        : html`<p class="pg-none">Nothing learned in this period.</p>`)}
-    </section>
-
-    ${(agent || agents[0]) && html`<${LearningToolsPanel} agent=${agent || agents[0]} />`}
+            Each agent has its own memory. Pick one to search or tidy it.
+          <//>`)}`}
+    ${picking &&
+    html`<${AgentPickerModal}
+      agents=${agents}
+      selected=${agent?.id ?? ''}
+      onSelect=${setPick}
+      onClose=${() => setPicking(false)}
+    />`}
     ${openSkill &&
     html`<${SkillModal} s=${openSkill} reload=${reloadLearned} action=${action} onClose=${() => setOpenSkill(null)} />`}
   </main>`;
@@ -3619,14 +3585,334 @@ function LimitCard({ u }) {
   </li>`;
 }
 
+const US_PERIODS = [
+  ['today', 'Today'],
+  ['24h', '24h'],
+  ['7d', '7D'],
+  ['30d', '30D'],
+  ['60d', '60D'],
+  ['all', 'All'],
+];
+const US_METRICS = [
+  ['tokens', 'Tokens'],
+  ['requests', 'Requests'],
+  ['cost', 'Cost'],
+];
+const US_TABLES = [
+  ['models', 'Model'],
+  ['agents', 'Agent'],
+  ['workspaces', 'Workspace'],
+];
+const usCost = (n) =>
+  n === null
+    ? 'No price'
+    : n > 0 && n < 0.01
+      ? '<$0.01'
+      : `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const usTotal = (r) => r.input + r.cached + r.output;
+
+/** Usage over time for the agents' coding CLIs that report dated tokens (see src/agents/usage-stats.ts). */
+function UsageStatsSection() {
+  const [period, setPeriod] = useState('7d');
+  const [metric, setMetric] = useState('tokens');
+  const [by, setBy] = useState('models');
+  const [sort, setSort] = useState({ key: 'requests', dir: -1 });
+  const [stats, setStats] = useState(null);
+  const [pick, setPick] = useState(null);
+  const seq = useRef(0);
+  const load = async () => {
+    const n = ++seq.current;
+    const r = await api(`api/agents/usage/stats?period=${period}&tz=${new Date().getTimezoneOffset()}`);
+    if (n !== seq.current) return;
+    setStats(r.ok && r.json?.success !== false ? data(r) : { error: errorText(r, 'Could not load usage statistics.') });
+  };
+  useEffect(() => {
+    setStats(null);
+    setPick(null);
+    load();
+  }, [period]);
+  useEffect(() => subscribe('agent:usage', () => void load()), [period]);
+
+  const ok = stats && !stats.error;
+  const t = ok ? stats.totals : null;
+  // Fill the buckets that had no use, so a quiet day shows as a gap, not as a missing bar.
+  const bars = (() => {
+    if (!ok) return [];
+    const have = new Map(stats.series.map((s) => [s.t, s]));
+    const step = stats.bucket === 'hour' ? 3_600_000 : stats.bucket === 'day' ? 86_400_000 : 0;
+    if (!step || !stats.series.length) return stats.series;
+    const off = new Date().getTimezoneOffset() * 60_000;
+    const first = Math.floor(((stats.since || stats.series[0].t) - off) / step) * step + off;
+    const out = [];
+    for (let at = first; at <= stats.until; at += step)
+      out.push(have.get(at) ?? { t: at, requests: 0, tokens: 0, cost: 0 });
+    return out;
+  })();
+  const value = (b) => b[metric];
+  const fmtValue = (n) =>
+    metric === 'cost' ? usCost(n) : metric === 'tokens' ? fmtCompactTokens(n) : n.toLocaleString();
+  const peak = Math.max(1e-9, ...bars.map(value));
+  const when = (at) =>
+    new Date(at).toLocaleString(
+      [],
+      stats.bucket === 'hour'
+        ? { month: 'short', day: 'numeric', hour: 'numeric' }
+        : stats.bucket === 'month'
+          ? { month: 'short', year: 'numeric' }
+          : { month: 'short', day: 'numeric' }
+    );
+  const unit = { tokens: 'tokens', requests: 'requests', cost: 'estimated cost' }[metric];
+  const readout =
+    pick !== null && bars[pick]
+      ? `${when(bars[pick].t)}: ${fmtValue(value(bars[pick]))} ${metric === 'cost' ? '' : unit}`
+      : '';
+  const onKey = (e) => {
+    if (!bars.length || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+    e.preventDefault();
+    const cur = pick ?? bars.length - 1;
+    setPick(
+      e.key === 'Home'
+        ? 0
+        : e.key === 'End'
+          ? bars.length - 1
+          : Math.min(bars.length - 1, Math.max(0, cur + (e.key === 'ArrowRight' ? 1 : -1)))
+    );
+  };
+  const onMove = (e) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    setPick(Math.min(bars.length - 1, Math.max(0, Math.floor(((e.clientX - box.left) / box.width) * bars.length))));
+  };
+
+  const rows = ok
+    ? [...stats[by]].sort((a, b) => {
+        const k = sort.key;
+        const v = (r) => (k === 'label' ? r.label.toLowerCase() : k === 'cost' ? (r.cost ?? -1) : r[k]);
+        return v(a) < v(b) ? -sort.dir : v(a) > v(b) ? sort.dir : 0;
+      })
+    : [];
+  const head = (key, text, num = true) =>
+    html`<th
+      class=${num ? 'num' : ''}
+      aria-sort=${sort.key === key ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none'}
+    >
+      <button
+        type="button"
+        class="us-sort"
+        onClick=${() => setSort({ key, dir: sort.key === key ? -sort.dir : key === 'label' ? 1 : -1 })}
+      >
+        ${text}${sort.key === key ? (sort.dir > 0 ? ' ▲' : ' ▼') : ''}
+      </button>
+    </th>`;
+  const barList = (list, empty) =>
+    list.length
+      ? html`<div class="pg-bars">
+          ${list.slice(0, 8).map(
+            (r) =>
+              html`<div
+                key=${r.key}
+                class="pg-bar-row us-bar-row"
+                title=${`${r.label}: ${usTotal(r).toLocaleString()} tokens, ${r.requests.toLocaleString()} requests`}
+              >
+                <span class="trunc">${r.label}</span>
+                <span class="pg-meter wide" aria-hidden="true"
+                  ><span style=${{ width: (usTotal(r) / usTotal(list[0])) * 100 + '%' }}></span
+                ></span>
+                <span class="meta">${fmtCompactTokens(usTotal(r))}</span>
+              </div>`
+          )}
+        </div>`
+      : html`<p class="pg-none">${empty}</p>`;
+  const kpi = (name, val, sub) =>
+    html`<div class="pg-box us-kpi">
+      <span class="meta">${name}</span><strong class="pg-big">${val}</strong>${sub &&
+      html`<span class="meta">${sub}</span>`}
+    </div>`;
+
+  return html`<section class="pg-sec us-stats" aria-labelledby="us-stats">
+    <div class="row-head">
+      <h2 id="us-stats">Usage statistics</h2>
+      <span class="spacer"></span>
+      <div class="pg-chips" role="group" aria-label="Period">
+        ${US_PERIODS.map(
+          ([k, name]) =>
+            html`<button
+              key=${k}
+              type="button"
+              class=${k === period ? 'on' : ''}
+              aria-pressed=${k === period}
+              onClick=${() => setPeriod(k)}
+            >
+              ${name}
+            </button>`
+        )}
+      </div>
+    </div>
+    <p class="meta">
+      Tokens your ConclaveHub agents used, read from their coding CLIs on this computer. Nothing you wrote is stored or
+      sent anywhere.
+    </p>
+    ${stats === null
+      ? html`<p class="hint pg-loading-row" role="status">Loading…</p>`
+      : stats.error
+        ? html`<p class="error" role="alert">
+            ${stats.error} <button type="button" class="btn small" onClick=${load}>Try again</button>
+          </p>`
+        : html`<div class="us-kpis">
+              ${kpi('Requests', t.requests.toLocaleString())}
+              ${kpi('Input tokens', fmtCompactTokens(t.input), 'Not read from cache')}
+              ${kpi('Cached tokens', fmtCompactTokens(t.cached), 'Read from cache')}
+              ${kpi('Output tokens', fmtCompactTokens(t.output))}
+              ${kpi(
+                'Estimated cost',
+                usCost(t.requests ? t.cost : 0),
+                t.requests && t.unpriced
+                  ? `Estimated, not actual billing. ${t.unpriced === t.requests ? 'No price for these models.' : `${t.unpriced.toLocaleString()} of ${t.requests.toLocaleString()} requests have no price, so this total is low.`}`
+                  : 'Estimated, not actual billing'
+              )}
+            </div>
+            ${t.requests === 0
+              ? html`<${Empty} title="No usage in this period">
+                  Usage shows up once your agents run Claude Code or Codex sessions. Try a longer period.
+                <//>`
+              : html`<div class="pg-box us-chart-box">
+                    <div class="row-head">
+                      <h3>Over time</h3>
+                      <span class="spacer"></span>
+                      <div class="pg-chips" role="group" aria-label="Chart shows">
+                        ${US_METRICS.map(
+                          ([k, name]) =>
+                            html`<button
+                              key=${k}
+                              type="button"
+                              class=${k === metric ? 'on' : ''}
+                              aria-pressed=${k === metric}
+                              onClick=${() => setMetric(k)}
+                            >
+                              ${name}
+                            </button>`
+                        )}
+                      </div>
+                    </div>
+                    <p class="meta us-readout" aria-live="polite">
+                      ${readout || 'Point at the chart, or focus it and use the arrow keys, to read a bar.'}
+                    </p>
+                    <div
+                      class="us-chart"
+                      tabindex="0"
+                      role="group"
+                      aria-label=${`${unit} over time, ${bars.length} bars. Use the left and right arrow keys to read each one.`}
+                      onKeyDown=${onKey}
+                      onMouseMove=${onMove}
+                      onMouseLeave=${() => setPick(null)}
+                      onBlur=${() => setPick(null)}
+                    >
+                      <svg
+                        viewBox=${`0 0 ${bars.length * 10} 100`}
+                        preserveAspectRatio="none"
+                        aria-hidden="true"
+                        focusable="false"
+                      >
+                        ${bars.map(
+                          (b, i) =>
+                            html`<rect
+                              key=${b.t}
+                              class=${i === pick ? 'on' : ''}
+                              x=${i * 10 + 1.5}
+                              width="7"
+                              y=${100 - Math.max(value(b) > 0 ? 1.5 : 0, (value(b) / peak) * 100)}
+                              height=${Math.max(value(b) > 0 ? 1.5 : 0, (value(b) / peak) * 100)}
+                            />`
+                        )}
+                      </svg>
+                    </div>
+                    <div class="us-axis meta" aria-hidden="true">
+                      <span>${when(bars[0].t)}</span><span>${when(bars[bars.length - 1].t)}</span>
+                    </div>
+                  </div>
+                  <div class="pg-cols">
+                    <section class="pg-box" aria-labelledby="us-prov">
+                      <h3 id="us-prov">By provider</h3>
+                      ${barList(stats.providers, 'No provider usage.')}
+                    </section>
+                    <section class="pg-box" aria-labelledby="us-top">
+                      <h3 id="us-top">Top models</h3>
+                      ${barList(stats.models, 'No model usage.')}
+                    </section>
+                  </div>
+                  <div class="pg-box">
+                    <div class="row-head">
+                      <h3>Breakdown</h3>
+                      <span class="spacer"></span>
+                      <div class="pg-chips" role="group" aria-label="Break down by">
+                        ${US_TABLES.map(
+                          ([k, name]) =>
+                            html`<button
+                              key=${k}
+                              type="button"
+                              class=${k === by ? 'on' : ''}
+                              aria-pressed=${k === by}
+                              onClick=${() => setBy(k)}
+                            >
+                              ${name}
+                            </button>`
+                        )}
+                      </div>
+                    </div>
+                    <div class="pg-table-wrap">
+                      <table class="pg-data-table us-table" aria-label=${`Usage by ${by.slice(0, -1)}`}>
+                        <thead>
+                          <tr>
+                            ${head('label', US_TABLES.find(([k]) => k === by)[1], false)}
+                            ${head('requests', 'Requests')} ${head('input', 'Input')} ${head('cached', 'Cached')}
+                            ${head('output', 'Output')} ${head('cost', 'Est. cost')}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          ${rows.map(
+                            (r) =>
+                              html`<tr key=${r.key}>
+                                <td class="trunc" title=${r.label}>${r.label}</td>
+                                <td class="num">${r.requests.toLocaleString()}</td>
+                                <td class="num">${fmtCompactTokens(r.input)}</td>
+                                <td class="num">${fmtCompactTokens(r.cached)}</td>
+                                <td class="num">${fmtCompactTokens(r.output)}</td>
+                                <td
+                                  class="num"
+                                  title=${r.unpriced && r.cost !== null ? `${r.unpriced} requests have no price` : ''}
+                                >
+                                  ${usCost(r.cost)}${r.unpriced && r.cost !== null ? '*' : ''}
+                                </td>
+                              </tr>`
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>`}
+            ${stats.notReported.length > 0 &&
+            html`<div class="pg-box us-notrep">
+              <h3>Not reported</h3>
+              <p class="meta">
+                These coding agents keep no usage numbers ConclaveHub can match to your agents, so they are not in the
+                totals above (they are not
+                zero):${' '}${stats.notReported
+                  .map((n) => `${n.label} (${n.sessions} session${n.sessions === 1 ? '' : 's'})`)
+                  .join(', ')}.
+              </p>
+            </div>`}
+            <p class="meta">
+              Cost uses Anthropic's published Claude API prices. Models without a listed price show "No price", and a *
+              means part of that row has none.
+            </p>`}
+  </section>`;
+}
+
 export function UsagePage() {
-  const [agents, , , agentsRaw] = useAgents();
+  const [agents] = useAgents();
   const [usage, reload] = useApi('api/agents/usage');
   const [overview, reloadOverview] = useApi('api/agents/usage/overview');
   const [ratingsData, reloadRatings] = useApi('api/agents/ratings');
   const [credits, reloadCredits] = useApi('api/credits/balance');
   const [tasks] = useApi('api/tasks');
-  const [tok, setTok] = useState(null);
   const [updatedAt, setUpdatedAt] = useState(null);
   const [now, setNow] = useState(() => Date.now());
   const lastSyncRef = useRef(0);
@@ -3639,11 +3925,6 @@ export function UsagePage() {
     const t = setInterval(() => setNow(Date.now()), 10_000);
     return () => clearInterval(t);
   }, [updatedAt]);
-  useEffect(() => {
-    if (agentsRaw === null) return;
-    if (!agents.length) return setTok([]);
-    Promise.all(agents.map((a) => api(`api/agents/${enc(a.id)}/insights`).then((r) => [a, data(r)]))).then(setTok);
-  }, [agentsRaw, agents.length]);
   useEffect(() => {
     const syncLive = async (force = false) => {
       if (document.visibilityState !== 'visible') return;
@@ -3686,7 +3967,6 @@ export function UsagePage() {
       window.dispatchEvent(new Event('conclavehub:usage-changed'));
       return 'Plan limits refreshed.';
     });
-  const max = Math.max(1, ...(tok ?? []).map(([, v]) => v?.weekTokens ?? 0));
   const reroutes = (Array.isArray(tasks) ? tasks : []).filter((t) => /reroute/i.test(t.reason ?? '')).slice(0, 15);
   const harnessSubs = Array.isArray(usage) ? usage.filter((u) => u.tier === 'subscription') : [];
   const modelProviders = Array.isArray(usage) ? usage.filter((u) => u.tier !== 'subscription') : [];
@@ -3786,32 +4066,8 @@ export function UsagePage() {
           </p>`)}
     </section>
     <${GlobalPriorityCard} agents=${agents} />
+    <${UsageStatsSection} />
     <div class="pg-cols">
-      <section class="pg-sec" aria-labelledby="us-tok">
-        <h2 id="us-tok">Tokens this week, by agent</h2>
-        ${tok === null
-          ? html`<p class="hint pg-loading-row">Loading…</p>`
-          : tok.length === 0
-            ? html`<${Empty} title="No agent token usage yet">Usage appears once you have agents.<//>`
-            : html`<div class="pg-box pg-bars">
-                ${tok.map(([a, v]) => {
-                  const n = v ? v.inputTokens + v.outputTokens : 0;
-                  const w = v?.weekTokens ?? 0;
-                  return html`<div
-                    key=${a.id}
-                    class="pg-bar-row"
-                    title=${`${w.toLocaleString()} this week · ${n.toLocaleString()} total`}
-                  >
-                    <span>${a.name}</span>
-                    <span class="pg-meter wide" aria-hidden="true"
-                      ><span style=${{ width: (w / max) * 100 + '%' }}></span
-                    ></span>
-                    <span class="meta">${fmtCompactTokens(w)}</span>
-                  </div>`;
-                })}
-                <p class="meta">Claude sessions only: other coding agents keep no dated usage.</p>
-              </div>`}
-      </section>
       <section class="pg-sec" aria-labelledby="us-rr">
         <h2 id="us-rr">Recent reroutes</h2>
         ${reroutes.length
@@ -4381,33 +4637,25 @@ export function ComputersPage() {
 
 // ------------------------------------------------------------------------------------------- Settings
 
-const SETTINGS = [
-  'Your profile',
-  'Coding CLIs',
-  'Model Providers',
-  'MCP & IDEs',
-  'Automations',
-  'Channels',
-  'Computers',
-  'Safety',
-  'Remote access',
-  'Backups',
-  'Appearance',
-  'Announcement',
-  'Notifications',
-  'Custom emoji',
-  'Users',
-  'Groups',
-  'Email server',
-  'License',
-  'Audit log',
-  'System health',
-  'Setup',
-];
+/** One on/off setting. The box moves only once the save lands, so a refused change never shows as saved. */
+function SwitchRow({ checked, onChange, label, note, disabled = false }) {
+  return html`<label class="pg-switch">
+    <input
+      type="checkbox"
+      checked=${checked}
+      disabled=${disabled}
+      onChange=${(e) => {
+        const next = e.currentTarget.checked;
+        e.currentTarget.checked = checked;
+        onChange(next);
+      }}
+    />
+    <span class="grow">${label}<span class="meta block">${note}</span></span>
+  </label>`;
+}
 
 function Safety() {
   const [agents, reloadAgents] = useApi('api/agents');
-  const [settings, reloadSettings] = useApi('api/settings');
   const [estop, reloadEstop] = useApi('api/agents/estop');
   const action = usePageAction();
   const list = Array.isArray(agents) ? agents : [];
@@ -4431,12 +4679,6 @@ function Safety() {
         ? 'Saved. New skills will wait under Skills → Waiting for OK.'
         : 'Saved. New skills can be used immediately.';
     });
-  const setVoice = (on) =>
-    action.run('Saving…', async () => {
-      await actionRequest('api/settings', { method: 'PUT', body: { claudeVoiceEnabled: on } }, 'Try saving again.');
-      await reloadSettings();
-      return on ? 'Saved. Voice dictation is on.' : 'Saved. Voice dictation is off.';
-    });
   const setStop = async (on) => {
     // Cancelled: the switch springs back, so nothing on this page is waiting to be saved.
     if (on && !(await uiConfirm('Stop every agent now? Meetings pause and no new work starts until you turn it off.')))
@@ -4450,19 +4692,50 @@ function Safety() {
     });
   };
   const row = (checked, onChange, label, note, disabled = false) =>
-    html`<label class="pg-switch">
-      <input
-        type="checkbox"
-        checked=${checked}
-        disabled=${disabled || !!action.busy}
-        onChange=${(e) => {
-          const next = e.currentTarget.checked;
-          e.currentTarget.checked = checked;
-          onChange(next);
-        }}
-      />
-      <span class="grow">${label}<span class="meta block">${note}</span></span>
-    </label>`;
+    html`<${SwitchRow}
+      checked=${checked}
+      onChange=${onChange}
+      label=${label}
+      note=${note}
+      disabled=${disabled || !!action.busy}
+    />`;
+  return html`<${LoadStatus} value=${agents} /><${LoadStatus} error=${estop?.error} />
+    <div class="grid2">
+      ${row(
+        holdSkills,
+        setHold,
+        'New skills stay off until I approve them',
+        'Every agent: a skill it writes waits under Skills → Waiting for OK. Set per agent on its page.',
+        !list.length
+      )}
+      ${row(
+        true,
+        () => {},
+        'Agents may delegate only inside their org chart',
+        'Always on: the server refuses a hand-off to anyone the chart does not allow.',
+        true
+      )}
+      ${row(
+        !!estop?.active,
+        setStop,
+        'Emergency stop',
+        'Stops every agent until you turn it off.',
+        !estop || !!estop.error
+      )}
+    </div>
+    <${ActionStatus} action=${action} />`;
+}
+
+/** Voice dictation and the speech-to-text server behind it. */
+function VoiceSettings() {
+  const [settings, reloadSettings] = useApi('api/settings');
+  const action = usePageAction();
+  const setVoice = (on) =>
+    action.run('Saving…', async () => {
+      await actionRequest('api/settings', { method: 'PUT', body: { claudeVoiceEnabled: on } }, 'Try saving again.');
+      await reloadSettings();
+      return on ? 'Saved. Voice dictation is on.' : 'Saved. Voice dictation is off.';
+    });
   const [sttProvider, setSttProvider] = useState(null);
   const [sttUrl, setSttUrl] = useState(null);
   const [sttModel, setSttModel] = useState(null);
@@ -4489,39 +4762,14 @@ function Safety() {
       return effSttProvider === 'custom' ? 'Saved. Custom STT is active.' : 'Saved. Voice STT settings updated.';
     });
   };
-  return html`<${LoadStatus} value=${agents} /><${LoadStatus} error=${settings?.error} /><${LoadStatus}
-      error=${estop?.error}
+  return html`<${LoadStatus} error=${settings?.error} />
+    <${SwitchRow}
+      checked=${!!settings?.claudeVoiceEnabled}
+      onChange=${setVoice}
+      label="Voice dictation through Claude"
+      note="Off for security unless you need it."
+      disabled=${!settings || !!settings.error || !!action.busy}
     />
-    <div class="grid2">
-      ${row(
-        holdSkills,
-        setHold,
-        'New skills stay off until I approve them',
-        'Every agent: a skill it writes waits under Skills → Waiting for OK. Set per agent on its page.',
-        !list.length
-      )}
-      ${row(
-        true,
-        () => {},
-        'Agents may delegate only inside their org chart',
-        'Always on: the server refuses a hand-off to anyone the chart does not allow.',
-        true
-      )}
-      ${row(
-        !!settings?.claudeVoiceEnabled,
-        setVoice,
-        'Voice dictation through Claude',
-        'Off for security unless you need it. Self-update runs only when you press Update in the classic view.',
-        !settings || !!settings.error
-      )}
-      ${row(
-        !!estop?.active,
-        setStop,
-        'Emergency stop',
-        'Stops every agent until you turn it off.',
-        !estop || !!estop.error
-      )}
-    </div>
     <form class="pg-box stack" onSubmit=${saveStt}>
       <div class="stack-xs">
         <h3>Speech-to-Text (STT) Backend</h3>
@@ -4587,6 +4835,63 @@ function Safety() {
       </div>
     </form>
     <${ActionStatus} action=${action} />`;
+}
+
+/**
+ * The switch the privacy policy promises (section 5, "Help Improve ConclaveHub"). It only stores the choice:
+ * no code collects or sends this data yet, so an unset choice shows as off.
+ */
+function PrivacySettings() {
+  const [settings, reloadSettings] = useApi('api/settings');
+  const action = usePageAction();
+  const set = (on) =>
+    action.run('Saving…', async () => {
+      await actionRequest('api/settings', { method: 'PUT', body: { improvementSharing: on } }, 'Try saving again.');
+      await reloadSettings();
+      return on ? 'Saved as on. Nothing is sent yet.' : 'Saved as off.';
+    });
+  return html`<${LoadStatus} error=${settings?.error} />
+    <section class="pg-box stack" aria-labelledby="priv-h">
+      <div class="pg-row-between">
+        <h2 id="priv-h">Help improve ConclaveHub</h2>
+        <span class="badge">Not started</span>
+      </div>
+      <${SwitchRow}
+        checked=${settings?.improvementSharing === true}
+        onChange=${set}
+        label="Share data for research and development"
+        note="Helps us pick the right model for each task and make Leads delegate better."
+        disabled=${!settings || !!settings.error || !!action.busy}
+      />
+      <p>
+        <strong>Nothing is collected or sent today.</strong> This saves your preference. Before the program starts, we
+        will announce it at least 30 days ahead and ask you here again.
+      </p>
+      <div class="pg-grid-2">
+        <div>
+          <h3>What it may include</h3>
+          <ul>
+            <li>Task text and agent answers, after secrets and personal data are removed on this computer</li>
+            <li>Ratings, the model used, tokens, cost, speed and errors</li>
+            <li>Whether checks passed or a change was kept</li>
+          </ul>
+        </div>
+        <div>
+          <h3>What it never includes</h3>
+          <ul>
+            <li>Passwords, keys and <code>.env</code> files</li>
+            <li>Files that were not part of the conversation</li>
+            <li>Repository names, file paths, your name or email</li>
+          </ul>
+        </div>
+      </div>
+      <p class="meta">
+        Removal is best effort and cannot catch everything. ConclaveHub Credits keeps its own usage records, without
+        your conversations; this switch does not change those.${' '}
+        <a href="https://conclavehub.com/privacy" target="_blank" rel="noopener noreferrer">Privacy policy</a>
+      </p>
+      <${ActionStatus} action=${action} />
+    </section>`;
 }
 
 /** Per device: text size and the face new agents get. */
@@ -5690,48 +5995,81 @@ function AuditLogSettings() {
 }
 
 const SETTINGS_GROUPS = [
-  ['You', ['Your profile', 'Appearance', 'Notifications', 'Custom emoji']],
-  ['AI & Agents', ['Coding CLIs', 'Model Providers', 'MCP & IDEs', 'Automations', 'Computers']],
-  [
-    'Workspace & Admin',
-    [
-      'Channels',
-      'Safety',
-      'Remote access',
-      'Backups',
-      'Announcement',
-      'Users',
-      'Groups',
-      'Email server',
-      'License',
-      'Audit log',
-    ],
-  ],
-  ['System', ['System health', 'Setup']],
+  ['You', ['Your profile', 'Appearance', 'Notifications']],
+  ['AI & Agents', ['Coding CLIs', 'Model Providers', 'MCP & IDEs', 'Automations', 'Voice']],
+  ['Connections', ['Computers', 'Remote access', 'Messaging apps']],
+  ['Workspace', ['Announcement', 'Custom emoji', 'Users', 'Groups', 'Email server']],
+  ['Security & Privacy', ['Safety', 'Privacy', 'Backups', 'Audit log']],
+  ['System', ['License', 'System health', 'Setup']],
 ];
 
+/** Old tab names still in links and bookmarks. */
 const SETTINGS_TAB_ALIASES = {
   'AI Engines': 'Coding CLIs',
   Models: 'Model Providers',
+  Channels: 'Messaging apps',
 };
 
+/** 24x24 line icons, one per tab; a Pro tab brings its own through PRO_SETTINGS_ICONS. */
+const SETTINGS_ICONS = {
+  'Your profile': 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8',
+  Appearance: 'M12 3a9 9 0 1 0 0 18zM12 3a9 9 0 0 1 0 18',
+  Notifications: 'M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0',
+  'Coding CLIs': 'M4 17l6-6-6-6M12 19h8',
+  'Model Providers': 'M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10',
+  'MCP & IDEs': 'M9 2v6M15 2v6M6 8h12v3a6 6 0 0 1-12 0zM12 17v5',
+  Automations: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20M12 6v6l4 2',
+  Voice: 'M12 15a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v7a3 3 0 0 0 3 3M19 11a7 7 0 0 1-14 0M12 18v4',
+  Computers: 'M3 4h18v12H3zM8 20h8M12 16v4',
+  'Remote access': 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20M2 12h20M12 2c6 6 6 14 0 20M12 2c-6 6-6 14 0 20',
+  'Messaging apps': 'M21 11.5a8.5 8.5 0 0 1-12.3 7.6L3 21l1.9-5.7A8.5 8.5 0 1 1 21 11.5',
+  Announcement: 'M3 11l15-6v14L3 13zM7 14.5V19a2 2 0 0 0 4 0v-3M21 10v4',
+  'Custom emoji': 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01',
+  Users: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M19 8v6M22 11h-6',
+  Groups:
+    'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75',
+  'Email server': 'M3 5h18v14H3zM3 6l9 7 9-7',
+  Safety: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10M9 12l2 2 4-4',
+  Privacy: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4',
+  Backups: 'M3 4h18v5H3zM5 9v11h14V9M10 13h4',
+  'Audit log': 'M14 2H6v20h12V6zM14 2v4h4M9 12h6M9 16h6',
+  License: 'M12 15a6 6 0 1 0 0-12 6 6 0 0 0 0 12M8.5 14L7 22l5-3 5 3-1.5-8',
+  'System health': 'M22 12h-4l-3 9L9 3l-3 9H2',
+  Setup: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5',
+};
+const SETTINGS_ICON_FALLBACK = 'M12 2l9 5v10l-9 5-9-5V7z';
+
 const SETTINGS_LEADS = {
-  'Coding CLIs':
-    'Harnesses (CLI runners) installed on this computer — checks whether each CLI binary is installed. Manage subscriptions & API keys in Model Providers.',
+  'Your profile': 'Your name, avatar and what agents should know about you.',
+  Appearance: 'Theme, text size and avatar style on this device.',
+  Notifications: 'What reaches you, and where.',
+  'Coding CLIs': 'The coding agents installed on this computer. Subscriptions and API keys are under Model Providers.',
   'Model Providers':
     'CLI subscriptions, direct API keys (Anthropic, OpenAI, ConclaveHub Credits), free cloud APIs, and local model servers.',
   'MCP & IDEs': 'Connect remote MCP tool servers, sync across installed CLIs, and link external IDEs.',
   Automations: 'Recurring cron jobs, proactive heartbeat checks, PA briefs, and lifecycle hooks.',
-  Channels: 'Two-way messaging bridges for Telegram, Discord, Slack, WhatsApp, Matrix, and webhooks.',
+  Voice: 'Dictate messages, and choose the service that turns speech into text.',
+  Computers: 'The computers your agents can run on.',
   'Remote access': 'How to reach your ConclaveHub workspace securely from mobile, tablet, or outside your local Wi-Fi.',
+  'Messaging apps': 'Talk to your agents from Telegram, Discord, Slack, WhatsApp, Matrix, or webhooks.',
+  Announcement: 'A banner everyone sees at the top of the app.',
+  'Custom emoji': 'Your own emoji for messages and reactions.',
+  Users: 'Who can sign in, and what they may do.',
+  Groups: 'Mention several people at once with one name.',
+  'Email server': 'The mail server that sends notifications and invitations.',
+  Safety: 'Limits on what agents may do, and the emergency stop.',
+  Privacy: 'What you share with us, and what stays on this computer.',
+  Backups: 'Save a copy of your data, or restore one.',
+  'Audit log': 'Who changed which admin setting, and when.',
   License: 'Your current edition and upgrade paths to ConclaveHub Pro and 24/7 ConclaveHub Cloud Host.',
   'System health': 'Server runtime status, one-click restart, and host dependency diagnostics.',
   Setup: 'Run the first-run setup again. Nothing is deleted; every step can be skipped.',
 };
 
 export function SettingsPage({ me, multiUser }) {
-  const allSettings = [...SETTINGS, ...PRO_SETTINGS_TABS];
   const allGroups = [...SETTINGS_GROUPS, ...PRO_SETTINGS_GROUPS];
+  const allSettings = allGroups.flatMap(([, items]) => items);
+  const icons = { ...SETTINGS_ICONS, ...proPanels.PRO_SETTINGS_ICONS };
   const proTabSet = new Set(PRO_SETTINGS_TABS);
   // A non-admin (multi-user, Pro) only has their own settings; the rest are admin routes.
   const visible = allSettings.filter((t) =>
@@ -5761,6 +6099,9 @@ export function SettingsPage({ me, multiUser }) {
                     aria-current=${t === tab ? 'true' : undefined}
                     onClick=${() => setTab(t)}
                   >
+                    <svg class="pg-nav-ico" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                      <path d=${icons[t] ?? SETTINGS_ICON_FALLBACK} />
+                    </svg>
                     ${t}
                   </button>
                 </li>`
@@ -5798,7 +6139,8 @@ export function SettingsPage({ me, multiUser }) {
         <${LocalModelAdvisorPanel} />
       </div>`}
       ${tab === 'MCP & IDEs' && html`<${McpIntegrationsSettings} />`}
-      ${tab === 'Automations' && html`<${CronSettings} />`} ${tab === 'Channels' && html`<${ChannelsSettings} />`}
+      ${tab === 'Automations' && html`<${CronSettings} />`} ${tab === 'Messaging apps' && html`<${ChannelsSettings} />`}
+      ${tab === 'Voice' && html`<${VoiceSettings} />`} ${tab === 'Privacy' && html`<${PrivacySettings} />`}
       ${tab === 'Computers' && html`<${ComputersStep} />`} ${tab === 'Remote access' && html`<${RemoteAccess} />`}
       ${tab === 'Backups' && html`<${Backups} />`} ${tab === 'Safety' && html`<${Safety} />`}
       ${tab === 'Appearance' && html`<${Appearance} />`}

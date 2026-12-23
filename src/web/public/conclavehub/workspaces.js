@@ -81,7 +81,7 @@ function AgentPicker({ agents, picked, lead, onChange, idPrefix }) {
             />
             <img class="av" src=${agentAvatar(a)} alt="" width="32" height="32" />
             <span class="name">${a.name}</span>
-            <span class="meta">${a.role ? a.role.split(':')[0].trim() : a.preferredCli}</span>
+            <span class="meta">${a.role ? a.role.split(':')[0].trim() : 'Agent'}</span>
             ${a.id === lead && html`<span class="badge">Lead</span>`}
           </label>`
       )}
@@ -124,9 +124,7 @@ export function AddAgentsDialog({ agents, ws, onAdd, onClose }) {
   const outside = agents.filter((a) => !ws.agents.includes(a.id));
   const roleOf = (a) => (a.role ? a.role.split(':')[0].trim() : '');
   const needle = q.trim().toLowerCase();
-  const shown = outside.filter((a) =>
-    [a.name, roleOf(a), a.preferredCli].some((x) => x?.toLowerCase().includes(needle))
-  );
+  const shown = outside.filter((a) => [a.name, roleOf(a)].some((x) => x?.toLowerCase().includes(needle)));
   const toggle = (aid) => setPicked(picked.includes(aid) ? picked.filter((x) => x !== aid) : [...picked, aid]);
   return html`<dialog class="add-agents" ref=${box} onClose=${onClose} onCancel=${onClose} aria-labelledby="aa-title">
     <form
@@ -167,7 +165,7 @@ export function AddAgentsDialog({ agents, ws, onAdd, onClose }) {
                     <img class="av" src=${agentAvatar(a)} alt="" width="40" height="40" />
                     <span class="aa-info">
                       <strong>${a.name}</strong>
-                      <span class="meta">${[roleOf(a) || 'Agent', a.preferredCli].filter(Boolean).join(' · ')}</span>
+                      <span class="meta">${roleOf(a) || 'Agent'}</span>
                     </span>
                     <span class="aa-tick" aria-hidden="true">${on ? '✓' : ''}</span>
                   </button>

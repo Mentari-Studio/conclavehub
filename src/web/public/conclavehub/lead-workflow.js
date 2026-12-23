@@ -6,7 +6,7 @@ import { html, useEffect, useState } from './vendor/htm-preact-standalone-3.1.1.
 function formatAnswer(q, ans) {
   const parts = [...(ans?.selected || [])];
   if (ans?.other?.trim()) parts.push(ans.other.trim());
-  return parts.length ? parts.join(', ') : '(default)';
+  return parts.length ? parts.join(', ') : '(lead decides)';
 }
 
 function formatEditedAgo(editedAt, editedBy, fallback = '') {
@@ -19,6 +19,50 @@ function formatEditedAgo(editedAt, editedBy, fallback = '') {
         ? `edited ${diffMin}m ago`
         : `edited ${Math.floor(diffMin / 60)}h ago`;
   return editedBy ? `${when} by ${editedBy}` : when;
+}
+
+const AGENTS = (n) => `${n} agent${n === 1 ? '' : 's'}`;
+
+/** What the card says at a glance: whose move it is, and one plain sentence. */
+export function workflowStatus(workflow) {
+  const tasks = workflow.tasks || [];
+  const done = tasks.filter((t) => t.status === 'done').length;
+  const next = tasks.find((t) => t.status !== 'done');
+  switch (workflow.stage || 'clarify') {
+    case 'clarify': {
+      const n = workflow.questions?.length || 0;
+      return {
+        chip: 'Needs you',
+        tone: 'needs',
+        text: `Answer ${n === 1 ? '1 question' : `${n} questions`} to start.`,
+      };
+    }
+    case 'researching':
+      return { chip: 'Working', tone: 'run', text: 'The lead is checking docs and APIs.' };
+    case 'thinking': {
+      const p = workflow.planning;
+      return {
+        chip: 'Working',
+        tone: 'run',
+        text:
+          p?.status === 'running'
+            ? `The lead is planning with ${AGENTS(Math.max(1, (p.participants?.length || 1) - 1))}.`
+            : 'The lead is writing the plan.',
+      };
+    }
+    case 'plan':
+      return { chip: 'Needs you', tone: 'needs', text: 'Check the plan, then approve it.' };
+    case 'completed':
+      return { chip: 'Done', tone: 'done', text: 'All steps finished and checked.' };
+    case 'verifying':
+      return { chip: 'Working', tone: 'run', text: 'Running the final check.' };
+    default:
+      return {
+        chip: 'Working',
+        tone: 'run',
+        text: next ? `Step ${done + 1} of ${tasks.length}: ${next.label}` : 'Running the final check.',
+      };
+  }
 }
 
 export function LeadWorkflowCard({ workflow, onAction, onOpenDiscussion, onWatchMeeting }) {
@@ -64,12 +108,15 @@ export function LeadWorkflowCard({ workflow, onAction, onOpenDiscussion, onWatch
     return (a?.selected?.length || 0) > 0 || Boolean(a?.other?.trim());
   };
 
-  const doneTasks = (workflow.tasks || []).filter((t) => t.status === 'done').length;
-  const totalTasks = (workflow.tasks || []).length || 1;
+  const tasks = workflow.tasks || [];
+  const doneTasks = tasks.filter((t) => t.status === 'done').length;
+  const status = workflowStatus(workflow);
+  const planning = workflow.planning;
   const isLastQ = safeIdx >= totalQ - 1;
   const curAns = curQ ? localAnswers[curQ.id] || { selected: [], other: '' } : { selected: [], other: '' };
   const otherActive = Boolean(curAns.other?.trim());
-  const locked = stage === 'goal' || stage === 'verifying' || stage === 'completed';
+  const running = stage === 'goal' || stage === 'verifying' || stage === 'completed';
+  const drafting = stage === 'researching' || stage === 'thinking';
   const editedText = formatEditedAgo(workflow.editedAt, workflow.editedBy);
 
   const runAction = async (action, payload = {}) => {
@@ -85,275 +132,199 @@ export function LeadWorkflowCard({ workflow, onAction, onOpenDiscussion, onWatch
   const submitClarify = (skip = false) => runAction(skip ? 'skip' : 'answer', { answers: localAnswers });
 
   return html`<div class="lw-wrap">
-    ${stage === 'clarify' &&
-    curQ &&
-    html`<div class="lw-card lw-clarify">
+    <section class=${`lw-card lw-tone-${status.tone}`} aria-label=${workflow.title}>
       <div class="lw-head">
         <span class="lw-title">${workflow.title}</span>
-        <div class="lw-wiz-dots" role="tablist" aria-label="Langkah pertanyaan">
+        <span class=${`lw-chip ${status.tone}`}>${status.chip}</span>
+      </div>
+      <p class="lw-now" role="status">${status.text}</p>
+      ${running &&
+      tasks.length > 1 &&
+      html`<div class="lw-progress-track" aria-hidden="true">
+        <span class="lw-progress-fill" style=${{ width: `${(doneTasks / tasks.length) * 100}%` }}></span>
+      </div>`}
+      ${stage === 'clarify' &&
+      curQ &&
+      html`<div class="lw-clarify-body">
+        ${totalQ > 1 &&
+        html`<div class="lw-wiz-dots" role="tablist" aria-label="Questions">
           ${questions.map((q, idx) => {
             const active = idx === safeIdx;
-            const answered = isAnswered(q);
             return html`<button
               key=${q.id}
               type="button"
               role="tab"
               aria-selected=${active}
-              aria-label=${`Pertanyaan ${idx + 1} dari ${totalQ}`}
-              class=${'lw-wiz-dot' + (active ? ' active' : '') + (answered ? ' answered' : '')}
+              aria-label=${`Question ${idx + 1} of ${totalQ}`}
+              class=${'lw-wiz-dot' + (active ? ' active' : '') + (isAnswered(q) ? ' answered' : '')}
               onClick=${() => setStepIdx(idx)}
             >
               ${idx + 1}
             </button>`;
           })}
-        </div>
-      </div>
-
-      <div class="lw-q-list">
-        <div class="lw-q-block" key=${curQ.id}>
-          <div class="lw-q-head">
-            <strong>${curQ.question}</strong>
-            <span class="lw-q-mode">${curQ.multiSelect ? 'Multi' : '1 pilihan'}</span>
-          </div>
-          <div class="lw-opt-grid">
-            ${curQ.options.map((opt) => {
-              const checked = curAns.selected.includes(opt.value);
-              const isRec = (curQ.recommended || []).includes(opt.value);
-              return html`<label class=${'lw-opt' + (checked ? ' selected' : '')} key=${opt.value}>
+        </div>`}
+        <div class="lw-q-list">
+          <div class="lw-q-block" key=${curQ.id}>
+            <div class="lw-q-head">
+              <strong>${curQ.question}</strong>
+              <span class="lw-q-mode">${curQ.multiSelect ? 'Pick any' : 'Pick one'}</span>
+            </div>
+            <div class="lw-opt-grid">
+              ${curQ.options.map((opt) => {
+                const checked = curAns.selected.includes(opt.value);
+                const isRec = (curQ.recommended || []).includes(opt.value);
+                return html`<label class=${'lw-opt' + (checked ? ' selected' : '')} key=${opt.value}>
+                  <input
+                    type=${curQ.multiSelect ? 'checkbox' : 'radio'}
+                    name=${`${wfKey}-${curQ.id}`}
+                    checked=${checked}
+                    onChange=${() => toggleOption(curQ, opt.value)}
+                  />
+                  <span class="lw-opt-body">
+                    <span class="lw-opt-label">
+                      ${opt.value}${isRec && html` <span class="lw-rec">Suggested</span>`}
+                    </span>
+                    ${opt.desc && html`<span class="lw-opt-desc">${opt.desc}</span>`}
+                  </span>
+                </label>`;
+              })}
+              <label class=${'lw-opt lw-opt-other' + (otherActive ? ' selected' : '')}>
                 <input
                   type=${curQ.multiSelect ? 'checkbox' : 'radio'}
                   name=${`${wfKey}-${curQ.id}`}
-                  checked=${checked}
-                  onChange=${() => toggleOption(curQ, opt.value)}
+                  checked=${otherActive}
+                  onChange=${(e) => {
+                    if (!e.currentTarget.checked) setOther(curQ, '');
+                  }}
                 />
-                <span class="lw-opt-body">
-                  <span class="lw-opt-label"> ${opt.value}${isRec && html` <span class="lw-rec">Rec</span>`} </span>
-                  ${opt.desc && html`<span class="lw-opt-desc">${opt.desc}</span>`}
-                </span>
-              </label>`;
-            })}
-            <label class=${'lw-opt lw-opt-other' + (otherActive ? ' selected' : '')}>
-              <input
-                type=${curQ.multiSelect ? 'checkbox' : 'radio'}
-                name=${`${wfKey}-${curQ.id}`}
-                checked=${otherActive}
-                onChange=${(e) => {
-                  if (!e.currentTarget.checked) setOther(curQ, '');
-                }}
-              />
-              <input
-                type="text"
-                class="lw-other-inline"
-                value=${curAns.other || ''}
-                placeholder="Lainnya... tulis jawaban sendiri"
-                onInput=${(e) => setOther(curQ, e.currentTarget.value)}
-              />
-            </label>
+                <input
+                  type="text"
+                  class="lw-other-inline"
+                  value=${curAns.other || ''}
+                  placeholder="Other: type your own answer"
+                  onInput=${(e) => setOther(curQ, e.currentTarget.value)}
+                />
+              </label>
+            </div>
           </div>
         </div>
-      </div>
 
-      <div class="lw-foot">
-        <div class="lw-foot-left">
-          ${safeIdx > 0 &&
-          html`<button type="button" class="btn small lw-btn" onClick=${() => setStepIdx(safeIdx - 1)}>← Back</button>`}
+        <div class="lw-foot">
+          <div class="lw-foot-left">
+            ${safeIdx > 0 &&
+            html`<button type="button" class="btn small lw-btn" onClick=${() => setStepIdx(safeIdx - 1)}>Back</button>`}
+          </div>
+          <div class="lw-foot-actions">
+            <button type="button" class="btn small ghost lw-btn" disabled=${busy} onClick=${() => submitClarify(true)}>
+              Skip
+            </button>
+            ${isLastQ
+              ? html`<button
+                  type="button"
+                  class="btn small primary lw-btn"
+                  disabled=${busy}
+                  onClick=${() => submitClarify(false)}
+                >
+                  ${busy ? 'Sending…' : 'Send'}
+                </button>`
+              : html`<button type="button" class="btn small primary lw-btn" onClick=${() => setStepIdx(safeIdx + 1)}>
+                  Next
+                </button>`}
+          </div>
         </div>
-        <div class="lw-foot-actions">
-          <button type="button" class="btn small ghost lw-btn" disabled=${busy} onClick=${() => submitClarify(true)}>
-            Lewati
-          </button>
-          ${isLastQ
-            ? html`<button
-                type="button"
-                class="btn small primary lw-btn"
-                disabled=${busy}
-                onClick=${() => submitClarify(false)}
-              >
-                ${busy ? 'Mengirim…' : 'Kirim →'}
-              </button>`
-            : html`<button type="button" class="btn small primary lw-btn" onClick=${() => setStepIdx(safeIdx + 1)}>
-                Next →
-              </button>`}
-        </div>
-      </div>
-    </div>`}
-    ${stage !== 'clarify' &&
-    questions.length > 0 &&
-    html`<div class="lw-receipt">
-      <div class="lw-receipt-head">
-        <span>Jawaban terkirim (${questions.length})</span>
-        ${!locked &&
-        stage !== 'thinking' &&
-        html`<button type="button" class="btn small ghost lw-btn" disabled=${busy} onClick=${() => runAction('revise')}>
-          Ubah
-        </button>`}
-      </div>
-      <ul class="lw-receipt-list">
-        ${questions.map(
-          (q) =>
-            html`<li key=${q.id}>
-              <strong>${q.question}</strong>
-              <span> → ${formatAnswer(q, localAnswers[q.id])}</span>
-            </li>`
-        )}
-      </ul>
-    </div>`}
-    ${stage === 'researching' &&
-    html`<div class="lw-typing-row">
-      <div class="lw-typing" role="status" aria-live="polite">
-        <span class="lw-typing-dots" aria-hidden="true"><span></span><span></span><span></span></span>
-        <span>Researching docs & APIs…</span>
-      </div>
-      <label class="lw-auto-approve">
-        <input
-          type="checkbox"
-          checked=${Boolean(workflow.autoApprove)}
-          disabled=${busy}
-          onChange=${(e) => runAction('toggle_auto_approve', { autoApprove: e.currentTarget.checked })}
-        />
-        <span>Auto-approve plan</span>
-      </label>
-    </div>`}
-    ${stage === 'thinking' &&
-    (workflow.planning
-      ? html`<div class="lw-planning-card" role="status" aria-live="polite">
-          <div class="lw-planning-head">
-            <span class="lw-plan-dot" aria-hidden="true"></span>
-            <strong>Drafting plan</strong>
-            <span class="lw-sub">
-              · Round ${workflow.planning.round}/${workflow.planning.maxRounds} · All
-              ${workflow.planning.participants?.length || 0} agents in #${workflow.planning.channel}
-            </span>
-          </div>
-          <div class="lw-planning-body">
-            ${onWatchMeeting &&
-            html`<button
-              type="button"
-              class="btn small primary lw-btn"
-              disabled=${workflow.planning.status === 'done'}
-              onClick=${() => onWatchMeeting(workflow.planning.channel, workflow.planning.thread)}
-            >
-              ${workflow.planning.status === 'done' ? 'Meeting over' : 'Watch meeting'}
-            </button>`}
-            ${onOpenDiscussion &&
-            html`<button
-              type="button"
-              class="linkish lw-planning-link"
-              onClick=${() => onOpenDiscussion(workflow.planning.channel, workflow.planning.thread)}
-            >
-              View in #${workflow.planning.channel} →
-            </button>`}
-            <label class="lw-auto-approve">
-              <input
-                type="checkbox"
-                checked=${Boolean(workflow.autoApprove)}
-                disabled=${busy}
-                onChange=${(e) => runAction('toggle_auto_approve', { autoApprove: e.currentTarget.checked })}
-              />
-              <span>Auto-approve plan</span>
-            </label>
-          </div>
-        </div>`
-      : html`<div class="lw-typing-row">
-          <div class="lw-typing" role="status" aria-live="polite">
-            <span class="lw-typing-dots" aria-hidden="true"><span></span><span></span><span></span></span>
-            <span>Lead is typing plan…</span>
-          </div>
-          <label class="lw-auto-approve">
-            <input
-              type="checkbox"
-              checked=${Boolean(workflow.autoApprove)}
-              disabled=${busy}
-              onChange=${(e) => runAction('toggle_auto_approve', { autoApprove: e.currentTarget.checked })}
-            />
-            <span>Auto-approve plan</span>
-          </label>
-        </div>`)}
-    ${stage === 'plan' &&
-    workflow.plan &&
-    html`<div class="lw-card lw-plan">
-      <div class="lw-head lw-plan-head">
-        <span class="lw-title">Plan — ${workflow.title}</span>
-        <span class="lw-worker-tag">
-          ${workflow.planning?.status === 'done' ? 'Meeting over · Pending approval' : 'Pending approval'}
-        </span>
-      </div>
-      <div class="lw-plan-body">
-        ${workflow.plan.subtitle && html`<div class="lw-sub lw-plan-sub">${workflow.plan.subtitle}</div>`}
-        <ul class="lw-plan-steps">
+      </div>`}
+      ${stage === 'plan' &&
+      workflow.plan &&
+      html`<div class="lw-plan-body">
+        ${workflow.plan.subtitle && html`<p class="lw-sub lw-plan-sub">${workflow.plan.subtitle}</p>`}
+        <ol class="lw-plan-steps">
           ${workflow.plan.steps.map(
             (s, idx) =>
               html`<li class="lw-plan-step" key=${idx}>
                 <div>
                   <strong>${s.title}</strong>
                   ${s.detail && html`<div class="lw-sub">${s.detail}</div>`}
+                  ${s.tests && html`<div class="lw-sub">Tests: ${s.tests}</div>`}
                 </div>
                 ${s.worker && html`<span class="lw-worker-tag">${s.worker}</span>`}
               </li>`
           )}
-        </ul>
+        </ol>
+        ${workflow.plan.verify &&
+        html`<p class="lw-sub lw-plan-sub">Every result is checked with <code>${workflow.plan.verify}</code></p>`}
         <div class="lw-foot lw-foot-inline">
-          ${workflow.planning &&
-          onOpenDiscussion &&
-          html`<button
-            type="button"
-            class="linkish lw-planning-link"
-            style="margin-right:auto"
-            onClick=${() => onOpenDiscussion(workflow.planning.channel, workflow.planning.thread)}
-          >
-            View planning in #${workflow.planning.channel} →
-          </button>`}
-          ${questions.length > 0 &&
+          ${totalQ > 0 &&
           html`<button type="button" class="btn small lw-btn" disabled=${busy} onClick=${() => runAction('revise')}>
-            Revisi
+            Change answers
           </button>`}
           <button type="button" class="btn small primary lw-btn" disabled=${busy} onClick=${() => runAction('approve')}>
-            ${busy ? 'Menyetujui…' : 'Approve Plan →'}
+            ${busy ? 'Approving…' : 'Approve plan'}
           </button>
         </div>
-      </div>
-    </div>`}
-    ${(stage === 'goal' || stage === 'verifying' || stage === 'completed') &&
-    html`<div class="lw-card lw-goal">
-      <div class="lw-head">
-        <span class="lw-title">${workflow.title}</span>
-        <span class="lw-worker-tag">
-          ${stage === 'completed'
-            ? 'Completed'
-            : stage === 'verifying'
-              ? 'Verifying…'
-              : doneTasks === totalTasks
-                ? 'Done'
-                : `${doneTasks}/${totalTasks} · Locked`}
-        </span>
-      </div>
-      <div class="lw-goal-body">
-        <ul class="lw-todo-list" aria-label="Locked plan checklist (Lead-managed)">
-          ${(workflow.tasks || []).map((t) => {
+      </div>`}
+      ${drafting &&
+      html`<div class="lw-planning-body lw-planning-card">
+        ${planning &&
+        onWatchMeeting &&
+        html`<button
+          type="button"
+          class="btn small lw-btn"
+          disabled=${planning.status === 'done'}
+          onClick=${() => onWatchMeeting(planning.channel, planning.thread)}
+        >
+          ${planning.status === 'done' ? 'Meeting over' : 'Watch meeting'}
+        </button>`}
+        <label class="lw-auto-approve">
+          <input
+            type="checkbox"
+            checked=${Boolean(workflow.autoApprove)}
+            disabled=${busy}
+            onChange=${(e) => runAction('toggle_auto_approve', { autoApprove: e.currentTarget.checked })}
+          />
+          <span>Start without asking me</span>
+        </label>
+      </div>`}
+      ${stage !== 'clarify' &&
+      (totalQ > 0 || (running && tasks.length > 0) || planning) &&
+      html`<details class="lw-details">
+        <summary>Details</summary>
+        ${running &&
+        tasks.length > 0 &&
+        html`<ul class="lw-todo-list" aria-label="Steps">
+          ${tasks.map((t) => {
             const done = t.status === 'done';
             return html`<li class=${'lw-todo-item' + (done ? ' done' : '')} key=${t.id}>
               <div class="lw-todo-row">
-                <span class="lw-todo-box" aria-hidden="true">${done ? '✓' : ''}</span>
+                <span class="lw-todo-box" role="img" aria-label=${done ? 'Done' : 'Not done'}>${done ? '✓' : ''}</span>
                 <span class="lw-todo-text">${t.label}</span>
               </div>
             </li>`;
           })}
-        </ul>
+        </ul>`}
+        ${totalQ > 0 &&
+        html`<ul class="lw-receipt-list" aria-label="Your answers">
+          ${questions.map(
+            (q) =>
+              html`<li key=${q.id}>
+                <strong>${q.question}</strong>
+                <span> ${formatAnswer(q, localAnswers[q.id])}</span>
+              </li>`
+          )}
+        </ul>`}
         <div class="lw-edited-meta">
-          <span>Read-only${editedText ? ` · ${editedText}` : ''}</span>
-          ${workflow.planning &&
+          ${editedText && html`<span>${editedText}</span>`}
+          ${planning &&
           onOpenDiscussion &&
           html`<button
             type="button"
             class="linkish lw-planning-link"
-            style="margin-left:auto"
-            onClick=${() => onOpenDiscussion(workflow.planning.channel, workflow.planning.thread)}
+            onClick=${() => onOpenDiscussion(planning.channel, planning.thread)}
           >
-            #${workflow.planning.channel} →
+            Read the team discussion
           </button>`}
         </div>
-      </div>
-    </div>`}
+      </details>`}
+    </section>
   </div>`;
 }
 

@@ -413,7 +413,10 @@ export function registerWorktreeRoutes(
         }
         autoCommitted = true;
       }
-      const mainDirty = (await execGit('git', ['-C', resolved.repo.repoRoot, 'status', '--porcelain'])).stdout.trim();
+      // Untracked files do not block: git itself refuses a merge that would overwrite one.
+      const mainDirty = (
+        await execGit('git', ['-C', resolved.repo.repoRoot, 'status', '--porcelain', '--untracked-files=no'])
+      ).stdout.trim();
       if (mainDirty) {
         return failWith(
           reply,

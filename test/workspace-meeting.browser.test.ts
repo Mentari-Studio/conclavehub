@@ -220,10 +220,15 @@ it('opens Learning at the team map, then drills into an agent’s real skill and
   await team.getByText('meeting-checklist', { exact: true }).waitFor();
   await team.getByRole('button', { name: /Audit Agent.*Reviewer/ }).click();
   await page.getByLabel('Skill or memory').selectOption('skill:review-notes');
-  await page.getByRole('link', { name: 'Open Skills', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'View skill', exact: true }).waitFor();
+  await page.getByRole('tab', { name: 'Learned' }).click();
   await page.getByRole('heading', { name: 'What Audit Agent learned' }).waitFor();
-  await page.getByLabel('View', { exact: true }).selectOption('');
-  await team.getByRole('link', { name: 'About you' }).click();
+  await page.getByRole('tab', { name: 'Memory' }).click();
+  await page.getByRole('heading', { name: "Search Audit Agent's memory" }).waitFor();
+  await page.getByRole('tab', { name: 'Knowledge' }).click();
+  await page.getByRole('button', { name: 'Audit Agent Change' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'All agents' }).click();
+  await team.getByRole('link', { name: 'Edit About You' }).click();
   await page.getByLabel('Display name').waitFor();
 
   await page.goto(base + '/skills');

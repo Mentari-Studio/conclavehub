@@ -51,6 +51,8 @@ export interface Task {
   scope?: string;
   /** Explicit acceptance criteria for the task. */
   acceptanceCriteria?: string;
+  /** The approved plan's test command, used when the project has no `verify:` recipe of its own. */
+  verifyCommand?: string;
   origin?: TaskOrigin;
   /** 0 = created by the user; each agent hand-off adds one. */
   depth: number;
@@ -93,7 +95,7 @@ export type TaskEvent =
       note?: string;
       now: number;
     }
-  | { type: 'result'; result: TaskResult; needsReview?: boolean; now: number }
+  | { type: 'result'; result: TaskResult; needsReview?: boolean; reviewWhy?: string; now: number }
   | { type: 'accept'; note?: string; by?: string; now: number }
   | { type: 'reject'; reason: string; by?: string; now: number }
   | { type: 'fail'; reason: string; now: number }
@@ -119,7 +121,7 @@ const ALLOWED: Record<TaskEvent['type'], readonly TaskState[]> = {
   fail: ['blocked', 'queued', 'running'],
   cancel: ['blocked', 'queued', 'running', 'review'],
   hold: ['blocked', 'queued'],
-  requeue: ['running'],
+  requeue: ['running', 'review'],
   retry: ['review', 'failed', 'cancelled'],
 };
 
@@ -160,7 +162,7 @@ export function reduceTask(t: Task, e: TaskEvent): Task {
         return {
           ...base,
           state: 'review',
-          reason: 'waiting for lead to check result',
+          reason: e.reviewWhy ?? 'waiting for lead to check result',
           result: e.result,
           verifyFeedback: undefined,
         };
@@ -185,6 +187,7 @@ export function reduceTask(t: Task, e: TaskEvent): Task {
         state: 'queued',
         reason: e.reason,
         workerSessionId: undefined,
+        result: undefined,
         verifyFeedback: e.verifyFeedback,
         triedClis: e.benchCli ? [...new Set([...(t.triedClis ?? []), e.benchCli])] : t.triedClis,
       };
@@ -269,6 +272,7 @@ export interface NewTask {
   planStepId?: string;
   scope?: string;
   acceptanceCriteria?: string;
+  verifyCommand?: string;
   initialState?: 'blocked' | 'queued';
   origin?: TaskOrigin;
   depth: number;

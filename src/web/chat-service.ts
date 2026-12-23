@@ -26,6 +26,7 @@
  * fresh chat session; persist it if conversations must survive restarts.
  */
 
+import type { DelegateInput } from '../agents/delegation.js';
 import { AgentStoreError, getAgent, listAgents, type AgentProfile as Agent } from '../agents/agent-store.js';
 import { recordGoalWeeklyQuota } from '../agents/goal-weekly-quota.js';
 import type { UsageReading } from '../agents/usage-monitor.js';
@@ -53,7 +54,9 @@ import {
   discussionKey,
   discussionTurnId,
   endDiscussion,
+  addParticipants,
   isPassReply,
+  neededAgents,
   nextTurn,
   selectPlanningParticipants,
   startDiscussion,
@@ -69,7 +72,8 @@ import {
   workspaceForCase,
   type Workspace,
 } from '../agents/workspace-store.js';
-import { runFinalIntegrationGate, type FinalGateResult } from '../agents/final-gate.js';
+import { detectTestCommand } from '../agents/verify-gate.js';
+import { dirtyMain, runFinalIntegrationGate, type FinalGateResult } from '../agents/final-gate.js';
 import { formatStageBanner } from '../agents/sop-stage-tools.js';
 import { recordSopViolation } from '../agents/sop-telemetry.js';
 import type { ApprovalItem } from './approval-inbox.js';
@@ -125,6 +129,8 @@ export interface ChatDeps {
   bench?(key: string, until: number | undefined, reason: string): Promise<unknown>;
   /** Stops an exhausted chat session before respawning on the next fallback harness. */
   stopSession?(sessionId: string): Promise<void>;
+  /** Hands one approved plan step to its worker (agents/delegation.ts); returns the task id. Absent = the Lead does it. */
+  delegateStep?(ws: Workspace, step: Omit<DelegateInput, 'caseName'>): Promise<string>;
   /** Optional override for Final Integration & QA Gate (Layer #6). */
   verifyFinalGate?: (opts: { ws: Workspace; threadTasks: Task[] }) => Promise<FinalGateResult>;
   /** Max Lead watchdog nudges per stall before escalating to human (default 2). */
@@ -358,9 +364,9 @@ export function buildThreadGoalSummary(opts: {
 }
 
 const LEAD_WORKFLOW_GUIDANCE =
-  'Lead workflow: for non-trivial multi-step tasks, call lead_clarify in this thread first to resolve ambiguous requirements ' +
-  '(skip for trivial requests), then propose a concrete plan with lead_propose_plan and wait for approval; once approved, ' +
-  'execute autonomously and cross off each verified step with edit_message (checklist_done). When notified that a worker CLI ' +
+  'Lead workflow, pick one: a question -> just answer it. One small change -> lead_quick_task (one worker). Work with ' +
+  'several steps or people -> lead_clarify, naming in `agents` everyone whose area it touches, then lead_propose_plan. ' +
+  'Finished steps are crossed off for you. When notified that a worker CLI ' +
   'is paused on a prompt, handle routine questions with answer_worker_prompt or set escalate_to_human=true for risky/ambiguous choices.';
 
 export function formatWorkerPromptForLead(ws: Workspace, item: ApprovalItem, task: Task): string {
@@ -438,6 +444,12 @@ export function deliveryPrompt(
   ].join('\n');
 }
 
+const QUESTION_RE =
+  /\?\s*$|^\s*(what|why|how|who|when|where|which|explain|describe|tell me|is|are|does|do|did|can you explain|apa|apakah|kenapa|mengapa|gimana|bagaimana|siapa|kapan|di ?mana|berapa|jelaskan|ceritakan)\b/i;
+
+/** A question the Lead may simply answer; anything else may be work. */
+export const looksLikeQuestion = (text: string): boolean => QUESTION_RE.test(text.trim());
+
 export function evaluateLeadWatchdog(opts: {
   workflowMsgId: string;
   workflow?: LeadWorkflow;
@@ -452,11 +464,17 @@ export function evaluateLeadWatchdog(opts: {
       const active = threadMsgs.filter((m) => !m.deleted);
       const root = active[0];
       const leadRepliedPlain = active.some((m) => m.author.kind === 'agent' && m.author.id === leadId);
-      if (root?.author.kind === 'human' && root.text.trim().length >= 40 && leadRepliedPlain) {
+      if (
+        root?.author.kind === 'human' &&
+        root.text.trim().length >= 40 &&
+        leadRepliedPlain &&
+        !threadTasks.length &&
+        !looksLikeQuestion(root.text)
+      ) {
         return {
           kind: 'intake_stall',
           key: `${root.id}:intake`,
-          prompt: `[SOP Watchdog] You replied with plain text in a multi-agent workspace without starting the Lead workflow. Call lead_clarify(channel="${root.channel}", thread="${root.id}", ...) now.`,
+          prompt: `[SOP Watchdog] Your reply started no work. If it already answers the user, stop here. For one small change call lead_quick_task(channel="${root.channel}", thread="${root.id}", ...); for larger work call lead_clarify(channel="${root.channel}", thread="${root.id}", ...).`,
         };
       }
     }
@@ -468,7 +486,7 @@ export function evaluateLeadWatchdog(opts: {
       return {
         kind: 'review_stall',
         key: `${workflowMsgId}:review:${reviewTask.id}`,
-        prompt: `[SOP Watchdog] Worker task "${reviewTask.title}" (${reviewTask.id}) is waiting in state "review". Inspect with task_result(task_id="${reviewTask.id}") and call accept_task or reject_task now.`,
+        prompt: `[SOP Watchdog] Worker task "${reviewTask.title}" (${reviewTask.id}) is waiting in state "review"${reviewTask.reason ? ` (${reviewTask.reason})` : ''}. Inspect with task_result(task_id="${reviewTask.id}") and call accept_task or reject_task now.`,
       };
     }
   }
@@ -541,13 +559,22 @@ export function createChatService(deps: ChatDeps) {
     const read = deps.weeklyQuotaReadings;
     if (read) store(() => recordGoalWeeklyQuota(ws.id, message.channel, message.id, stage, read(), now()));
   }
-  function readStored<T>(kind: 'chat-deferred' | 'task-plan-relay', id: string): T | undefined {
+  function readStored<T>(
+    kind: 'chat-deferred' | 'task-plan-relay' | 'workflow-dirty-baseline',
+    id: string
+  ): T | undefined {
     if (!persist) return undefined;
     try {
       return getDoc<T>(kind, id);
     } catch {
       return undefined;
     }
+  }
+  /** The user's own uncommitted edits when work is approved, so the final gate does not blame the Lead for them. */
+  async function rememberDirty(ws: Workspace, messageId: string): Promise<void> {
+    if (!ws.caseName) return;
+    const lines = await dirtyMain(ws.caseName);
+    store(() => putDoc('workflow-dirty-baseline', messageId, { lines }, now()));
   }
   function deferredOf(key: string): Deferred[] {
     return deferred.get(key) ?? readStored<{ items: Deferred[] }>('chat-deferred', key)?.items ?? [];
@@ -619,6 +646,7 @@ export function createChatService(deps: ChatDeps) {
   }
 
   const watchdogNudges = new Map<string, number>();
+  const undeliveredNudges = new Set<string>();
   const maxWatchdogNudges = deps.maxWatchdogNudges ?? 2;
 
   async function checkLeadWatchdog(
@@ -640,27 +668,33 @@ export function createChatService(deps: ChatDeps) {
       leadId: ws.lead,
       wsAgentsCount: ws.agents.length,
     });
-    if (!decision) return { action: 'none' };
+    // A reminder still waiting behind the Lead's other work is not one it ignored.
+    if (!decision || undeliveredNudges.has(decision.key)) return { action: 'none' };
 
     const leadId = wfMsg?.author.kind === 'agent' ? wfMsg.author.id : ws.lead;
     const stage = wfMsg?.leadWorkflow?.stage ?? 'intake';
     const count = watchdogNudges.get(decision.key) ?? 0;
-    if (count < maxWatchdogNudges) {
+    // The reply may have been the answer: remind once, and never call the user over it.
+    const maxNudges = decision.kind === 'intake_stall' ? 1 : maxWatchdogNudges;
+    if (count < maxNudges) {
       watchdogNudges.set(decision.key, count + 1);
       recordSopViolation({
         code: 'PREMATURE_IDLE',
         workspaceId: ws.id,
         agentId: leadId,
         stage,
-        detail: `${decision.kind} (nudge ${count + 1}/${maxWatchdogNudges})`,
+        detail: `${decision.kind} (nudge ${count + 1}/${maxNudges})`,
       });
       if (leadId && ws.agents.includes(leadId)) {
-        void enqueue(ws, leadId, decision.prompt, wfMsg ?? msgs[0]);
+        undeliveredNudges.add(decision.key);
+        void enqueue(ws, leadId, decision.prompt, wfMsg ?? msgs[0]).finally(() =>
+          undeliveredNudges.delete(decision.key)
+        );
       }
       return { action: 'nudged', kind: decision.kind };
     }
-    if (count === maxWatchdogNudges) {
-      watchdogNudges.set(decision.key, maxWatchdogNudges + 1);
+    if (count === maxNudges && decision.kind !== 'intake_stall') {
+      watchdogNudges.set(decision.key, maxNudges + 1);
       recordSopViolation({
         code: 'PREMATURE_IDLE',
         workspaceId: ws.id,
@@ -1023,6 +1057,10 @@ export function createChatService(deps: ChatDeps) {
     const text = recapText(ended, (id) => names.get(id) ?? id);
     const thread = await readThread(ws.id, origin.channel, origin.thread).catch(() => [] as ChatMessage[]);
     if (!thread.length || thread.some((m) => m.author.kind === 'system' && m.text === text)) return;
+    // Between two steps of a plan nothing is finished yet.
+    const wf = [...thread].reverse().find((m) => !m.deleted && m.leadWorkflow)?.leadWorkflow;
+    if (wf?.stage === 'goal' && wf.tasks?.some((t) => t.status !== 'done') && ended.every((t) => t.state === 'done'))
+      return;
     const note = await appendMessage(ws, {
       channel: origin.channel,
       thread: origin.thread,
@@ -1077,6 +1115,18 @@ export function createChatService(deps: ChatDeps) {
 
   const agentName = async (id: string) => (await getAgent(id))?.name ?? id;
 
+  /** Agents already asked in team planning (not the Lead's first pick: that has not run yet). */
+  const consulted = (wf: LeadWorkflow): string[] =>
+    wf.planning ? [...(wf.involved ?? []), ...wf.planning.participants] : [];
+
+  /** Workspace agent ids for ids or names (any case); unknown ones are dropped. */
+  async function memberIds(ws: Workspace, refs: string[]): Promise<string[]> {
+    const want = new Set(refs.map((r) => r.trim().toLowerCase()));
+    if (!want.size) return [];
+    const team = await Promise.all(ws.agents.map(async (id) => ({ id, name: await agentName(id) })));
+    return team.filter((a) => want.has(a.id.toLowerCase()) || want.has(a.name.toLowerCase())).map((a) => a.id);
+  }
+
   /** Hands the turn to the current speaker, or closes the discussion once it ended. */
   async function runTurn(ws: Workspace, d: Discussion): Promise<void> {
     const key = discussionKey(d);
@@ -1093,7 +1143,7 @@ export function createChatService(deps: ChatDeps) {
             ...m,
             leadWorkflow: {
               ...m.leadWorkflow,
-              planning: { ...m.leadWorkflow.planning, round: d.round, status: 'done' },
+              planning: { ...m.leadWorkflow.planning, round: d.round, participants: d.participants, status: 'done' },
             },
           };
         }).catch(() => undefined);
@@ -1132,7 +1182,9 @@ export function createChatService(deps: ChatDeps) {
     const context = [...thread.filter((m) => m.author.kind === 'human').slice(-14), ...turns].sort(
       (a, b) => a.ts - b.ts
     );
-    const prompt = turnPrompt(d, ws.name, (id) => names.get(id) ?? id, context);
+    const absent = d.adaptive ? ws.agents.filter((id) => !d.participants.includes(id)) : [];
+    for (const id of absent) names.set(id, await agentName(id));
+    const prompt = turnPrompt(d, ws.name, (id) => names.get(id) ?? id, context, absent);
     const still = () => discussions.get(key) === d;
     const skip = () => runTurn(ws, d.phase === 'summary' ? endDiscussion(d, 'no_summary') : nextTurn(d, now()));
     if (!still()) return;
@@ -1314,7 +1366,118 @@ export function createChatService(deps: ChatDeps) {
     }
     if (TERMINAL.has(task.state) || task.state === 'review') await flushDeferred(ws, task);
     if (TERMINAL.has(task.state)) markRelayed(task.id, undefined);
+    if (task.state === 'done' && task.planStepId && task.origin) await crossOffStep(ws, task.origin, task.planStepId);
     if (task.origin && TERMINAL.has(task.state)) await postRecap(ws, task.origin);
+  }
+
+  /**
+   * An approved plan starts by itself: each step goes to its worker and waits for the step before it (or runs beside
+   * it when marked `parallel`). Steps the server cannot hand out (no known worker, a refusal) are left to the Lead.
+   */
+  async function startPlan(ws: Workspace, leadId: string, msg: ChatMessage, opening: string): Promise<void> {
+    const wf = msg.leadWorkflow!;
+    const thread = msg.thread ?? msg.id;
+    const tasks = wf.tasks ?? [];
+    const steps = wf.plan?.steps ?? [];
+    const line = (t: { id: string; label: string }) => `- [${t.id}] ${t.label}`;
+    let left = tasks;
+    let why = '';
+    const verifyCommand = wf.plan?.verify?.trim() || (await detectTestCommand(ws.caseName));
+    if (deps.delegateStep && steps.length === tasks.length) {
+      const root = (await readThread(ws.id, msg.channel, thread).catch(() => [] as ChatMessage[]))[0];
+      let before: string[] = [];
+      let group: string[] = [];
+      for (const [i, step] of steps.entries()) {
+        const [to] = step.worker ? await memberIds(ws, [step.worker]) : [];
+        try {
+          if (!to || to === leadId) throw new Error(`step "${tasks[i].id}" names no worker of this workspace`);
+          if (!step.parallel) [before, group] = [group.length ? group : before, []];
+          const what = step.detail?.trim() || step.title;
+          group.push(
+            await deps.delegateStep(ws, {
+              from: leadId,
+              to,
+              title: step.title.slice(0, 200),
+              brief:
+                `${what}\n\n` +
+                (step.tests ? `What must be tested: ${step.tests}\n\n` : '') +
+                (verifyCommand ? `ConclaveHub runs \`${verifyCommand}\` on your result.\n\n` : '') +
+                `This is step ${i + 1} of ${steps.length} of "${wf.title}". Do only this step:\n${tasks.map(line).join('\n')}` +
+                (root?.author.kind === 'human' ? `\n\nWhat the user asked for:\n${root.text.slice(0, 6000)}` : ''),
+              scope: what,
+              acceptanceCriteria: `${what}. ${step.tests ? `Tested: ${step.tests}. ` : ''}The project's own tests still pass.`,
+              verifyCommand,
+              planStepId: tasks[i].id,
+              dependsOn: before,
+              worktree: true,
+              origin: { workspace: ws.id, channel: msg.channel, thread },
+            })
+          );
+          left = tasks.slice(i + 1);
+        } catch (err) {
+          why = `ConclaveHub could not hand out the steps below: ${(err as Error).message}. `;
+          break;
+        }
+      }
+    }
+    if (!left.length) return;
+    void enqueue(
+      ws,
+      leadId,
+      `${opening} "${wf.title}" in #${msg.channel} (thread "${thread}", message_id "${msg.id}"). The plan is now locked as a read-only todo checklist:\n` +
+        `${left.map(line).join('\n')}\n\n` +
+        `${why}Call delegate_task now for each step whose dependencies are met (plan_step_id = the id in brackets). Steps are crossed off for you when their tasks finish.`,
+      msg
+    );
+  }
+
+  const closing = new Set<string>();
+  /**
+   * The server keeps the checklist: a step is done once all its tasks are (each passed its check or was accepted),
+   * and after the last step the final gate runs by itself. The Lead is woken only when that gate finds a problem.
+   */
+  async function crossOffStep(ws: Workspace, o: TaskOrigin, stepId: string): Promise<void> {
+    const msgs = await readThread(ws.id, o.channel, o.thread).catch(() => [] as ChatMessage[]);
+    const msg = [...msgs].reverse().find((m) => !m.deleted && m.leadWorkflow);
+    if (!msg || msg.leadWorkflow?.stage !== 'goal') return;
+    const tasks = (await listTasks()).filter(
+      (t) =>
+        t.planStepId === stepId &&
+        t.origin?.workspace === ws.id &&
+        t.origin.channel === o.channel &&
+        t.origin.thread === o.thread &&
+        t.state !== 'cancelled'
+    );
+    // Newest first: a step redone after a failure counts by its newest task.
+    if (tasks[0]?.state !== 'done' || tasks.some((t) => !TERMINAL.has(t.state))) return;
+    const updated = await updateMessage(ws.id, o.channel, msg.id, (m) => {
+      const wf = m.leadWorkflow;
+      if (!wf?.tasks || wf.stage !== 'goal') return m;
+      const next = wf.tasks.map((t) => (t.id === stepId ? { ...t, status: 'done' as const } : t));
+      return { ...m, leadWorkflow: { ...wf, tasks: next, editedAt: now(), editedBy: 'ConclaveHub' } };
+    });
+    deps.broadcast(ws, updated);
+    const wf = updated.leadWorkflow;
+    if (!wf?.tasks?.length || wf.tasks.some((t) => t.status !== 'done')) return;
+    if (closing.has(msg.id) || msg.author.kind !== 'agent') return;
+    closing.add(msg.id);
+    try {
+      await service.editAgentMessage(
+        ws,
+        { id: msg.author.id, name: msg.author.name },
+        { channel: o.channel, messageId: msg.id, completeWorkflow: true }
+      );
+    } catch (err) {
+      void enqueue(
+        ws,
+        msg.author.id,
+        `[ConclaveHub] Every step of "${wf.title}" is done, but the final check did not pass: ${(err as Error).message}\n` +
+          `Fix that, then call lead_complete_workflow (channel "${o.channel}", message_id "${msg.id}").`,
+        updated
+      );
+    } finally {
+      closing.delete(msg.id);
+    }
   }
 
   async function recipients(ws: Workspace, msg: ChatMessage): Promise<{ agents: string[]; worker?: Task }> {
@@ -1344,7 +1507,7 @@ export function createChatService(deps: ChatDeps) {
     return { agents: ws.lead ? [ws.lead] : [] };
   }
 
-  return {
+  const service = {
     /** Meeting turns ride the agent's chat session and queue (no thread: tasks they make have no origin). */
     deliver: (ws: Workspace, agentId: string, prompt: string) => queued(ws, agentId, prompt),
 
@@ -1496,10 +1659,21 @@ export function createChatService(deps: ChatDeps) {
           }
           const ts = now();
           const msg = { ...post, author, text: redactSecrets(post.text), ts, id: newMessageId(ts) };
+          let cur = d;
+          if (d.adaptive) {
+            const absent = await Promise.all(
+              ws.agents
+                .filter((id) => !d.participants.includes(id))
+                .map(async (id) => ({ id, name: await agentName(id) }))
+            );
+            if (discussions.get(key) !== d)
+              throw new AgentStoreError('This discussion turn is no longer accepting replies', 'conflict');
+            cur = addParticipants(d, neededAgents(post.text, absent));
+          }
           const turns = transcripts.get(key) ?? [];
           turns.push(msg);
           transcripts.set(key, turns);
-          void runTurn(ws, nextTurn(d, ts, { passed: isPassReply(post.text) }));
+          void runTurn(ws, nextTurn(cur, ts, { passed: isPassReply(post.text), text: post.text }));
           return msg;
         }
         const heading = '**Discussion summary**\n\n';
@@ -1531,7 +1705,12 @@ export function createChatService(deps: ChatDeps) {
       // Phase D: Prevent postAgent from bypassing FSM guards in editAgentMessage
       if (post.leadWorkflow) {
         const st = post.leadWorkflow.stage;
-        if (st === 'goal' || st === 'verifying' || st === 'completed') {
+        const quick =
+          st === 'goal' &&
+          post.leadWorkflow.workflowMode === 'fast' &&
+          post.leadWorkflow.tasks?.length === 1 &&
+          agent.id === ws.lead;
+        if (!quick && (st === 'goal' || st === 'verifying' || st === 'completed')) {
           recordSopViolation({
             code: 'WRONG_STAGE',
             workspaceId: ws.id,
@@ -1563,6 +1742,7 @@ export function createChatService(deps: ChatDeps) {
         }
       }
       const msg = await appendMessage(ws, { ...post, author });
+      if (post.leadWorkflow?.stage === 'goal') await rememberDirty(ws, msg.id);
       setTypingState(
         ws,
         { id: agent.id, name: agent.name, kind: 'agent' },
@@ -1626,6 +1806,37 @@ export function createChatService(deps: ChatDeps) {
         }
       }
 
+      // A plan may name a worker nobody asked: that agent gets its say first (once each), whatever the Lead forgot.
+      if (input.leadWorkflow?.stage === 'plan' && input.leadWorkflow.plan && ws.agents.length >= 2) {
+        const msg = await findMessage(ws.id, input.channel, input.messageId);
+        const wf = msg?.leadWorkflow;
+        const open = wf?.stage === 'thinking' || wf?.stage === 'researching' || wf?.stage === 'plan';
+        if (msg && wf && open && wf.workflowMode === 'strict' && wf.planning?.status === 'done') {
+          const asked = new Set([...consulted(wf), agent.id]);
+          const workers = await memberIds(
+            ws,
+            input.leadWorkflow.plan.steps.flatMap((s) => (s.worker ? [s.worker] : []))
+          );
+          const missing = workers.filter((id) => !asked.has(id));
+          if (missing.length) {
+            await this.startTeamPlanning(ws, agent, {
+              channel: input.channel,
+              thread: msg.thread ?? msg.id,
+              messageId: msg.id,
+              title: wf.title,
+              goalContext: `Draft plan:\n${input.leadWorkflow.plan.steps
+                .map((s) => `- ${s.worker ? `${s.worker}: ` : ''}${s.title}${s.detail ? ` (${s.detail})` : ''}`)
+                .join('\n')}`.slice(0, 6000),
+              participants: missing,
+            });
+            throw new AgentStoreError(
+              `[WORKER_NOT_CONSULTED] ${missing.join(', ')} had no say in this plan yet and is being asked now. End your turn; you are woken with the answer, then call lead_propose_plan again.`,
+              'conflict'
+            );
+          }
+        }
+      }
+
       // Layer #6 + Phase D: Mandatory Final Integration & QA Gate before marking workflow completed (no checklist bypass)
       if (completing) {
         const existing = await findMessage(ws.id, input.channel, input.messageId);
@@ -1647,7 +1858,13 @@ export function createChatService(deps: ChatDeps) {
         const threadTasks = allTasks.filter(
           (t) => t.origin?.workspace === ws.id && t.origin?.channel === input.channel && t.origin?.thread === threadRef
         );
-        const unfinishedBound = threadTasks.filter((t) => Boolean(t.planStepId) && t.state !== 'done');
+        // Newest first: an attempt that failed or was cancelled no longer counts once a newer one finished its step.
+        const redone = (t: Task, i: number) =>
+          (t.state === 'failed' || t.state === 'cancelled') &&
+          threadTasks.slice(0, i).some((n) => n.planStepId === t.planStepId && n.state === 'done');
+        const unfinishedBound = threadTasks.filter(
+          (t, i) => Boolean(t.planStepId) && t.state !== 'done' && !redone(t, i)
+        );
         if (unfinishedBound.length > 0) {
           const summary = unfinishedBound.map((t) => `${t.id}:${t.state}`).join(', ');
           recordSopViolation({
@@ -1664,7 +1881,13 @@ export function createChatService(deps: ChatDeps) {
         }
         const gate = deps.verifyFinalGate
           ? await deps.verifyFinalGate({ ws, threadTasks })
-          : await runFinalIntegrationGate({ ws, threadTasks, agents: await listAgents().catch(() => []) });
+          : await runFinalIntegrationGate({
+              ws,
+              threadTasks,
+              agents: await listAgents().catch(() => []),
+              dirtyBefore: readStored<{ lines: string[] }>('workflow-dirty-baseline', input.messageId)?.lines,
+              fast: existing?.leadWorkflow?.workflowMode === 'fast',
+            });
         if (!gate.ok) {
           throw new AgentStoreError(gate.reason, 'conflict');
         }
@@ -1896,22 +2119,15 @@ export function createChatService(deps: ChatDeps) {
         const active = discussions.get(pKey);
         if (active) void runTurn(ws, endDiscussion(active, 'stopped'));
       }
-      if (autoApprovedNow && updated.leadWorkflow?.tasks?.length) {
-        const wf = updated.leadWorkflow;
-        const threadRef = updated.thread ?? updated.id;
-        const checklistLines = (wf.tasks ?? []).map((t) => `- [${t.id}] ${t.label}`).join('\n');
-        const prompt =
-          `[ConclaveHub] Auto-approve is enabled: your plan "${wf.title}" in #${updated.channel} (thread "${threadRef}", message_id "${updated.id}") is now locked as a read-only todo checklist:\n` +
-          `${checklistLines}\n\n` +
-          `Execute the plan autonomously until all items and verification gates pass. After reviewing each completed item, call edit_message (channel "${updated.channel}", message_id "${updated.id}", checklist_done: ["<step-id>"]) to cross it off.`;
-        void enqueue(ws, agent.id, prompt, updated);
-      }
+      if (autoApprovedNow) await rememberDirty(ws, updated.id);
+      if (autoApprovedNow && updated.leadWorkflow?.tasks?.length)
+        await startPlan(ws, agent.id, updated, '[ConclaveHub] Auto-approve is enabled: your plan');
       return updated;
     },
 
     /**
-     * Autonomous Team Planning in #agent-discussion: all workspace agents participate (no role filtering),
-     * bounded to max 3 rounds with early-stop when Lead compiles the plan via lead_propose_plan.
+     * Autonomous Team Planning in #agent-discussion with the agents the Lead picked (all when it picked none).
+     * One round, and up to 3 while a conflict is open; a speaker can pull in a missing agent with `NEED:`.
      */
     async startTeamPlanning(
       ws: Workspace,
@@ -1923,6 +2139,8 @@ export function createChatService(deps: ChatDeps) {
         title: string;
         goalContext: string;
         maxRounds?: number;
+        /** Agent ids or names the Lead picked; none valid = the workflow's `involved`, else the whole team. */
+        participants?: string[];
       }
     ): Promise<{
       planningChannel: string;
@@ -1935,7 +2153,10 @@ export function createChatService(deps: ChatDeps) {
         throw new AgentStoreError('You are not a member of this workspace', 'forbidden');
       }
       const maxRounds = Math.min(Math.max(Math.round(input.maxRounds ?? 3), 1), 3);
-      const participants = selectPlanningParticipants(ws.agents, lead.id);
+      const wfNow = (await findMessage(ws.id, input.channel, input.messageId))?.leadWorkflow;
+      const picked = await memberIds(ws, input.participants ?? wfNow?.involved ?? []);
+      const team = picked.filter((id) => id !== lead.id);
+      const participants = selectPlanningParticipants(team.length ? [...team, lead.id] : ws.agents, lead.id);
       const ts = now();
       const author = { kind: 'agent' as const, id: lead.id, name: lead.name };
 
@@ -1965,6 +2186,7 @@ export function createChatService(deps: ChatDeps) {
             ...m.leadWorkflow,
             stage: 'thinking' as const,
             planning,
+            involved: [...new Set([...consulted(m.leadWorkflow), ...participants])],
             editedAt: ts,
             editedBy: lead.name,
           },
@@ -1982,6 +2204,7 @@ export function createChatService(deps: ChatDeps) {
             participants,
             rounds: maxRounds,
             summarizer: lead.id,
+            adaptive: true,
           },
           ts
         );
@@ -2136,6 +2359,7 @@ export function createChatService(deps: ChatDeps) {
         };
       });
       deps.broadcast(ws, updated);
+      if (input.action === 'approve') await rememberDirty(ws, updated.id);
 
       // Wake the Lead agent with structured instructions for the next stage
       let result = updated;
@@ -2171,18 +2395,14 @@ export function createChatService(deps: ChatDeps) {
           } else {
             const nextStep =
               ws.agents.length > 1
-                ? `First call lead_start_team_planning (channel "${updated.channel}", thread "${threadRef}", message_id "${updated.id}", title "${wf.title}") so all workspace agents discuss & research in #${DISCUSSION_CHANNEL} (max 3 rounds), then compile the result with lead_propose_plan.`
+                ? `First call lead_start_team_planning (channel "${updated.channel}", thread "${threadRef}", message_id "${updated.id}", title "${wf.title}") so the agents involved discuss in #${DISCUSSION_CHANNEL}, then compile the result with lead_propose_plan.`
                 : `Now call lead_propose_plan (channel "${updated.channel}", thread "${threadRef}", message_id "${updated.id}") with a concise step-by-step plan and wait for user approval.`;
             prompt =
               `[ConclaveHub] ${user.name} submitted answers for "${wf.title}" in #${updated.channel} (thread "${threadRef}", message_id "${updated.id}"):\n` +
               `${answerLines.join('\n')}\n\n${nextStep}`;
           }
         } else if (input.action === 'approve') {
-          const checklistLines = (wf.tasks ?? []).map((t) => `- [${t.id}] ${t.label}`).join('\n');
-          prompt =
-            `[ConclaveHub] ${user.name} APPROVED your plan "${wf.title}" in #${updated.channel} (thread "${threadRef}", message_id "${updated.id}"). The plan is now locked as a read-only todo checklist:\n` +
-            `${checklistLines}\n\n` +
-            `Execute the plan autonomously until all items and verification gates pass. After reviewing each completed item, call edit_message (channel "${updated.channel}", message_id "${updated.id}", checklist_done: ["<step-id>"]) to cross it off.`;
+          await startPlan(ws, leadId, updated, `[ConclaveHub] ${user.name} APPROVED your plan`);
         }
         if (prompt) {
           void enqueue(ws, leadId, prompt, updated);
@@ -2329,6 +2549,7 @@ export function createChatService(deps: ChatDeps) {
       return { sessionId: alive ? id : undefined, alive, working: alive && deps.working(id!) };
     },
   };
+  return service;
 }
 
 export type ChatService = ReturnType<typeof createChatService>;

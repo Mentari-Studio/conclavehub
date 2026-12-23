@@ -2730,6 +2730,7 @@ export function LearningToolsPanel({ agent }) {
   const [dreams, reloadDreams] = useFetch(agent ? `api/agents/${enc(agent.id)}/dreams` : null, [agent?.id]);
   const [cases] = useFetch('api/cases');
   const [seedCase, setSeedCase] = useState('');
+  const [allRuns, setAllRuns] = useState(false);
   const action = usePageAction();
 
   if (!agent) return null;
@@ -2749,96 +2750,123 @@ export function LearningToolsPanel({ agent }) {
   };
 
   const runDream = () =>
-    action.run('Running 3-phase memory dreaming…', async () => {
-      await actionRequest(`api/agents/${enc(agent.id)}/dream`, { method: 'POST' }, 'Dreaming failed.');
+    action.run('Tidying memory…', async () => {
+      await actionRequest(`api/agents/${enc(agent.id)}/dream`, { method: 'POST' }, 'Could not tidy memory.');
       await reloadDreams();
-      return 'Memory dreaming complete (Light → REM → Deep Sleep).';
+      return 'Memory tidied. See the latest entry under History.';
     });
 
   const runCurate = () =>
-    action.run('Queueing memory & skill curator…', async () => {
-      await actionRequest(`api/agents/${enc(agent.id)}/curate`, { method: 'POST' }, 'Curator failed.');
+    action.run('Starting the review…', async () => {
+      await actionRequest(`api/agents/${enc(agent.id)}/curate`, { method: 'POST' }, 'Could not start the review.');
       await reloadDreams();
-      return 'Curator queued in background.';
+      return 'Review started. It runs in the background.';
     });
 
   const runSeed = () =>
-    action.run(`Seeding memory from ${chosenCase || 'repo'}…`, async () => {
-      if (!chosenCase) throw new Error('Select a project folder to seed from first.');
+    action.run(`Importing from ${chosenCase || 'project'}…`, async () => {
+      if (!chosenCase) throw new Error('Choose a project first.');
       await actionRequest(
         `api/agents/${enc(agent.id)}/seed`,
         { method: 'POST', body: { caseName: chosenCase } },
-        'Seed failed.'
+        'Could not import from this project.'
       );
-      return `Seeded agent memory from "${chosenCase}".`;
+      return `Imported what "${chosenCase}" already documents.`;
     });
 
   const entries = Array.isArray(dreams) ? dreams : Array.isArray(dreams?.entries) ? dreams.entries : [];
 
-  return html`<div class="pg-grid-2 fill-last">
-    <section class="pg-box stack" aria-labelledby="mem-search-h">
-      <div class="pg-row-between">
-        <h2 id="mem-search-h">Memory Search & Consolidation (${agent.name})</h2>
-        <div class="pg-actions">
-          <button type="button" class="btn small" disabled=${!!action.busy} onClick=${runDream}>Run Dreaming</button>
-          <button type="button" class="btn small" disabled=${!!action.busy} onClick=${runCurate}>Curate now</button>
-          ${caseList.length > 0 &&
-          html`<select
-            aria-label="Folder to seed from"
-            value=${chosenCase}
-            onChange=${(e) => setSeedCase(e.currentTarget.value)}
-          >
-            ${caseList.map((c) => html`<option key=${c.name} value=${c.name}>${c.name}</option>`)}
-          </select>`}
-          <button type="button" class="btn small" disabled=${!!action.busy || !chosenCase} onClick=${runSeed}>
-            Seed from repo
-          </button>
-        </div>
+  const tool = (title, note, control) =>
+    html`<li class="mem-tool">
+      <span class="grow"><strong>${title}</strong><span class="meta block">${note}</span></span>
+      ${control}
+    </li>`;
+
+  return html`<section class="pg-box stack" aria-labelledby="mem-search-h">
+      <div>
+        <h2 id="mem-search-h">Search ${agent.name}'s memory</h2>
+        <p class="meta">Looks through past sessions, summaries and saved notes.</p>
       </div>
-      <form class="pg-actions" onSubmit=${runSearch}>
+      <form class="mem-search" role="search" onSubmit=${runSearch}>
         <input
-          class="grow"
+          type="search"
           aria-label="Search past sessions and memory"
-          placeholder="Search transcripts, summaries, MEMORY.md, and USER.md…"
+          placeholder="For example: how do we deploy?"
           value=${q}
           onInput=${(e) => setQ(e.currentTarget.value)}
         />
-        <button class="btn small" disabled=${!!action.busy || !q.trim()}>Search</button>
+        <button class="btn primary" disabled=${!!action.busy || !q.trim()}>Search</button>
       </form>
-      <${ActionStatus} action=${action} />
       ${Array.isArray(hits) &&
       (hits.length === 0
-        ? html`<p class="hint">No matching memories or transcripts found.</p>`
-        : html`<ul class="list">
+        ? html`<p class="pg-none">Nothing found. Try another word.</p>`
+        : html`<ul class="mem-list plain">
             ${hits.map(
-              (h, i) =>
-                html`<li key=${i} class="panel"><span class="badge">${h.kind}</span> <span>${h.snippet}</span></li>`
+              (h, i) => html`<li key=${i}><span class="badge">${h.kind}</span> <span>${h.snippet}</span></li>`
             )}
           </ul>`)}
+      <${ActionStatus} action=${action} />
     </section>
-
-    <section class="pg-box stack" aria-labelledby="dream-diary-h">
-      <h2 id="dream-diary-h">Dream Diary (3-Phase Memory Consolidation)</h2>
-      <p class="hint">
-        Light Sleep deduplicates tasks, REM extracts recurring themes & user style, and Deep Sleep promotes durable
-        entries into MEMORY.md and USER.md.
-      </p>
-      ${entries.length === 0
-        ? html`<p class="pg-none">No dream cycles recorded yet. Click "Run Dreaming" above to consolidate now.</p>`
-        : html`<ul class="list">
-            ${entries.slice(0, 6).map(
-              (d, i) =>
-                html`<li key=${i} class="panel stack">
-                  <div class="pg-row-between">
-                    <strong>${new Date(d.at).toLocaleString()}</strong>
-                    <span class="meta">Reviewed ${d.lightCandidates} · Deduped ${d.dedupedOut}</span>
-                  </div>
-                  <p class="meta">${d.narrative}</p>
-                </li>`
-            )}
-          </ul>`}
-    </section>
-  </div>`;
+    <div class="pg-grid-2">
+      <section class="pg-box stack" aria-labelledby="mem-tools-h">
+        <h2 id="mem-tools-h">Maintenance</h2>
+        <ul class="mem-list plain">
+          ${tool(
+            'Tidy memory',
+            'Removes duplicates and keeps lasting facts and preferences.',
+            html`<button type="button" class="btn small" disabled=${!!action.busy} onClick=${runDream}>
+              Tidy now
+            </button>`
+          )}
+          ${tool(
+            'Review skills and memory',
+            'The agent checks its own notes and skills in the background.',
+            html`<button type="button" class="btn small" disabled=${!!action.busy} onClick=${runCurate}>
+              Start review
+            </button>`
+          )}
+          ${tool(
+            'Import from a project',
+            'Copies what the project already documents (CLAUDE.md, AGENTS.md) into memory.',
+            caseList.length
+              ? html`<div class="mem-import">
+                  <select
+                    aria-label="Project to import from"
+                    value=${chosenCase}
+                    onChange=${(e) => setSeedCase(e.currentTarget.value)}
+                  >
+                    ${caseList.map((c) => html`<option key=${c.name} value=${c.name}>${c.name}</option>`)}
+                  </select>
+                  <button type="button" class="btn small" disabled=${!!action.busy} onClick=${runSeed}>Import</button>
+                </div>`
+              : html`<span class="meta">No projects yet</span>`
+          )}
+        </ul>
+      </section>
+      <section class="pg-box stack" aria-labelledby="dream-diary-h">
+        <h2 id="dream-diary-h">History</h2>
+        ${entries.length === 0
+          ? html`<p class="pg-none">Memory has not been tidied yet.</p>`
+          : html`<ul class="mem-list plain">
+                ${entries.slice(0, allRuns ? undefined : 3).map(
+                  (d, i) =>
+                    html`<li key=${i}>
+                      <strong>${new Date(d.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</strong>
+                      <span class="meta block">
+                        ${d.lightCandidates} notes checked, ${d.dedupedOut} duplicates removed
+                      </span>
+                      <span class="block">${d.narrative}</span>
+                    </li>`
+                )}
+              </ul>
+              ${entries.length > 3 &&
+              html`<div>
+                <button type="button" class="btn small" onClick=${() => setAllRuns(!allRuns)}>
+                  ${allRuns ? 'Show fewer' : `Show all ${entries.length}`}
+                </button>
+              </div>`}`}
+      </section>
+    </div>`;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2851,6 +2879,7 @@ export function SkillWorkshopPanel({ agents, onReload }) {
   const [workshop, reload] = useFetch(agentId ? `api/agents/${enc(agentId)}/skills/workshop` : null, [agentId]);
   const [hubQuery, setHubQuery] = useState('');
   const [hubCat, setHubCat] = useState('All');
+  const [hubSort, setHubSort] = useState('recommended');
   const [liveHub, setLiveHub] = useState(false);
   const [hubItems] = useFetch(`api/skills/hub?q=${enc(hubQuery)}${liveHub ? '&live=1' : ''}`, [hubQuery, liveHub]);
   const [updates, setUpdates] = useState(null);
@@ -2938,161 +2967,205 @@ export function SkillWorkshopPanel({ agents, onReload }) {
       return `${name}: Grade ${res?.grade} (${res?.score}/100)`;
     });
 
-  return html`<section class="pg-box stack" aria-labelledby="sw-h">
-    <div class="pg-row-between">
-      <h2 id="sw-h">Skill Workshop</h2>
-      <div class="pg-actions">
-        <select aria-label="Agent for skill workshop" value=${agentId} onChange=${(e) => setSelected(e.target.value)}>
-          ${agents.map((a) => html`<option key=${a.id} value=${a.id}>${a.name}</option>`)}
-        </select>
-        <button type="button" class="btn small" disabled=${!!action.busy} onClick=${checkUpdates}>Check updates</button>
-        <button type="button" class="btn small" disabled=${!!action.busy} onClick=${archiveStale}>
-          Archive stale (>30d)
-        </button>
-      </div>
-    </div>
-    <p class="meta">
-      ${workshop
-        ? `Total: ${totalCount} · Active: ${activeCount} · Drafts: ${draftCount} · Archived: ${archivedCount} · Stale (>30d unpinned): ${stale.length}`
-        : 'Checking skill health…'}
-    </p>
-    ${proposals.length > 0 &&
-    html`<ul class="list">
-      ${proposals.slice(0, 6).map(
-        (p) =>
-          html`<li key=${p.name} class="panel pg-row-between">
-            <span><strong>${p.name}</strong> <span class="meta">${p.description || ''}</span></span>
-            <div class="pg-actions">
-              <button type="button" class="btn small" disabled=${!!action.busy} onClick=${() => evalSkill(p.name)}>
-                Evaluate
-              </button>
-              <span class="badge warn">Draft</span>
-            </div>
-          </li>`
-      )}
-    </ul>`}
-    ${evalResult &&
-    html`<div class="panel stack">
-      <div class="pg-row-between">
-        <strong>Skill Eval: ${evalResult.skill}</strong>
-        <span class=${'badge' + (evalResult.pass ? '' : ' warn')}>
-          Grade ${evalResult.grade} · ${evalResult.score}/100
-        </span>
-      </div>
-      ${Array.isArray(evalResult.suggestions) &&
-      evalResult.suggestions.length > 0 &&
-      html`<ul class="list">
-        ${evalResult.suggestions.map((s, idx) => html`<li key=${idx} class="meta">• ${s}</li>`)}
-      </ul>`}
-    </div>`}
-    ${stale.length > 0 &&
-    html`<ul class="list">
-      ${stale.slice(0, 6).map(
-        (s) =>
-          html`<li key=${s.name} class="panel pg-row-between">
-            <span><strong>${s.name}</strong> <span class="meta">Unused >30d</span></span>
-            <span class="badge">Stale</span>
-          </li>`
-      )}
-    </ul>`}
-    <div class="stack">
+  const cats = ['All', ...new Set(hubList.map((i) => i.category).filter(Boolean))];
+  const inCat = cats.includes(hubCat) ? hubCat : 'All';
+  const visibleHub = hubList
+    .filter((i) => inCat === 'All' || i.category === inCat)
+    .filter((i) => hubSort === 'installs' || liveHub || hubQuery.trim() || i.recommended)
+    .sort((a, b) => (hubSort === 'installs' ? (b.installs ?? 0) - (a.installs ?? 0) : 0));
+  const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
+
+  return html`<section class="pg-box stack" aria-labelledby="hub-h">
       <div class="hub-toolbar">
         <div>
-          <strong style="font-size:15px">Skill Hub</strong>
-          <span class="meta block">Discover and install reusable agent skills in one click.</span>
+          <h2 id="hub-h">Skill Hub</h2>
+          <p class="meta">Ready-made skills from the community, installed for the agent you choose.</p>
         </div>
         <div class="pg-actions">
-          <label class="pg-check-chip" style="height:var(--ui-control-h-sm);padding:0 10px">
-            <input type="checkbox" checked=${liveHub} onChange=${(e) => setLiveHub(e.currentTarget.checked)} />
-            <span>Search live</span>
-          </label>
+          <select aria-label="Install for agent" value=${agentId} onChange=${(e) => setSelected(e.target.value)}>
+            ${agents.map((a) => html`<option key=${a.id} value=${a.id}>For ${a.name}</option>`)}
+          </select>
           <input
+            type="search"
             aria-label="Search Skill Hub"
-            placeholder="Search skills (react, debug, tdd)…"
+            placeholder="Search skills…"
             value=${hubQuery}
             onInput=${(e) => setHubQuery(e.currentTarget.value)}
           />
+          <label class="pg-check-chip hub-live">
+            <input type="checkbox" checked=${liveHub} onChange=${(e) => setLiveHub(e.currentTarget.checked)} />
+            <span>Include skills.sh</span>
+          </label>
         </div>
       </div>
-      ${(() => {
-        const cats = ['All', ...new Set(hubList.map((i) => i.category).filter(Boolean))];
-        const visibleHub = hubCat === 'All' ? hubList : hubList.filter((i) => i.category === hubCat);
-        return html`${cats.length > 2 &&
-        html`<div class="hub-cats" role="group" aria-label="Filter Skill Hub by category">
-          ${cats.map(
-            (cat) =>
+      <div class="pg-row-between">
+        <div class="pg-chips" role="group" aria-label="Show skills">
+          ${[
+            ['recommended', 'Recommended'],
+            ['installs', 'Most installed'],
+          ].map(
+            ([k, name]) =>
               html`<button
-                key=${cat}
+                key=${k}
                 type="button"
-                class=${'chip' + (hubCat === cat ? ' on' : '')}
-                aria-pressed=${hubCat === cat}
-                onClick=${() => setHubCat(cat)}
+                class=${hubSort === k ? 'on' : ''}
+                aria-pressed=${hubSort === k}
+                onClick=${() => setHubSort(k)}
               >
-                ${cat}
+                ${name}
               </button>`
           )}
-        </div>`}
-        ${visibleHub.length > 0
-          ? html`<ul class="pg-grid-3 plain">
-              ${visibleHub.slice(0, 12).map(
-                (item) =>
-                  html`<li key=${item.slug} class="hub-card">
-                    <div class="pg-row-between">
-                      <strong>${item.name}</strong>
-                      <span class="badge">${item.category || 'Skill'}</span>
-                    </div>
-                    <p class="hub-card-summary">${item.summary}</p>
-                    <div class="hub-card-foot">
-                      <span class="meta mono">${item.slug}</span>
-                      <button
-                        type="button"
-                        class="btn small primary"
-                        disabled=${!!action.busy}
-                        onClick=${() => installHubSkill(item)}
-                      >
-                        Install
-                      </button>
-                    </div>
-                  </li>`
-              )}
-            </ul>`
-          : html`<p class="pg-none">No skills match your search. Try another keyword or enable "Search live".</p>`}`;
-      })()}
-    </div>
-    ${Array.isArray(updates) &&
-    updates.length > 0 &&
-    html`<ul class="list">
-      ${updates.map(
-        (u) =>
-          html`<li key=${u.name} class="panel pg-row-between">
-            <span><strong>${u.name}</strong> <span class="meta mono">${u.sourceUrl || ''}</span></span>
-            <span class=${'badge' + (u.hasUpdate ? ' warn' : '')}
-              >${u.hasUpdate ? 'Update available' : 'Up to date'}</span
-            >
-          </li>`
-      )}
-    </ul>`}
-    <form class="stack" onSubmit=${runSkillScan}>
-      <div class="pg-row-between">
-        <strong>Static Skill Security Scanner</strong>
-        <button type="submit" class="btn small" disabled=${!!action.busy || !scanText.trim()}>Scan markdown</button>
+        </div>
+        <a class="btn small" href="https://skills.sh/trending" target="_blank" rel="noopener noreferrer">
+          Trending on skills.sh ↗
+        </a>
       </div>
-      <textarea
-        rows="2"
-        aria-label="Paste SKILL.md content to scan for threats"
-        placeholder="Paste SKILL.md content to check for prompt injection, curl|sh, bidi unicode, or cred exfil…"
-        value=${scanText}
-        onInput=${(e) => setScanText(e.currentTarget.value)}
-      ></textarea>
-      ${scanResult &&
-      html`<p class="meta">
-        Risk: <strong>${scanResult.risk}</strong> ·
-        ${scanResult.safe ? 'Safe' : `${scanResult.findings?.length ?? 0} finding(s)`}
-        ${scanResult.findings?.length ? ` — ${scanResult.findings.map((f) => f.code).join(', ')}` : ''}
-      </p>`}
-    </form>
-    <${ActionStatus} action=${action} />
-  </section>`;
+      ${cats.length > 2 &&
+      html`<div class="hub-cats" role="group" aria-label="Filter Skill Hub by category">
+        ${cats.map(
+          (cat) =>
+            html`<button
+              key=${cat}
+              type="button"
+              class=${'chip' + (inCat === cat ? ' on' : '')}
+              aria-pressed=${inCat === cat}
+              onClick=${() => setHubCat(cat)}
+            >
+              ${cat}
+            </button>`
+        )}
+      </div>`}
+      ${visibleHub.length > 0
+        ? html`<ul class="pg-grid-3 plain">
+            ${visibleHub.slice(0, 18).map(
+              (item) =>
+                html`<li key=${item.link} class="hub-card">
+                  <div class="pg-row-between">
+                    <strong>${item.name}</strong>
+                    <span class="badge">${item.category || 'Skill'}</span>
+                  </div>
+                  <p class="hub-card-summary">${item.summary}</p>
+                  <div class="hub-card-foot">
+                    <a class="meta" href=${item.link} target="_blank" rel="noopener noreferrer">
+                      ${item.installs ? `${compact.format(item.installs)} installs` : 'View source'}
+                    </a>
+                    <button
+                      type="button"
+                      class="btn small primary"
+                      aria-label=${`Install ${item.name}`}
+                      disabled=${!!action.busy}
+                      onClick=${() => installHubSkill(item)}
+                    >
+                      Install
+                    </button>
+                  </div>
+                </li>`
+            )}
+          </ul>`
+        : html`<p class="pg-none">
+            ${hubItems === null
+              ? 'Loading…'
+              : inCat !== 'All' && hubSort !== 'installs'
+                ? 'None of our picks are in this category. Try Most installed.'
+                : 'No skills match. Try another word or turn on "Include skills.sh".'}
+          </p>`}
+      <p class="meta">
+        Install counts are all-time totals from skills.sh. Built-in entries were counted on 23 Dec 2026.
+      </p>
+      <${ActionStatus} action=${action} />
+    </section>
+    <section class="pg-box stack" aria-labelledby="sw-h">
+      <div class="pg-row-between">
+        <h2 id="sw-h">Skill Workshop</h2>
+        <div class="pg-actions">
+          <select aria-label="Agent for skill workshop" value=${agentId} onChange=${(e) => setSelected(e.target.value)}>
+            ${agents.map((a) => html`<option key=${a.id} value=${a.id}>${a.name}</option>`)}
+          </select>
+          <button type="button" class="btn small" disabled=${!!action.busy} onClick=${checkUpdates}>
+            Check updates
+          </button>
+          <button type="button" class="btn small" disabled=${!!action.busy} onClick=${archiveStale}>
+            Archive stale (>30d)
+          </button>
+        </div>
+      </div>
+      <p class="meta">
+        ${workshop
+          ? `Total: ${totalCount} · Active: ${activeCount} · Drafts: ${draftCount} · Archived: ${archivedCount} · Stale (>30d unpinned): ${stale.length}`
+          : 'Checking skill health…'}
+      </p>
+      ${proposals.length > 0 &&
+      html`<ul class="list">
+        ${proposals.slice(0, 6).map(
+          (p) =>
+            html`<li key=${p.name} class="panel pg-row-between">
+              <span><strong>${p.name}</strong> <span class="meta">${p.description || ''}</span></span>
+              <div class="pg-actions">
+                <button type="button" class="btn small" disabled=${!!action.busy} onClick=${() => evalSkill(p.name)}>
+                  Evaluate
+                </button>
+                <span class="badge warn">Draft</span>
+              </div>
+            </li>`
+        )}
+      </ul>`}
+      ${evalResult &&
+      html`<div class="panel stack">
+        <div class="pg-row-between">
+          <strong>Skill Eval: ${evalResult.skill}</strong>
+          <span class=${'badge' + (evalResult.pass ? '' : ' warn')}>
+            Grade ${evalResult.grade} · ${evalResult.score}/100
+          </span>
+        </div>
+        ${Array.isArray(evalResult.suggestions) &&
+        evalResult.suggestions.length > 0 &&
+        html`<ul class="list">
+          ${evalResult.suggestions.map((s, idx) => html`<li key=${idx} class="meta">• ${s}</li>`)}
+        </ul>`}
+      </div>`}
+      ${stale.length > 0 &&
+      html`<ul class="list">
+        ${stale.slice(0, 6).map(
+          (s) =>
+            html`<li key=${s.name} class="panel pg-row-between">
+              <span><strong>${s.name}</strong> <span class="meta">Unused >30d</span></span>
+              <span class="badge">Stale</span>
+            </li>`
+        )}
+      </ul>`}
+      ${Array.isArray(updates) &&
+      updates.length > 0 &&
+      html`<ul class="list">
+        ${updates.map(
+          (u) =>
+            html`<li key=${u.name} class="panel pg-row-between">
+              <span><strong>${u.name}</strong> <span class="meta mono">${u.sourceUrl || ''}</span></span>
+              <span class=${'badge' + (u.hasUpdate ? ' warn' : '')}
+                >${u.hasUpdate ? 'Update available' : 'Up to date'}</span
+              >
+            </li>`
+        )}
+      </ul>`}
+      <form class="stack" onSubmit=${runSkillScan}>
+        <div class="pg-row-between">
+          <strong>Static Skill Security Scanner</strong>
+          <button type="submit" class="btn small" disabled=${!!action.busy || !scanText.trim()}>Scan markdown</button>
+        </div>
+        <textarea
+          rows="2"
+          aria-label="Paste SKILL.md content to scan for threats"
+          placeholder="Paste SKILL.md content to check for prompt injection, curl|sh, bidi unicode, or cred exfil…"
+          value=${scanText}
+          onInput=${(e) => setScanText(e.currentTarget.value)}
+        ></textarea>
+        ${scanResult &&
+        html`<p class="meta">
+          Risk: <strong>${scanResult.risk}</strong> ·
+          ${scanResult.safe ? 'Safe' : `${scanResult.findings?.length ?? 0} finding(s)`}
+          ${scanResult.findings?.length ? ` — ${scanResult.findings.map((f) => f.code).join(', ')}` : ''}
+        </p>`}
+      </form>
+    </section>`;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -3699,10 +3772,14 @@ const QUICK_ROUTES = [
   { label: 'Task Board & DAGs', path: '/tasks', keywords: 'tasks board dag kanban' },
   { label: 'Agents', path: '/agents', keywords: 'agents team profiles' },
   { label: 'Skills & Skill Hub', path: '/skills', keywords: 'skills hub workshop' },
-  { label: 'Learning & Dream Diary', path: '/learning', keywords: 'learning memory dreams search' },
+  { label: 'Learning & Memory', path: '/learning', keywords: 'learning memory dream diary search' },
   { label: 'Sessions', path: '/sessions', keywords: 'sessions terminals' },
   { label: 'Usage & Quotas', path: '/usage', keywords: 'usage cost quota tokens' },
-  { label: 'Settings', path: '/settings', keywords: 'settings cron channels slack telegram mcp hooks' },
+  {
+    label: 'Settings',
+    path: '/settings',
+    keywords: 'settings cron channels slack telegram mcp hooks privacy voice backups',
+  },
 ];
 
 export function GlobalSearchPalette() {

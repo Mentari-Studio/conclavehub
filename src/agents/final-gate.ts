@@ -12,7 +12,7 @@ import type { Workspace } from './workspace-store.js';
 import { recordSopViolation } from './sop-telemetry.js';
 import { gitSpawnAllowed } from '../utils/git-availability.js';
 import { resolveVerifyRecipe, runVerifyCommand, type VerifyRunResult } from './verify-gate.js';
-import { listCaseWorktrees, resolveCaseRepository } from '../git-worktrees.js';
+import { listCaseWorktrees, resolveCaseRepository, type CaseRepository } from '../git-worktrees.js';
 import { resolveCasePath } from '../web/routes/case-routes.js';
 
 const execFileAsync = promisify(execFile);
@@ -31,23 +31,32 @@ export function isQaRole(role?: string): boolean {
   return Boolean(role && QA_ROLE_RE.test(role));
 }
 
+/** The git repository of a case, looked up by its name; null when its folder is not one. */
+export async function repositoryOfCase(caseName: string): Promise<CaseRepository | null> {
+  const found = await resolveCasePath(caseName)
+    .then((casePath) => resolveCaseRepository(casePath))
+    .catch(() => null);
+  return found?.ok ? found.repo : null;
+}
+
 async function defaultListWorktrees(caseName: string): Promise<Array<{ path: string; name?: string }>> {
-  const found = await resolveCaseRepository(caseName).catch(() => null);
-  if (!found || !found.ok) return [];
-  const res = await listCaseWorktrees(found.repo).catch(() => null);
+  const repo = await repositoryOfCase(caseName);
+  if (!repo) return [];
+  const res = await listCaseWorktrees(repo).catch(() => null);
   if (!res || !res.ok) return [];
   return res.worktrees.map((w) => ({ path: w.path, name: w.name }));
 }
 
-async function defaultVerifyMain(caseName: string): Promise<VerifyRunResult | null> {
-  const command = await resolveVerifyRecipe(caseName);
+async function defaultVerifyMain(caseName: string, planCommand?: string): Promise<VerifyRunResult | null> {
+  const command = (await resolveVerifyRecipe(caseName)) ?? planCommand;
   if (!command) return null;
   const casePath = await resolveCasePath(caseName).catch(() => undefined);
   if (!casePath) return null;
   return runVerifyCommand(command, casePath);
 }
 
-async function defaultCheckDirtyMain(caseName: string): Promise<string[]> {
+/** `git status --porcelain` lines of a case's main checkout. */
+export async function dirtyMain(caseName: string): Promise<string[]> {
   if (!gitSpawnAllowed()) return [];
   const casePath = await resolveCasePath(caseName).catch(() => undefined);
   if (!casePath) return [];
@@ -70,14 +79,21 @@ export async function runFinalIntegrationGate(opts: {
   threadTasks: Task[];
   agents: AgentProfile[];
   listWorktreesFn?: (caseName: string) => Promise<Array<{ path: string; name?: string }>>;
-  verifyMainFn?: (caseName: string) => Promise<VerifyRunResult | null>;
+  verifyMainFn?: (caseName: string, planCommand?: string) => Promise<VerifyRunResult | null>;
   checkDirtyMainFn?: (caseName: string) => Promise<string[]>;
+  /** Files already changed when the work was approved (the user's own edits): not the Lead's doing. */
+  dirtyBefore?: string[];
+  /** One small task for one worker: no separate QA task is required. */
+  fast?: boolean;
 }): Promise<FinalGateResult> {
   const { ws, threadTasks, agents } = opts;
 
   // 0. Strict coordinator mode: refuse direct uncommitted edits on main workspace
-  if (ws.agents.length >= 2 && ws.leadMayCode !== true && ws.caseName) {
-    const dirty = await (opts.checkDirtyMainFn ?? defaultCheckDirtyMain)(ws.caseName);
+  // A worker without a worktree edits the main checkout itself, so changes there say nothing about the Lead.
+  const workerOnMain = threadTasks.some((t) => t.state === 'done' && !t.worktreePath);
+  if (ws.agents.length >= 2 && ws.leadMayCode !== true && ws.caseName && !workerOnMain) {
+    const before = new Set(opts.dirtyBefore ?? []);
+    const dirty = (await (opts.checkDirtyMainFn ?? dirtyMain)(ws.caseName)).filter((l) => !before.has(l));
     if (dirty.length > 0) {
       const preview = dirty.slice(0, 5).join(', ');
       recordSopViolation({
@@ -96,7 +112,11 @@ export async function runFinalIntegrationGate(opts: {
   }
 
   // 1. Check for unmerged worker worktrees belonging to tasks in this thread
-  const taskWorktrees = threadTasks.map((t) => t.worktreePath).filter((p): p is string => Boolean(p));
+  // A failed or stopped task's worktree holds nothing to merge.
+  const taskWorktrees = threadTasks
+    .filter((t) => t.state !== 'failed' && t.state !== 'cancelled')
+    .map((t) => t.worktreePath)
+    .filter((p): p is string => Boolean(p));
   if (ws.caseName && taskWorktrees.length > 0) {
     const active = await (opts.listWorktreesFn ?? defaultListWorktrees)(ws.caseName);
     const activePaths = new Set(active.map((w) => w.path));
@@ -120,11 +140,16 @@ export async function runFinalIntegrationGate(opts: {
   // 2. If workspace has a non-lead QA/Reviewer agent, require a completed downstream QA task
   const memberSet = new Set(ws.agents);
   const qaAgents = agents.filter((a) => memberSet.has(a.id) && a.id !== ws.lead && isQaRole(a.role));
-  if (qaAgents.length > 0) {
+  if (qaAgents.length > 0 && !opts.fast) {
     const qaIds = new Set(qaAgents.map((a) => a.id));
     const doneQaTasks = threadTasks.filter((t) => qaIds.has(t.to) && t.state === 'done');
     const hasNonQaTasks = threadTasks.some((t) => !qaIds.has(t.to));
-    const hasDownstreamQa = doneQaTasks.some((t) => (t.dependsOn?.length ?? 0) > 0);
+    // Downstream: declared with depends_on, or simply started after other work had finished.
+    const hasDownstreamQa = doneQaTasks.some(
+      (t) =>
+        (t.dependsOn?.length ?? 0) > 0 ||
+        threadTasks.some((o) => !qaIds.has(o.to) && o.state === 'done' && (o.endedAt ?? Infinity) <= (t.startedAt ?? 0))
+    );
     if (doneQaTasks.length === 0 || (hasNonQaTasks && !hasDownstreamQa)) {
       const qaNames = qaAgents.map((a) => a.name).join(', ');
       recordSopViolation({
@@ -144,7 +169,12 @@ export async function runFinalIntegrationGate(opts: {
 
   // 3. Run main-branch verify gate
   if (ws.caseName) {
-    const verifyRes = await (opts.verifyMainFn ?? defaultVerifyMain)(ws.caseName);
+    // The plan's own test command counts here only once it has passed for a step: a project whose tests were already
+    // failing before the plan could never be closed otherwise.
+    const proven = threadTasks.find(
+      (t) => t.verifyCommand && t.result?.evidence?.some((e) => e.startsWith(`[verify] ${t.verifyCommand} passed`))
+    );
+    const verifyRes = await (opts.verifyMainFn ?? defaultVerifyMain)(ws.caseName, proven?.verifyCommand);
     if (verifyRes && !verifyRes.ok) {
       recordSopViolation({
         code: 'MAIN_VERIFY_FAILED',

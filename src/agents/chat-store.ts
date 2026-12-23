@@ -66,6 +66,10 @@ export const LeadWorkflowStepSchema = z
     title: z.string().min(1).max(240),
     detail: z.string().max(500).optional(),
     worker: z.string().max(80).optional(),
+    /** What must be tested before this step counts as done. */
+    tests: z.string().max(500).optional(),
+    /** Runs at the same time as the step before it; otherwise it waits for that step. */
+    parallel: z.boolean().optional(),
   })
   .strict();
 
@@ -97,6 +101,8 @@ export const LeadWorkflowSchema = z
       .object({
         subtitle: z.string().max(300).optional(),
         steps: z.array(LeadWorkflowStepSchema).min(1).max(20),
+        /** Runs the project's tests; the server runs it on every step's result. */
+        verify: z.string().max(300).optional(),
       })
       .strict()
       .optional(),
@@ -112,6 +118,8 @@ export const LeadWorkflowSchema = z
       })
       .strict()
       .optional(),
+    /** Agents the Lead picked for team planning, plus everyone consulted since; absent = the whole team. */
+    involved: z.array(z.string().max(80)).max(50).optional(),
     autoApprove: z.boolean().optional(),
     editedAt: z.number().optional(),
     editedBy: z.string().max(80).optional(),

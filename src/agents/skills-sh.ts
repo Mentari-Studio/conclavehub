@@ -6,7 +6,9 @@ import { parseSkill, SKILL_BODY_MAX, SUPPORT_FILE_PATTERN } from './skill-store.
 const linkPattern =
   /^https:\/\/(?:www\.)?skills\.sh\/([a-z0-9][a-z0-9-]{0,38})\/([a-z0-9_-][a-z0-9._-]{0,99})\/([a-z0-9][a-z0-9-]{0,63})\/?$/i;
 const sha = z.string().regex(/^[0-9a-f]{40}$/);
-const commitInfo = z.object({ sha, commit: z.object({ tree: z.object({ sha }) }) });
+const commitInfo = z.array(z.object({ sha, commit: z.object({ tree: z.object({ sha }) }) })).min(1);
+/** Files a skill repo ships that are not instructions: other tools' metadata and licences (kept at the source link). */
+const skippedFile = /^(?:agents\/[a-z0-9._-]+\.ya?ml|LICENSE(?:\.(?:txt|md))?)$/i;
 const treeInfo = z.object({
   truncated: z.boolean(),
   tree: z.array(z.object({ path: z.string(), type: z.string(), mode: z.string(), size: z.number().optional() })),
@@ -61,7 +63,8 @@ export async function readSkillsShLink(link: string): Promise<{ files: Record<st
   const [, owner, repo, slug] = match;
   const api = `https://api.github.com/repos/${owner}/${repo}`;
   const signal = AbortSignal.timeout(15_000);
-  const commit = commitInfo.parse(JSON.parse(await githubText(`${api}/commits/HEAD`, 512_000, signal)));
+  // The list form: `/commits/HEAD` also carries the whole diff, which passes any size limit on a large commit.
+  const [commit] = commitInfo.parse(JSON.parse(await githubText(`${api}/commits?per_page=1`, 512_000, signal)));
   const { tree, truncated } = treeInfo.parse(
     JSON.parse(await githubText(`${api}/git/trees/${commit.commit.tree.sha}?recursive=1`, 8_000_000, signal))
   );
@@ -83,7 +86,9 @@ export async function readSkillsShLink(link: string): Promise<{ files: Record<st
   const manifest = matches[0].path;
   const directory = posix.dirname(manifest);
   const prefix = directory === '.' ? '' : directory + '/';
-  const entries = tree.filter(({ path, type }) => path.startsWith(prefix) && type !== 'tree');
+  const entries = tree.filter(
+    ({ path, type }) => path.startsWith(prefix) && type !== 'tree' && !skippedFile.test(path.slice(prefix.length))
+  );
   if (entries.length > 21) throw new AgentStoreError('A skill can contain at most 20 support files.', 'invalid');
   const paths = entries.map(({ path, mode, size }) => {
     const local = path.slice(prefix.length);
@@ -108,9 +113,16 @@ export interface SkillHubItem {
   category: string;
   link: string;
   tags: string[];
+  /** All-time installs on skills.sh (for the catalog: as read on SKILL_HUB_INSTALLS_AT). */
+  installs?: number;
+  /** One of our picks, shown first. */
+  recommended?: boolean;
 }
 
-/** Curated starter catalog for the in-app Skill Hub browser (agentskills.io / skills.sh compatible). */
+/** When the catalog's install counts were read from the public skills.sh leaderboard. */
+export const SKILL_HUB_INSTALLS_AT = '2026-12-23';
+
+/** Starter catalog for the in-app Skill Hub. Every entry was checked to import (`readSkillsShLink`). */
 export const SKILL_HUB_CATALOG: readonly SkillHubItem[] = [
   {
     slug: 'find-skills',
@@ -119,6 +131,8 @@ export const SKILL_HUB_CATALOG: readonly SkillHubItem[] = [
     category: 'Meta',
     link: 'https://skills.sh/vercel-labs/skills/find-skills',
     tags: ['discovery', 'skills', 'registry'],
+    installs: 4909242,
+    recommended: true,
   },
   {
     slug: 'web-design-guidelines',
@@ -127,30 +141,38 @@ export const SKILL_HUB_CATALOG: readonly SkillHubItem[] = [
     category: 'Frontend',
     link: 'https://skills.sh/vercel-labs/agent-skills/web-design-guidelines',
     tags: ['ui', 'css', 'accessibility', 'audit'],
+    installs: 1013675,
+    recommended: true,
   },
   {
-    slug: 'react-best-practices',
-    name: 'React Best Practices',
-    summary: 'Performance, state, and rendering guidelines for modern React apps.',
+    slug: 'frontend-design',
+    name: 'Frontend Design',
+    summary: 'Distinctive visual design, typography and direction for new or reshaped UI.',
     category: 'Frontend',
-    link: 'https://skills.sh/vercel-labs/agent-skills/vercel-react-best-practices',
-    tags: ['react', 'frontend', 'performance'],
+    link: 'https://skills.sh/anthropics/skills/frontend-design',
+    tags: ['ui', 'design', 'css', 'typography'],
+    installs: 1288636,
+    recommended: true,
   },
   {
-    slug: 'systematic-debugging',
-    name: 'Systematic Debugging',
-    summary: 'Root-cause reproduction, hypothesis ranking, and minimal regression fixes.',
+    slug: 'diagnosing-bugs',
+    name: 'Diagnosing Bugs',
+    summary: 'A diagnosis loop for hard bugs and performance regressions.',
     category: 'Engineering',
-    link: 'https://skills.sh/obra/superpowers/systematic-debugging',
-    tags: ['debug', 'triage', 'testing'],
+    link: 'https://skills.sh/mattpocock/skills/diagnosing-bugs',
+    tags: ['debug', 'triage', 'performance', 'testing'],
+    installs: 1072839,
+    recommended: true,
   },
   {
-    slug: 'test-driven-development',
-    name: 'Test-Driven Development',
-    summary: 'Write failing tests first, implement minimal pass, refactor safely.',
-    category: 'Engineering',
-    link: 'https://skills.sh/obra/superpowers/test-driven-development',
-    tags: ['tdd', 'tests', 'quality'],
+    slug: 'code-review',
+    name: 'Code Review',
+    summary: 'Review a change against the repo standards and the issue it came from.',
+    category: 'Quality',
+    link: 'https://skills.sh/mattpocock/skills/code-review',
+    tags: ['review', 'pr', 'standards', 'quality'],
+    installs: 1040544,
+    recommended: true,
   },
   {
     slug: 'verification-before-completion',
@@ -159,6 +181,62 @@ export const SKILL_HUB_CATALOG: readonly SkillHubItem[] = [
     category: 'Quality',
     link: 'https://skills.sh/obra/superpowers/verification-before-completion',
     tags: ['verify', 'ci', 'evidence'],
+    installs: 325703,
+    recommended: true,
+  },
+  {
+    slug: 'agent-browser',
+    name: 'Agent Browser',
+    summary: 'Drive a real browser from the command line: open pages, fill forms, take screenshots.',
+    category: 'Automation',
+    link: 'https://skills.sh/vercel-labs/agent-browser/agent-browser',
+    tags: ['browser', 'testing', 'screenshots', 'web'],
+    installs: 2220771,
+  },
+  {
+    slug: 'grilling',
+    name: 'Grilling',
+    summary: 'Stress-test a plan, decision or idea with relentless questions.',
+    category: 'Planning',
+    link: 'https://skills.sh/mattpocock/skills/grilling',
+    tags: ['plan', 'interview', 'decisions'],
+    installs: 1322893,
+  },
+  {
+    slug: 'handoff',
+    name: 'Handoff',
+    summary: 'Compact the conversation into a handoff document for another agent.',
+    category: 'Planning',
+    link: 'https://skills.sh/mattpocock/skills/handoff',
+    tags: ['handoff', 'summary', 'context'],
+    installs: 1279517,
+  },
+  {
+    slug: 'implement',
+    name: 'Implement',
+    summary: 'Implement a piece of work from a spec or a set of tickets.',
+    category: 'Engineering',
+    link: 'https://skills.sh/mattpocock/skills/implement',
+    tags: ['build', 'spec', 'tickets'],
+    installs: 999972,
+  },
+  {
+    slug: 'to-spec',
+    name: 'To Spec',
+    summary: 'Turn the current conversation into a spec on the issue tracker.',
+    category: 'Planning',
+    link: 'https://skills.sh/mattpocock/skills/to-spec',
+    tags: ['spec', 'issues', 'planning'],
+    installs: 950584,
+  },
+  {
+    slug: 'research',
+    name: 'Research',
+    summary: 'Investigate a question against primary sources and save the findings as Markdown.',
+    category: 'Research',
+    link: 'https://skills.sh/mattpocock/skills/research',
+    tags: ['docs', 'sources', 'investigate'],
+    installs: 938611,
   },
 ];
 
@@ -189,37 +267,24 @@ export async function searchSkillHubLive(query = '', fetchImpl: typeof fetch = f
     });
     if (!res.ok) return local;
     const raw = (await res.json()) as {
-      skills?: Array<{
-        slug?: string;
-        name?: string;
-        description?: string;
-        category?: string;
-        url?: string;
-        tags?: string[];
-      }>;
-      items?: Array<{
-        slug?: string;
-        name?: string;
-        description?: string;
-        category?: string;
-        url?: string;
-        tags?: string[];
-      }>;
+      skills?: Array<{ id?: string; skillId?: string; name?: string; source?: string; installs?: number }>;
     };
-    const remoteList = Array.isArray(raw.skills) ? raw.skills : Array.isArray(raw.items) ? raw.items : [];
+    const remoteList = Array.isArray(raw.skills) ? raw.skills : [];
     const seen = new Set(local.map((x) => x.link));
     const merged: SkillHubItem[] = [...local];
     for (const r of remoteList.slice(0, 20)) {
-      const link = typeof r.url === 'string' && linkPattern.test(r.url) ? r.url : '';
-      if (!link || seen.has(link)) continue;
+      const link = `https://skills.sh/${r.id}`;
+      // Skills hosted outside GitHub cannot be imported.
+      if (!linkPattern.test(link) || seen.has(link)) continue;
       seen.add(link);
       merged.push({
-        slug: String(r.slug || r.name || 'skill').slice(0, 64),
-        name: String(r.name || r.slug || 'Community Skill').slice(0, 80),
-        summary: String(r.description || 'Community skill from skills.sh').slice(0, 220),
-        category: String(r.category || 'Community').slice(0, 32),
+        slug: String(r.skillId || r.name || 'skill').slice(0, 64),
+        name: String(r.name || r.skillId || 'Community skill').slice(0, 80),
+        summary: `Community skill from ${String(r.source ?? 'skills.sh').slice(0, 140)}.`,
+        category: 'Community',
         link,
-        tags: Array.isArray(r.tags) ? r.tags.map((t) => String(t).slice(0, 24)).slice(0, 6) : ['community'],
+        tags: ['community'],
+        ...(typeof r.installs === 'number' ? { installs: r.installs } : {}),
       });
     }
     LIVE_HUB_CACHE.set(key, { at: Date.now(), items: merged });

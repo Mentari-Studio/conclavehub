@@ -200,6 +200,7 @@ export function createConclaveHubRuntime(
     onChange: (readings) => ctx.broadcast(SseEvent.AgentUsage, { readings }),
   });
 
+  let merging: Promise<void> = Promise.resolve();
   const deps: DelegationDeps = {
     async startWorker(task, agent, choice) {
       const sender = task.from === ORG_ROOT ? 'the user' : ((await getAgent(task.from))?.name ?? task.from);
@@ -363,6 +364,23 @@ export function createConclaveHubRuntime(
     },
     sessionCostUsd: (id) => ctx.sessions.get(id)?.totalCost,
     stopSession,
+    mergeWorktree: (task) => {
+      const run = async () => {
+        const url = `/api/cases/${encodeURIComponent(task.caseName!)}/worktrees`;
+        const listed = (await call('GET', url)) as { data?: { worktrees?: Array<{ name?: string }> } };
+        // Gone already: somebody merged or removed it by hand.
+        if (!listed.data?.worktrees?.some((w) => w.name === task.id)) return;
+        await post(`${url}/${encodeURIComponent(task.id)}/merge`, {
+          autoCommit: true,
+          commitMessage: task.title,
+          cleanup: true,
+        });
+      };
+      // One merge at a time: git locks the checkout.
+      const done = merging.then(run);
+      merging = done.catch(() => {});
+      return done;
+    },
     cleanupWorktree: async (caseName, worktreeName) => {
       await app.inject({
         method: 'DELETE',

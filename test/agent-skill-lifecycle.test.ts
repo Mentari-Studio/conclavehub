@@ -148,8 +148,8 @@ describe('skill lifecycle routes', () => {
     let unsupported = true;
     const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
       switch (url) {
-        case `${api}/commits/HEAD`:
-          return Response.json({ sha: revision, commit: { tree: { sha: treeSha } } });
+        case `${api}/commits?per_page=1`:
+          return Response.json([{ sha: revision, commit: { tree: { sha: treeSha } } }]);
         case `${api}/git/trees/${treeSha}?recursive=1`:
           return Response.json({
             truncated: false,

@@ -19,7 +19,7 @@ import { canDelegate, readOrg, ORG_ROOT } from './org-store.js';
 import { orgForCase, workspaceForCase } from './workspace-store.js';
 import { benchKey, type LimitVerdict } from './limit-rules.js';
 import { isFreeCloudChoice } from './free-mode.js';
-import { verifyTaskResult, type VerifyRunResult } from './verify-gate.js';
+import { changedInWorktree, leadMustCheck, verifyTaskResult, type VerifyRunResult } from './verify-gate.js';
 import { getCasesDir } from '../config/cases-dir.js';
 import { getDataDir } from '../config/instance.js';
 import { readRepoConfig } from '../config/repo-config.js';
@@ -28,6 +28,7 @@ import { THREAD_TOKEN_LIMIT } from './thread-tokens.js';
 import {
   applyTaskEvent,
   createTask,
+  dedupeKey,
   getTask,
   listTasks,
   TaskResultSchema,
@@ -78,8 +79,12 @@ export interface DelegationDeps {
   unbench?(keys: string[]): Promise<unknown>;
   /** Optional deterministic verify gate override (defaults to verifyTaskResult). */
   verifyResult?(task: Task, result: TaskResult): Promise<VerifyRunResult | null>;
+  /** Files the task's worktree changed (defaults to asking git). */
+  changedFiles?(task: Task): Promise<string[] | null>;
   /** Best-effort worktree cleanup on cancelled tasks (leaves dirty worktrees untouched). */
   cleanupWorktree?(caseName: string, worktreeName: string): Promise<void>;
+  /** Merges a finished task's worktree into the main checkout and removes it; throws when git refuses. */
+  mergeWorktree?(task: Task): Promise<void>;
   /** Max auto-requeues when deterministic verify fails (default 2). */
   maxVerifyRetries?: number;
   now?: () => number;
@@ -105,6 +110,8 @@ export interface DelegateInput {
   scope?: string;
   /** Explicit acceptance criteria for the task. */
   acceptanceCriteria?: string;
+  /** The approved plan's test command (see Task.verifyCommand). */
+  verifyCommand?: string;
   worktree?: boolean;
   deadlineMinutes?: number;
   budgetUsd?: number;
@@ -156,6 +163,38 @@ export async function delegate(
         });
         throw new AgentStoreError(
           `[DELEGATION_BEFORE_APPROVAL] Cannot delegate while workflow stage is "${wf.stage}". Wait for user approval (stage "goal") before calling delegate_task.`,
+          'conflict'
+        );
+      }
+      // One piece of a plan is worked on once: a slow Lead tends to hand it out again while it runs or waits for review.
+      const key = dedupeKey(input.from, input.to, input.brief);
+      const mine = (await listTasks()).filter(
+        (t) =>
+          t.to === input.to &&
+          t.planStepId &&
+          t.origin?.workspace === origin.workspace &&
+          t.origin.channel === origin.channel &&
+          t.origin.thread === origin.thread
+      );
+      const open = mine.find(
+        (t) => !TERMINAL.has(t.state) && t.dedupeKey !== key && (!input.planStepId || input.planStepId === t.planStepId)
+      );
+      if (open)
+        throw new AgentStoreError(
+          `[STEP_ALREADY_RUNNING] ${input.to} already has ${open.planStepId} (task ${open.id}, state "${open.state}"). ` +
+            (open.state === 'review'
+              ? `Check it with task_result and call accept_task or reject_task.`
+              : 'Nothing to hand out: stop here, its result is sent to you.'),
+          'conflict'
+        );
+      const same = mine.find((t) => t.state === 'done' && t.dedupeKey === key && t.planStepId === input.planStepId);
+      if (same) {
+        const next = wf.tasks?.find((t) => t.status !== 'done' && t.id !== input.planStepId);
+        throw new AgentStoreError(
+          `[STEP_ALREADY_DONE] ${input.to} already finished this exact work for ${input.planStepId} (task ${same.id}). ` +
+            (next
+              ? `Continue with [${next.id}] ${next.label}.`
+              : 'To change the result, say in the brief what is wrong.'),
           'conflict'
         );
       }
@@ -236,6 +275,7 @@ export async function delegate(
       ...(input.planStepId ? { planStepId: input.planStepId } : {}),
       ...(input.scope?.trim() ? { scope: input.scope.trim() } : {}),
       ...(input.acceptanceCriteria?.trim() ? { acceptanceCriteria: input.acceptanceCriteria.trim() } : {}),
+      ...(input.verifyCommand?.trim() ? { verifyCommand: input.verifyCommand.trim() } : {}),
       initialState,
       ...(origin ? { origin: { workspace: origin.workspace, channel: origin.channel, thread: origin.thread } } : {}),
       depth,
@@ -447,20 +487,41 @@ export async function tick(deps: DelegationDeps): Promise<string[]> {
   return changed;
 }
 
+/**
+ * After a failed check the next entry of this agent's own CLI chain takes over (the user orders it, cheap first).
+ * Returns the key to skip, or undefined when no other entry can run now: then the same model tries again. Never
+ * reaches outside that chain, so a worker limited to free models stays on free models.
+ */
+async function nextChoiceAfter(t: Task, deps: DelegationDeps): Promise<string | undefined> {
+  const source = t.endpoint ?? t.cli;
+  const agent = source ? await getAgent(t.to) : undefined;
+  if (!source || !agent) return undefined;
+  const key = t.model ? `${source}#${t.model}` : source;
+  const pick = await deps.pickCli({ ...t, triedClis: [...(t.triedClis ?? []), key] }, agent).catch(() => undefined);
+  return pick && !('hold' in pick) ? key : undefined;
+}
+
 /** The worker's `report_result`: only from the worker session of a running task. */
 export async function reportResult(workerSessionId: string, raw: unknown, deps: DelegationDeps): Promise<Task> {
   const result: TaskResult = TaskResultSchema.parse(raw);
   const t = (await listTasks()).find((x) => x.workerSessionId === workerSessionId && x.state === 'running');
   if (!t) throw new AgentStoreError('This session is not working on a task', 'forbidden');
 
+  let testsPassed = false;
+  let reviewWhy: string | undefined;
   if (result.status === 'done') {
     const verify = await (deps.verifyResult ? deps.verifyResult(t, result) : verifyTaskResult(t)).catch(() => null);
     if (verify) {
       if (!verify.ok) {
-        const maxRetries = deps.maxVerifyRetries ?? 2;
+        // The plan's own command may fail for reasons outside this step: one more try, then the lead looks.
+        const planOnly = verify.command === t.verifyCommand;
+        const maxRetries = planOnly ? 1 : (deps.maxVerifyRetries ?? 2);
         if (t.attempts <= maxRetries) {
+          deps.releaseHarness?.(t);
+          const benchCli = await nextChoiceAfter(t, deps);
           const next = await applyTaskEvent(t.id, {
             type: 'requeue',
+            ...(benchCli ? { benchCli } : {}),
             reason: `verify failed (${verify.command}, exit ${verify.exitCode})`,
             verifyFeedback: `Verification failed (${verify.command}, exit ${verify.exitCode}):\n${verify.outputTail}`,
             now: now(deps),
@@ -471,60 +532,86 @@ export async function reportResult(workerSessionId: string, raw: unknown, deps: 
           await pump(deps);
           return next;
         }
-        const failed = await applyTaskEvent(t.id, {
-          type: 'fail',
-          reason: `verify failed after ${t.attempts} attempts (${verify.command}): ${verify.outputTail.slice(0, 300)}`,
-          now: now(deps),
-        });
-        // Auto-distill a draft remediation skill when repeated verification failures occur (Hermes skill loop).
-        const slug = `remediate-${t.id
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, '-')
-          .slice(0, 36)}`.replace(/-+$/, '');
-        if (/^[a-z0-9][a-z0-9-]*$/.test(slug)) {
-          await saveSkill(
-            t.to,
-            {
-              name: slug,
-              description: `Avoid repeating verification failure for "${t.title.slice(0, 120)}"`,
-              body: [
-                `## Trigger`,
-                `Task "${t.title}" failed deterministic verification after ${t.attempts} attempts.`,
-                ``,
-                `## Failing Command`,
-                `\`${verify.command}\` (exit ${verify.exitCode})`,
-                ``,
-                `## Failure Tail`,
-                '```',
-                verify.outputTail.slice(0, 1500),
-                '```',
-                ``,
-                `## Checklist Before Reporting Done`,
-                `- Run \`${verify.command}\` locally and verify exit code 0.`,
-                `- Confirm all changed files compile and pass tests before calling \`report_result\`.`,
-              ].join('\n'),
-              writer: 'agent',
-              autoApprove: false,
-            },
-            'create'
-          ).catch(() => {});
+        if (!planOnly) {
+          const failed = await applyTaskEvent(t.id, {
+            type: 'fail',
+            reason: `verify failed after ${t.attempts} attempts (${verify.command}): ${verify.outputTail.slice(0, 300)}`,
+            now: now(deps),
+          });
+          // Auto-distill a draft remediation skill when repeated verification failures occur (Hermes skill loop).
+          const slug = `remediate-${t.id
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .slice(0, 36)}`.replace(/-+$/, '');
+          if (/^[a-z0-9][a-z0-9-]*$/.test(slug)) {
+            await saveSkill(
+              t.to,
+              {
+                name: slug,
+                description: `Avoid repeating verification failure for "${t.title.slice(0, 120)}"`,
+                body: [
+                  `## Trigger`,
+                  `Task "${t.title}" failed deterministic verification after ${t.attempts} attempts.`,
+                  ``,
+                  `## Failing Command`,
+                  `\`${verify.command}\` (exit ${verify.exitCode})`,
+                  ``,
+                  `## Failure Tail`,
+                  '```',
+                  verify.outputTail.slice(0, 1500),
+                  '```',
+                  ``,
+                  `## Checklist Before Reporting Done`,
+                  `- Run \`${verify.command}\` locally and verify exit code 0.`,
+                  `- Confirm all changed files compile and pass tests before calling \`report_result\`.`,
+                ].join('\n'),
+                writer: 'agent',
+                autoApprove: false,
+              },
+              'create'
+            ).catch(() => {});
+          }
+          await deps.stopSession(workerSessionId).catch(() => {});
+          deps.notify(failed, 'failed');
+          await pump(deps);
+          return failed;
         }
-        await deps.stopSession(workerSessionId).catch(() => {});
-        deps.notify(failed, 'failed');
-        await pump(deps);
-        return failed;
+        reviewWhy = `the tests still fail (${verify.command}): ${verify.outputTail.slice(-300)}`;
       }
+      testsPassed = verify.ok;
       if (result.evidence.length < 50) {
-        result.evidence.push(`[verify] ${verify.command} passed (${verify.durationMs}ms)`.slice(0, 1000));
+        const how = verify.ok ? `passed (${verify.durationMs}ms)` : `FAILED (exit ${verify.exitCode})`;
+        result.evidence.push(`[verify] ${verify.command} ${how}`.slice(0, 1000));
       }
     }
   }
 
   const endpoints = await readCustomModelHosts(getDataDir()).catch(() => []);
-  const needsReview =
+  let needsReview =
     result.status !== 'failed' &&
-    isFreeCloudChoice({ cli: t.cli ?? '', endpoint: t.endpoint, model: t.model }, endpoints);
-  const next = await applyTaskEvent(t.id, { type: 'result', result, needsReview, now: now(deps) });
+    (!!reviewWhy || isFreeCloudChoice({ cli: t.cli ?? '', endpoint: t.endpoint, model: t.model }, endpoints));
+  // Owner's rule: the lead checks the tests; work that passes tests it did not touch needs nobody's approval.
+  if (needsReview && testsPassed && mergesOnDone(t, deps)) {
+    reviewWhy = leadMustCheck(await (deps.changedFiles ?? changedInWorktree)(t));
+    needsReview = !!reviewWhy;
+  }
+  const mergeFirst = result.status === 'done' && !needsReview && mergesOnDone(t, deps);
+  let next = await applyTaskEvent(t.id, {
+    type: 'result',
+    result,
+    needsReview: needsReview || mergeFirst,
+    ...(needsReview && reviewWhy ? { reviewWhy } : {}),
+    now: now(deps),
+  });
+  if (mergeFirst) {
+    // The merge needs the worker's session closed. If git refuses, the task stays in review for the Lead.
+    await deps.stopSession(workerSessionId).catch(() => {});
+    const merged = await deps.mergeWorktree!(t).then(
+      () => true,
+      () => false
+    );
+    if (merged) next = await applyTaskEvent(t.id, { type: 'accept', now: now(deps) });
+  }
   deps.notify(next, next.state);
   recordFlightEvent({
     traceId: t.origin?.thread || t.caseName || t.id,
@@ -567,6 +654,13 @@ async function assertReviewer(t: Task, by: string): Promise<void> {
   }
 }
 
+/**
+ * A plan step's work is merged by the server, not by a prompt: the next step starts from the main checkout, so
+ * unmerged work would be missing there. Only a worktree on this machine.
+ */
+const mergesOnDone = (t: Task, deps: DelegationDeps) =>
+  !!(deps.mergeWorktree && t.planStepId && t.worktree && t.worktreePath && t.caseName);
+
 /** Lead or user accepts a free-tier worker's checked result, marking the task done. */
 export async function acceptTask(
   id: string,
@@ -577,6 +671,16 @@ export async function acceptTask(
   const t = await getTask(id);
   if (!t) throw new AgentStoreError(`Task ${id} not found`, 'not_found');
   await assertReviewer(t, by);
+  if (t.state === 'review' && mergesOnDone(t, deps)) {
+    try {
+      await deps.mergeWorktree!(t);
+    } catch (err) {
+      throw new AgentStoreError(
+        `[MERGE_FAILED] Not accepted, the work in ${t.worktreePath} could not be merged: ${(err as Error).message}. Fix that and accept again, or reject_task with what the worker must change.`,
+        'conflict'
+      );
+    }
+  }
   const next = await applyTaskEvent(id, { type: 'accept', note, by, now: now(deps) });
   if (t.worktree && t.caseName && deps.cleanupWorktree) {
     const repoCfg = await readRepoConfig(join(getCasesDir(), t.caseName)).catch(() => null);
@@ -595,10 +699,39 @@ export async function rejectTask(id: string, by: string, reason: string, deps: D
   const t = await getTask(id);
   if (!t) throw new AgentStoreError(`Task ${id} not found`, 'not_found');
   await assertReviewer(t, by);
+  // A plan step goes back to its worker with the reason, so the plan does not stop on one rejection.
+  if (t.state === 'review' && t.planStepId && t.attempts <= (deps.maxVerifyRetries ?? 2)) {
+    const again = await applyTaskEvent(id, {
+      type: 'requeue',
+      reason: `sent back: ${reason}`.slice(0, 500),
+      verifyFeedback: `${by === ORG_ROOT ? 'The user' : 'The lead'} sent it back: ${reason}`,
+      now: now(deps),
+    });
+    deps.notify(again, 'rerouted');
+    await pump(deps);
+    return again;
+  }
   const next = await applyTaskEvent(id, { type: 'reject', reason, by, now: now(deps) });
   deps.notify(next, 'failed');
   await pump(deps);
   return next;
+}
+
+const reportNudges = new Map<string, number>();
+/** A worker whose turn ended without `report_result` is told so (twice at most): its task would wait for the deadline. */
+export async function nudgeIdleWorker(
+  sessionId: string,
+  send: (sessionId: string, prompt: string) => Promise<void>
+): Promise<boolean> {
+  const t = (await listTasks()).find((x) => x.workerSessionId === sessionId && x.state === 'running');
+  const sent = reportNudges.get(sessionId) ?? 0;
+  if (!t || sent >= 2) return false;
+  reportNudges.set(sessionId, sent + 1);
+  await send(
+    sessionId,
+    `[ConclaveHub] Task ${t.id} is still open: a chat post does not close it. If the work is finished or you are stuck, call report_result now. If not, carry on.`
+  );
+  return true;
 }
 
 /** Cancel by the user, or by the agent that created it. */

@@ -63,7 +63,9 @@ import {
 import { runPaBrief } from '../../cron/pa-brief.js';
 import { addLifecycleHook, listLifecycleHooks, removeLifecycleHook } from '../../agents/lifecycle-hooks.js';
 import { mutateMemory, readMemory } from '../../agents/memory-store.js';
-import { getWorkspace, updateWorkspace } from '../../agents/workspace-store.js';
+import { getWorkspace, listWorkspaces, updateWorkspace } from '../../agents/workspace-store.js';
+import { chainOf } from '../../agents/auto-router.js';
+import { readQuota } from '../../agents/usage-monitor.js';
 import { ORG_ROOT, readOrg, writeOrg } from '../../agents/org-store.js';
 import { resolveCasePath } from './case-routes.js';
 import { existsSync } from 'node:fs';
@@ -581,16 +583,29 @@ export function registerAgentRoutes(app: FastifyInstance, ctx: SessionPort & Res
       if (!body.goal) {
         if (body.finishLine || body.maxIterations || body.deadlineMinutes)
           throw new AgentStoreError('finishLine, maxIterations and deadlineMinutes need a goal', 'invalid');
+        // Same order as chat and tasks. Quick-start takes no model provider here, so those steps are passed over.
+        const quota = await readQuota();
+        const isLead =
+          agent.roleId === 'lead' ||
+          agent.permissions.assistant ||
+          (await listWorkspaces()).some((w) => w.lead === agent.id && w.caseName === caseName);
+        const first = body.mode
+          ? undefined
+          : chainOf(agent, quota.defaultCliChain, {
+              isLead,
+              defaultWorkerCliChain: quota.defaultWorkerCliChain,
+            }).find((c) => !c.endpoint);
+        const startMode = first?.cli ?? mode;
         const res = await app.inject({
           method: 'POST',
           url: '/api/quick-start',
           headers,
           payload: {
             agentId: agent.id,
-            mode,
+            mode: startMode,
             caseName,
             sessionName: body.sessionName ?? agent.name,
-            ...modelPayload(mode, body.model ?? agent.preferredModel),
+            ...modelPayload(startMode, body.model ?? (first ? first.model : agent.preferredModel)),
           },
         });
         reply.code(res.statusCode);

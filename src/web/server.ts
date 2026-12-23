@@ -401,7 +401,8 @@ import { registerChatRoutes } from './routes/chat-routes.js';
 import { answerApprovalItem } from './routes/approval-routes.js';
 import { readingsFromPlanUsage } from '../agents/usage-monitor.js';
 import { listTasks as listAgentTasks, taskForWorker, type TaskOrigin } from '../agents/task-store.js';
-import { tick as tickDelegation } from '../agents/delegation.js';
+import { repositoryOfCase } from '../agents/final-gate.js';
+import { delegate, nudgeIdleWorker, tick as tickDelegation } from '../agents/delegation.js';
 import { threadTokens, THREAD_TOKEN_LIMIT } from '../agents/thread-tokens.js';
 import { createThreadTokenTracker } from './thread-token-tracker.js';
 import { canWatchLiveRoom, loadLiveRoom, liveWorker, parseLiveRoomId } from './live-room.js';
@@ -2026,6 +2027,12 @@ export class WebServer extends EventEmitter {
         sessionMeta: (id) => this.sessions.get(id)?.launchChoice,
         bench: rt.deps.bench,
         stopSession: rt.deps.stopSession,
+        delegateStep: async (ws, step) => {
+          // Each step gets its own worktree, merged before the next one starts.
+          if (!ws.caseName || !(await repositoryOfCase(ws.caseName)))
+            throw new Error('the project folder is not a git repository');
+          return (await delegate({ ...step, caseName: ws.caseName }, rt.deps)).task.id;
+        },
         broadcast: (ws, message) => this.broadcast(SseEvent.ChatMessage, { workspace: ws.id, message }),
         broadcastTyping: (event) => this.broadcast(SseEvent.ChatTyping, event),
         online: (username) => this.sse.isUserConnected(username),
@@ -2053,7 +2060,12 @@ export class WebServer extends EventEmitter {
           return muxName ? (this.mux.capturePaneText?.(muxName) ?? null) : null;
         },
       });
-      this.chatIdleListener = (sessionId) => chat.notifyIdle(sessionId);
+      this.chatIdleListener = (sessionId) => {
+        chat.notifyIdle(sessionId);
+        void nudgeIdleWorker(sessionId, async (id, prompt) => {
+          await injectJson(`/api/sessions/${encodeURIComponent(id)}/input`, { input: `${prompt}\r`, useMux: true });
+        }).catch((e) => console.warn('[tasks] idle worker:', e));
+      };
       this.chatService = chat;
       registerChatRoutes(
         this.app,

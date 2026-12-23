@@ -17,7 +17,7 @@ import {
 } from '../src/config/repo-config.js';
 import { cosineSimilarity, getMemoryProvider } from '../src/agents/memory-provider.js';
 import { classifyTaskComplexity, orderChainByComplexity } from '../src/agents/auto-router.js';
-import { searchSkillHub } from '../src/agents/skills-sh.js';
+import { readSkillsShLink, searchSkillHub, searchSkillHubLive } from '../src/agents/skills-sh.js';
 import { SlackBridge } from '../src/slack-bridge.js';
 import { getCli } from '../src/config/cli-registry/index.js';
 import { createMcpServer, resolveMcpConfig } from '../src/mcp-server.js';
@@ -140,7 +140,48 @@ describe('Track 4: Intent routing, Skill Hub & SlackBridge', () => {
   it('searches the curated Skill Hub catalog', () => {
     expect(searchSkillHub('').length).toBeGreaterThanOrEqual(5);
     const hits = searchSkillHub('debug');
-    expect(hits.some((h) => h.slug === 'systematic-debugging')).toBe(true);
+    expect(hits.some((h) => h.slug === 'diagnosing-bugs')).toBe(true);
+  });
+
+  it('maps live skills.sh results, dropping skills that are not on GitHub', async () => {
+    const skills = [
+      { id: 'acme/tools/lint-zz', skillId: 'lint-zz', name: 'lint-zz', source: 'acme/tools', installs: 42 },
+      { id: 'open.example.cn/other', skillId: 'other', name: 'other', source: 'open.example.cn', installs: 9 },
+    ];
+    const items = await searchSkillHubLive('lint-zz', async () => new Response(JSON.stringify({ skills })));
+    expect(items).toEqual([
+      expect.objectContaining({ link: 'https://skills.sh/acme/tools/lint-zz', installs: 42, category: 'Community' }),
+    ]);
+  });
+
+  it('imports a skill that ships other tools metadata, and still refuses unknown files', async () => {
+    const sha = 'a'.repeat(40);
+    let extra = 'agents/openai.yaml';
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url.endsWith('/commits?per_page=1'))
+        return new Response(JSON.stringify([{ sha, commit: { tree: { sha } } }]));
+      if (url.includes('/git/trees/'))
+        return new Response(
+          JSON.stringify({
+            truncated: false,
+            tree: ['SKILL.md', 'LICENSE.txt', extra].map((f) => ({
+              path: `skills/demo/${f}`,
+              type: 'blob',
+              mode: '100644',
+              size: 10,
+            })),
+          })
+        );
+      return new Response('---\nname: demo\n---\nBody');
+    });
+    try {
+      const { files } = await readSkillsShLink('https://skills.sh/acme/tools/demo');
+      expect(Object.keys(files)).toEqual(['SKILL.md']);
+      extra = 'install.exe';
+      await expect(readSkillsShLink('https://skills.sh/acme/tools/demo')).rejects.toThrow(/Unsupported skill file/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('saves SlackBridge config encrypted at rest and posts notifications', async () => {

@@ -5568,7 +5568,7 @@ export function ChatPage({ id, channel, me, shell, view }) {
   const keep = (x) => !unreadsOnly || x === channel || isUnread(x) || unread[x] > 0;
   const render = (x, skey) => {
     const d = lists.dms.find((y) => y.id === x);
-    if (d) return item(d.id, d.name, dmIcon(d), agents.get(d.agentId)?.preferredCli, skey);
+    if (d) return item(d.id, d.name, dmIcon(d), undefined, skey);
     const ch = lists.channels.find((y) => y.id === x);
     return item(x, ch?.name ?? x, ch?.archived ? archivedIcon : ch?.private ? lockIcon : hashIcon, null, skey);
   };

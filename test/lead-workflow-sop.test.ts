@@ -715,7 +715,11 @@ describe('Lead Delegation SOP — Phase A', () => {
 
     // 1. Execution stall: 2 nudges, 3rd escalates, 4th is no-op
     const r1 = await chat.checkLeadWatchdog(ws, 'general', root.id);
+    // The first reminder is still undelivered: not a second stall.
+    expect(await chat.checkLeadWatchdog(ws, 'general', root.id)).toEqual({ action: 'none' });
+    await settle();
     const r2 = await chat.checkLeadWatchdog(ws, 'general', root.id);
+    await settle();
     const r3 = await chat.checkLeadWatchdog(ws, 'general', root.id);
     const r4 = await chat.checkLeadWatchdog(ws, 'general', root.id);
     await settle();

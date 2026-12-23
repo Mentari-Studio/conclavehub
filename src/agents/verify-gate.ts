@@ -4,12 +4,18 @@
  * `done` result is accepted, feeding exact compiler/test failures back on retry so
  * budget/cheap models can fix errors deterministically.
  */
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { readMemory } from './memory-store.js';
 import type { Task } from './task-store.js';
 import { resolveCasePath } from '../web/routes/case-routes.js';
 import { readRepoConfig } from '../config/repo-config.js';
 import { recordImplicitSignal } from './answer-ratings.js';
+import { gitSpawnAllowed } from '../utils/git-availability.js';
+
+const execFileAsync = promisify(execFile);
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 const MAX_OUTPUT_CHARS = 3_500;
@@ -98,7 +104,8 @@ export function runVerifyCommand(
 
 /** Runs the project's `verify:` recipe for a task when both recipe and working directory exist. */
 export async function verifyTaskResult(task: Task): Promise<VerifyRunResult | null> {
-  const command = await resolveVerifyRecipe(task.caseName);
+  const recipe = await resolveVerifyRecipe(task.caseName);
+  const command = recipe ?? task.verifyCommand;
   if (!command) return null;
   let cwd = task.worktreePath;
   if (!cwd && task.caseName) {
@@ -106,6 +113,9 @@ export async function verifyTaskResult(task: Task): Promise<VerifyRunResult | nu
   }
   if (!cwd) return null;
   const res = await runVerifyCommand(command, cwd);
+  // shortcut: a plan's tests slower than 60 s prove nothing here and leave the result to the lead; run them outside
+  // the worker's report_result call when projects with long test runs need automatic acceptance.
+  if (!recipe && res.exitCode === 124) return null;
   recordImplicitSignal(
     {
       workspaceId: task.caseName ?? 'default',
@@ -117,4 +127,54 @@ export async function verifyTaskResult(task: Task): Promise<VerifyRunResult | nu
     { verifyPassed: res.ok }
   );
   return res;
+}
+
+/** `npm test`, when the project has a real test script: the fallback for a plan that names no test command. */
+export async function detectTestCommand(caseName?: string): Promise<string | undefined> {
+  const casePath = caseName ? await resolveCasePath(caseName).catch(() => undefined) : undefined;
+  if (!casePath) return undefined;
+  try {
+    const pkg = JSON.parse(await readFile(join(casePath, 'package.json'), 'utf8')) as { scripts?: { test?: string } };
+    const test = pkg.scripts?.test;
+    return test && !/no test specified/i.test(test) ? 'npm test' : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const TOOL_FILES = /^\.(opencode|claude|agents|codex|gemini)\//;
+/** Test files, and the files that decide which tests run. */
+const TEST_FILES =
+  /(^|\/)(tests?|__tests__|specs?|e2e)\/|[._-](test|spec)s?\.[^/]+$|(^|\/)(test_[^/]*|conftest)\.py$|(^|\/)(package\.json|pyproject\.toml|pytest\.ini|tox\.ini|setup\.cfg|Makefile|conclavehub\.(ya?ml|json)|\.conclavehub\.yaml|(vitest|jest|playwright|karma|cypress)[^/]*\.config\.[^/]+)$/i;
+
+/** Every file a task's worktree changed against the main checkout, asked from git and not from the worker. */
+export async function changedInWorktree(task: Task): Promise<string[] | null> {
+  if (!task.worktreePath || !task.caseName || !gitSpawnAllowed()) return null;
+  try {
+    const casePath = await resolveCasePath(task.caseName);
+    const git = async (cwd: string, ...args: string[]) =>
+      (await execFileAsync('git', ['-c', 'core.quotepath=false', ...args], { cwd, timeout: 8000 })).stdout
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean);
+    const [head] = await git(task.worktreePath, 'rev-parse', 'HEAD');
+    const lists = await Promise.all([
+      git(casePath, 'diff', '--name-only', '--no-renames', `HEAD...${head}`),
+      git(task.worktreePath, 'diff', '--name-only', '--no-renames', 'HEAD'),
+      git(task.worktreePath, 'ls-files', '--others', '--exclude-standard'),
+    ]);
+    return [...new Set(lists.flat())].filter((f) => !TOOL_FILES.test(f));
+  } catch {
+    return null;
+  }
+}
+
+/** Why passing tests are not enough to accept this change without the lead; undefined when they are. */
+export function leadMustCheck(changed: string[] | null): string | undefined {
+  if (!changed) return 'the tests passed, but the changed files could not be read';
+  if (!changed.length) return 'the tests passed, but the worker changed no file';
+  const tests = changed.filter((f) => TEST_FILES.test(f));
+  return tests.length
+    ? `the tests passed, but this result changes the tests themselves (${tests.slice(0, 5).join(', ')}): check that they cover what the plan asks`
+    : undefined;
 }

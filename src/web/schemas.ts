@@ -1597,6 +1597,8 @@ export const SettingsUpdateSchema = z
      * untouched by this flag.
      */
     claudeVoiceEnabled: z.boolean().optional(),
+    /** Settings > Privacy: the saved choice for the planned R&D sharing. Nothing collects or sends data yet. */
+    improvementSharing: z.boolean().optional(),
     /** STT provider for browser dictation ('claude' OAuth stream or 'custom' OpenAI-compatible /v1/audio/transcriptions). */
     voiceSttProvider: z.enum(['claude', 'custom']).optional(),
     /** Custom OpenAI-compatible STT base URL or full /v1/audio/transcriptions endpoint (e.g. http://10.77.0.80:8000). */

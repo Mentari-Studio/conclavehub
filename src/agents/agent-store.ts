@@ -299,7 +299,18 @@ export function createAgent(input: z.input<typeof AgentCreateSchema>): Promise<A
   });
 }
 
-export function updateAgent(id: string, patch: z.input<typeof AgentUpdateSchema>): Promise<AgentProfile> {
+/** JSON drops `undefined`, so `null` is how a PATCH clears these. */
+type AgentPatch = Omit<z.input<typeof AgentUpdateSchema>, 'preferredModel' | 'preferredEffort'> & {
+  preferredModel?: string | null;
+  preferredEffort?: AgentProfile['preferredEffort'] | null;
+};
+
+export function updateAgent(id: string, input: AgentPatch): Promise<AgentProfile> {
+  const patch = {
+    ...input,
+    ...(input.preferredModel === null ? { preferredModel: undefined } : {}),
+    ...(input.preferredEffort === null ? { preferredEffort: undefined } : {}),
+  } as z.input<typeof AgentUpdateSchema>;
   return serialized(async () => {
     const current = await getAgent(id);
     if (!current) throw new AgentStoreError(`Agent "${id}" not found`, 'not_found');

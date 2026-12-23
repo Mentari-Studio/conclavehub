@@ -41,9 +41,11 @@ On the modern shell, inventory the **workspace rail** and workspace links, **Mor
 | Group | Sections and nested controls |
 | --- | --- |
 | **You** | **Your profile** → avatar and preferences. **Appearance** → text size, link previews, character quality, face defaults. **Notifications** → desktop controls, keywords, and per-channel overrides. |
-| **AI & Agents** | **AI Engines** → installed/missing engine states. **Models** → same provider forms as Setup. **Meetings** → meeting defaults. **Computers** → member list and Add member/token flow. |
-| **Workspace & Admin** | **Safety** → Safety Net link and settings. **Remote access** → connection and login status. **Backups** → backup list, backup action, restore confirmation and results. **Announcement** → saved banner or edit form. **License** → Community Edition information. **Audit log** requires a multi-user admin environment. |
-| **System** | **Setup** → reopen the wizard at `/setup`. |
+| **AI & Agents** | **Coding CLIs** → installed/missing engine states. **Model Providers** → same provider forms as Setup. **MCP & IDEs**, **Automations**. **Voice** → dictation switch and speech-to-text server. |
+| **Connections** | **Computers** → member list and Add member/token flow. **Remote access** → connection and login status. **Messaging apps** → Telegram, Discord, Slack and other bridges. |
+| **Workspace** | **Announcement** → saved banner or edit form. **Custom emoji**. **Users**, **Groups** and **Email server** require a multi-user admin environment. |
+| **Security & Privacy** | **Safety** → skill approval and emergency stop. **Privacy** → the "Help improve ConclaveHub" switch (stores the choice; nothing is sent yet). **Backups** → backup list, backup action, restore confirmation and results. **Audit log** requires a multi-user admin environment. |
+| **System** | **License** → Community Edition information. **System health** → runtime and diagnostics. **Setup** → reopen the wizard at `/setup`. |
 
 [Wizard and shared forms](../../src/web/public/conclavehub/wizard.js) · [Home and workspace forms](../../src/web/public/conclavehub/workspaces.js) · [Settings](../../src/web/public/conclavehub/pages.js)
 

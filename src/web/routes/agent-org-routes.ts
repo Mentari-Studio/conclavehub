@@ -49,6 +49,7 @@ import {
 } from '../../agents/answer-ratings.js';
 import { dreamAgent } from '../../agents/memory-dreaming.js';
 import { runCurator } from '../../agents/learning.js';
+import { USAGE_PERIODS, usageStats } from '../../agents/usage-stats.js';
 import { buildUsageOverview, dismissQuotaAlert, readDismissedQuotaAlerts } from '../../agents/usage-overview.js';
 import type { UsageReading } from '../../agents/usage-monitor.js';
 import { listClis } from '../../config/cli-registry/registry.js';
@@ -326,6 +327,29 @@ export function registerAgentOrgRoutes(
         dismissedAlertIds: readDismissedQuotaAlerts(),
       });
       return { success: true, data: overview };
+    } catch (err) {
+      return agentErrorReply(reply, err);
+    }
+  });
+
+  // Same access rule as the overview: the owner, or an admin in multi-user mode.
+  app.get('/api/agents/usage/stats', async (req, reply) => {
+    if (!agentGate(req, reply)) return;
+    try {
+      const q = z
+        .object({
+          period: z.enum(USAGE_PERIODS).default('7d'),
+          tz: z.coerce.number().int().min(-840).max(840).default(0),
+        })
+        .strict()
+        .parse(req.query ?? {});
+      const stats = await usageStats(q.period, q.tz);
+      const clis = listClis();
+      const notReported = stats.notReported.map((n) => ({
+        ...n,
+        label: clis.find((c) => c.id === n.cli)?.label ?? n.cli,
+      }));
+      return { success: true, data: { ...stats, notReported } };
     } catch (err) {
       return agentErrorReply(reply, err);
     }

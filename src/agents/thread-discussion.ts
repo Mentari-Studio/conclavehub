@@ -22,6 +22,14 @@ export interface Discussion extends DiscussionOrigin {
   current?: string;
   /** Participant IDs who replied "pass" in the current round (for early consensus). */
   roundPasses?: string[];
+  /**
+   * Team planning: the summarizer only sums up, and another round runs only when this one left a conflict
+   * (`conflict` or two agents claiming one file). Otherwise every round runs (Discuss).
+   */
+  adaptive?: boolean;
+  conflict?: boolean;
+  /** Files each participant claimed in its latest reply (adaptive only). */
+  ownedFiles?: Record<string, string[]>;
   /** Speaks once after the last round to sum up (the lead if selected, otherwise the last participant). */
   summarizer?: string;
   phase: 'turns' | 'summary' | 'ended';
@@ -57,6 +65,38 @@ export function isPassReply(text: string): boolean {
   );
 }
 
+/** A `CONFLICT: <what>` line; "CONFLICT: none" is not one. */
+export function hasConflict(text: string): boolean {
+  return [...text.matchAll(/^[\s>*_-]*conflicts?[*_]*\s*:[*_\s]*(.*)$/gim)].some(
+    (m) => m[1].trim() !== '' && !/^(none|no|nothing|n\/a|-|tidak ada)\b\.?/i.test(m[1].trim())
+  );
+}
+
+/** Paths on `owned_files:` lines. */
+export function ownedFilesOf(text: string): string[] {
+  const lines = [...text.matchAll(/owned[_ ]files[*_`]*\s*[:=](.*)$/gim)].map((m) => m[1]);
+  const paths = lines.join(' ').match(/[\w@.-]*(?:\/[\w@.*-]+)+\/?|[\w@-]+\.[a-z]\w{0,7}\b/gi) ?? [];
+  return [...new Set(paths.map((p) => p.replace(/^\.\//, '')))];
+}
+
+/** Agents named on `NEED:` lines, matched by id or name against those not taking part yet. */
+export function neededAgents(text: string, absent: Array<{ id: string; name: string }>): string[] {
+  const lines = [...text.matchAll(/^[\s>*_-]*need[*_]*\s*:(.*)$/gim)].map((m) => ` ${m[1].toLowerCase()} `);
+  const named = (line: string, who: string) =>
+    new RegExp(`(^|[^\\w-])${who.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\w-])`).test(line);
+  return absent.filter((a) => lines.some((l) => named(l, a.id) || named(l, a.name))).map((a) => a.id);
+}
+
+const speakersOf = (d: Discussion): string[] =>
+  d.adaptive ? d.participants.filter((p) => p !== d.summarizer) : d.participants;
+
+/** A participant joins at the end of this round (someone asked for it with `NEED:`). */
+export function addParticipants(d: Discussion, ids: string[]): Discussion {
+  const room = DISCUSSION_LIMITS.maxAgents - d.participants.length;
+  const add = d.phase === 'turns' ? ids.filter((id) => !d.participants.includes(id)).slice(0, Math.max(0, room)) : [];
+  return add.length ? { ...d, participants: [...add, ...d.participants], queue: [...d.queue, ...add] } : d;
+}
+
 export function validateDiscussionReply(round: number, text: string): { ok: true } | { ok: false; reason: string } {
   if (isPassReply(text)) return { ok: true };
   if (round === 1 && text.trim().length < 25) {
@@ -75,13 +115,22 @@ export const discussionTurnId = (d: Discussion): string =>
   `${d.thread}:${d.startedAt}:${d.round}:${d.phase}:${d.current}`;
 
 export function startDiscussion(
-  input: DiscussionOrigin & { topic: string; participants: string[]; rounds: number; summarizer?: string },
+  input: DiscussionOrigin & {
+    topic: string;
+    participants: string[];
+    rounds: number;
+    summarizer?: string;
+    adaptive?: boolean;
+  },
   now: number
 ): Discussion {
   const participants = [...new Set(input.participants)];
   if (participants.length < DISCUSSION_LIMITS.minAgents || participants.length > DISCUSSION_LIMITS.maxAgents)
     throw new Error(`Pick ${DISCUSSION_LIMITS.minAgents} to ${DISCUSSION_LIMITS.maxAgents} agents`);
   const rounds = Math.min(DISCUSSION_LIMITS.maxRounds, Math.max(1, Math.floor(input.rounds)));
+  const summarizer =
+    input.summarizer && participants.includes(input.summarizer) ? input.summarizer : participants.at(-1);
+  const speakers = input.adaptive ? participants.filter((p) => p !== summarizer) : participants;
   return {
     workspace: input.workspace,
     channel: input.channel,
@@ -90,9 +139,10 @@ export function startDiscussion(
     participants,
     rounds,
     round: 1,
-    queue: participants.slice(1),
-    current: participants[0],
-    summarizer: input.summarizer && participants.includes(input.summarizer) ? input.summarizer : participants.at(-1),
+    queue: speakers.slice(1),
+    current: speakers[0],
+    summarizer,
+    ...(input.adaptive ? { adaptive: true } : {}),
     phase: 'turns',
     turnTimeoutSec: DISCUSSION_LIMITS.turnTimeoutSec,
     startedAt: now,
@@ -101,15 +151,26 @@ export function startDiscussion(
 }
 
 /** The state after the current speaker is done (spoke or was skipped). */
-export function nextTurn(d: Discussion, now: number, opts?: { passed?: boolean }): Discussion {
+export function nextTurn(d0: Discussion, now: number, opts?: { passed?: boolean; text?: string }): Discussion {
+  let d = d0;
   if (d.phase === 'ended') return d;
+  if (d.adaptive && d.phase === 'turns' && d.current && opts?.text) {
+    const files = ownedFilesOf(opts.text);
+    d = {
+      ...d,
+      conflict: d.conflict || hasConflict(opts.text),
+      ownedFiles: files.length ? { ...d.ownedFiles, [d.current]: files } : d.ownedFiles,
+    };
+  }
   if (d.phase === 'turns') {
     const passes =
       opts?.passed && d.current ? [...new Set([...(d.roundPasses ?? []), d.current])] : (d.roundPasses ?? []);
     if (d.queue.length) {
       return { ...d, current: d.queue[0], queue: d.queue.slice(1), roundPasses: passes, turnStartedAt: now };
     }
-    if (d.round < d.rounds) {
+    const claimed = Object.values(d.ownedFiles ?? {}).flat();
+    const settled = d.adaptive && !d.conflict && new Set(claimed).size === claimed.length;
+    if (d.round < d.rounds && !settled) {
       const nonSummarizers = d.participants.filter((p) => p !== d.summarizer);
       const earlyConsensus =
         d.round >= 2 && nonSummarizers.length > 0 && nonSummarizers.every((p) => passes.includes(p));
@@ -122,8 +183,9 @@ export function nextTurn(d: Discussion, now: number, opts?: { passed?: boolean }
       return {
         ...d,
         round: d.round + 1,
-        current: d.participants[0],
-        queue: d.participants.slice(1),
+        current: speakersOf(d)[0],
+        queue: speakersOf(d).slice(1),
+        conflict: undefined,
         roundPasses: [],
         turnStartedAt: now,
       };
@@ -142,7 +204,14 @@ export function endDiscussion(d: Discussion, reason: string): Discussion {
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 /** What the speaker reads: the topic, where the discussion is, and what was said in the thread so far. */
-export function turnPrompt(d: Discussion, wsName: string, name: (id: string) => string, thread: ChatMessage[]): string {
+export function turnPrompt(
+  d: Discussion,
+  wsName: string,
+  name: (id: string) => string,
+  thread: ChatMessage[],
+  /** Workspace agents not taking part (team planning), so a speaker can ask for one with `NEED:`. */
+  absent: string[] = []
+): string {
   const said = thread
     .filter((m) => !m.deleted && m.ts >= d.startedAt && m.author.kind !== 'system')
     .map((m) =>
@@ -165,11 +234,19 @@ export function turnPrompt(d: Discussion, wsName: string, name: (id: string) => 
     `Topic: ${d.topic}`,
     '',
     head,
+    ...(d.adaptive && d.phase === 'turns'
+      ? [
+          'Keep it under 150 words. Write these lines when they apply:',
+          'owned_files: <paths you will change>',
+          'CONFLICT: <what clashes with another proposal> (another round runs only when there is one)',
+          ...(absent.length ? [`NEED: <agent who must join> (not here: ${absent.map(name).join(', ')})`] : []),
+        ]
+      : []),
     '',
     said.length ? 'Said so far:' : 'Nobody has spoken yet: you open it.',
     ...said.map((l) => `- ${l}`),
     '',
     `Post exactly one reply with the post_message tool (${where}, discussion_turn "${discussionTurnId(d)}"), then stop. ` +
-      'Do not hand out tasks during the discussion; the user decides what happens next.',
+      'Do not hand out tasks or create or change files during the discussion; the user decides what happens next.',
   ].join('\n');
 }

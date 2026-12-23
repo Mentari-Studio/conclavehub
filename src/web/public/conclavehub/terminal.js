@@ -37,6 +37,14 @@ function readTheme() {
   };
 }
 
+const SCROLLBACK_LINES = 5000;
+const FONT_SIZE = 13;
+const MIN_FONT_SIZE = 11;
+const MAX_FONT_SIZE = 16;
+const RESIZE_DEBOUNCE_MS = 200;
+/** Time for the CLI to repaint at its new size before the history is read again. */
+const REPAINT_SETTLE_MS = 500;
+
 if (!sessionId) {
   setStatus('warn', 'No session id specified');
 } else {
@@ -44,9 +52,9 @@ if (!sessionId) {
   const FitAddonCtor = window.FitAddon?.FitAddon ?? window.FitAddon;
   const term = new TerminalCtor({
     cursorBlink: true,
-    scrollback: 5000,
+    scrollback: SCROLLBACK_LINES,
     fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
-    fontSize: 13,
+    fontSize: FONT_SIZE,
     theme: readTheme(),
   });
   const fitAddon = FitAddonCtor ? new FitAddonCtor() : null;
@@ -68,10 +76,36 @@ if (!sessionId) {
   let retryTimer = null;
   let retryMs = 1000;
   let closed = false;
+  let resizeTimer = null;
+  let reloadTimer = null;
+  let snapshotSize = '';
+  let historyStale = false;
+
+  // Claude leaves pieces of its old screen in the history when the column count changes (its own redraw, measured).
+  // So a resized window keeps the pane's columns and scales the text; columns change only past readable sizes.
+  const fitColumns = () => {
+    const want = Number(snapshotSize.split('x')[0]);
+    term.options.fontSize = FONT_SIZE;
+    const natural = fitAddon?.proposeDimensions()?.cols;
+    if (want && natural) {
+      let size = Math.min(MAX_FONT_SIZE, Math.floor((FONT_SIZE * natural * 2) / want) / 2);
+      for (; size >= MIN_FONT_SIZE; size -= 0.5) {
+        term.options.fontSize = size;
+        const d = fitAddon.proposeDimensions();
+        if (!d || d.cols < want) continue;
+        // Far more room than text at the largest size: use the width instead.
+        if (d.cols > want * 1.25) break;
+        term.resize(want, d.rows);
+        return;
+      }
+      term.options.fontSize = FONT_SIZE;
+    }
+    fitAddon?.fit();
+  };
 
   const sendResize = () => {
     try {
-      fitAddon?.fit();
+      fitColumns();
     } catch {
       /* hidden container */
     }
@@ -96,13 +130,18 @@ if (!sessionId) {
   term.onData(sendInput);
   ctrlcBtn?.addEventListener('click', () => sendInput('\x03'));
 
+  // `full=1` reads tmux's rendered history. Without it the server replays the raw byte recording, whose old
+  // repaints (each made for the size of that moment) pile up as repeated, broken screens when scrolling up.
   async function loadSnapshot() {
     try {
-      const r = await fetch(`${base}/api/sessions/${encodeURIComponent(sessionId)}/terminal`);
+      const r = await fetch(
+        `${base}/api/sessions/${encodeURIComponent(sessionId)}/terminal?full=1&lines=${SCROLLBACK_LINES}`
+      );
       if (!r.ok) return false;
       const body = await r.json();
       const d = body?.data;
       if (d?.captureCols && d?.captureRows) {
+        snapshotSize = `${d.captureCols}x${d.captureRows}`;
         try {
           term.resize(d.captureCols, d.captureRows);
         } catch {
@@ -110,7 +149,8 @@ if (!sessionId) {
         }
       }
       if (typeof d?.terminalBuffer === 'string' && d.terminalBuffer.length > 0) {
-        term.write(`\x1bc${d.terminalBuffer}`);
+        historyStale = false;
+        await new Promise((resolve) => term.write(`\x1bc${d.terminalBuffer}`, resolve));
       }
       return true;
     } catch {
@@ -146,9 +186,15 @@ if (!sessionId) {
       try {
         const msg = JSON.parse(String(ev.data));
         if (msg.t === 'o' && typeof msg.d === 'string') {
+          historyStale = true;
           term.write(msg.d);
         } else if (msg.t === 'zc' && Number.isInteger(msg.c) && Number.isInteger(msg.r)) {
           if (term.cols !== msg.c || term.rows !== msg.r) term.resize(msg.c, msg.r);
+          // The repaint for a new size leaves the old screen in xterm's scrollback, so read the history again.
+          if (snapshotSize && snapshotSize !== `${msg.c}x${msg.r}`) {
+            clearTimeout(reloadTimer);
+            reloadTimer = setTimeout(loadSnapshot, REPAINT_SETTLE_MS);
+          }
         } else if (msg.t === 'collab-locked') {
           setStatus('warn', msg.reason || `Locked by ${msg.driver || 'driver'}`);
         }
@@ -178,7 +224,22 @@ if (!sessionId) {
     connect();
   });
 
-  const ro = new ResizeObserver(() => sendResize());
+  // tmux skips lines when output is fast, so xterm's own scrollback has gaps: read the real history when the
+  // user starts scrolling up from the bottom.
+  const refreshHistory = async () => {
+    const { viewportY, baseY } = term.buffer.active;
+    if (!historyStale || viewportY < baseY) return;
+    historyStale = false;
+    if (await loadSnapshot()) term.scrollLines(-3);
+  };
+  stageEl.addEventListener('wheel', (ev) => ev.deltaY < 0 && void refreshHistory(), { capture: true, passive: true });
+  stageEl.addEventListener('touchmove', () => void refreshHistory(), { capture: true, passive: true });
+
+  // One resize after a drag or animation ends, not one per frame: every width change makes the CLI repaint.
+  const ro = new ResizeObserver(() => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(sendResize, RESIZE_DEBOUNCE_MS);
+  });
   ro.observe(stageEl);
   window.addEventListener('beforeunload', () => {
     closed = true;

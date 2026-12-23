@@ -268,7 +268,11 @@ describe('git worktrees on a real repository', () => {
     if (!created.ok) return;
     const wtPath = join(repoDir, '.claude', 'worktrees', 'fix-login');
     expect(created.worktree).toMatchObject({ path: wtPath, branch: 'worktree-fix-login', base: 'HEAD' });
-    expect(created.worktree.excludeAdded).toEqual(['/.claude/worktrees/', '/.claude/settings.local.json']);
+    expect(created.worktree.excludeAdded).toEqual([
+      '/.claude/worktrees/',
+      '/.claude/settings.local.json',
+      '/.opencode/plugin/conclavehub-turn-end.js',
+    ]);
     expect(readFileSync(join(wtPath, 'a.txt'), 'utf-8')).toBe('1\n');
     expect(git(wtPath, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('worktree-fix-login');
     // The main checkout stays clean: the worktree folder is excluded, not untracked.

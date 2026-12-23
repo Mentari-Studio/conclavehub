@@ -137,6 +137,7 @@ export type DocKind =
   | 'task-plan-relay'
   | 'chat-turn'
   | 'thread-discussion'
+  | 'workflow-dirty-baseline'
   | 'thread-token-usage'
   | 'goal-weekly-quota'
   | 'rating'

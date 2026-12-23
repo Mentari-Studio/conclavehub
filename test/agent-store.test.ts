@@ -37,6 +37,10 @@ describe('agent store', () => {
     expect(u.review.timing).toBe('perTurn');
     expect(u.createdAt).toBe(a.createdAt);
 
+    await updateAgent('builder', { preferredModel: 'gpt-x', preferredEffort: 'high' });
+    const cleared = await updateAgent('builder', { preferredModel: null, preferredEffort: null });
+    expect([cleared.preferredModel, cleared.preferredEffort]).toEqual([undefined, undefined]);
+
     await recordAgentSession('s1', { agentId: 'builder', startedAt: 1, mode: 'claude' });
     expect((await agentForSession('s1'))?.agentId).toBe('builder');
     expect(await sessionsOfAgent('builder')).toHaveLength(1);

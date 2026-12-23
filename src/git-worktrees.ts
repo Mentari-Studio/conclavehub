@@ -98,6 +98,8 @@ export const WORKTREES_DIR_SEGMENTS = ['.claude', 'worktrees'] as const;
 export const WORKTREES_EXCLUDE_LINE = '/.claude/worktrees/';
 /** The `info/exclude` line for the hooks file ConclaveHub writes into every claude workspace. */
 export const SETTINGS_LOCAL_EXCLUDE_LINE = '/.claude/settings.local.json';
+/** The `info/exclude` line for the turn-end plugin ConclaveHub writes into every OpenCode workspace. */
+const OPENCODE_PLUGIN_EXCLUDE_LINE = '/.opencode/plugin/conclavehub-turn-end.js';
 
 /** A workspace-relative skills folder (`.claude/skills`, `.agents/skills`): plain segments only. */
 const SKILLS_DIR_RE = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
@@ -849,6 +851,7 @@ export async function createCaseWorktree(
       [
         { line: WORKTREES_EXCLUDE_LINE, probe: `${WORKTREES_DIR_SEGMENTS.join('/')}/${req.name}` },
         { line: SETTINGS_LOCAL_EXCLUDE_LINE, probe: '.claude/settings.local.json' },
+        { line: OPENCODE_PLUGIN_EXCLUDE_LINE, probe: OPENCODE_PLUGIN_EXCLUDE_LINE.slice(1) },
         ...skillProbes,
       ],
       git

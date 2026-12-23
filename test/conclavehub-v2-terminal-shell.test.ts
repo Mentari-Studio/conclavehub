@@ -25,6 +25,8 @@ describe('Unified ConclaveHub UI & Standalone Terminal Shell', () => {
     expect(js).toContain('/ws/sessions/');
     expect(js).toContain('/terminal');
     expect(js).toContain('__CONCLAVEHUB_SOLO__');
+    // The raw byte recording replays every old repaint; only the rendered history scrolls cleanly.
+    expect(js).toContain('/terminal?full=1&lines=');
   });
 
   it('wires /index.html redirect and /session/:id standalone shell in server.ts', () => {

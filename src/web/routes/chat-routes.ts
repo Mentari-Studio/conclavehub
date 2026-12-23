@@ -64,12 +64,13 @@ import {
 import { withoutSensitive } from '../../agents/sensitive-data.js';
 import { TERMINAL, listTasks, runningWorkers, taskForWorker } from '../../agents/task-store.js';
 import { approvalInbox, type ApprovalItem } from '../approval-inbox.js';
-import { ORG_ROOT } from '../../agents/org-store.js';
+import { ORG_ROOT, reportsOf } from '../../agents/org-store.js';
 import {
   CHANNEL_ID_PATTERN,
   DISCUSSION_CHANNEL,
   TASK_CHANNEL,
   getWorkspace,
+  orgForCase,
   listWorkspaces,
   updateWorkspace,
   workspaceForCase,
@@ -210,6 +211,7 @@ const TeamPlanningSchema = z
     messageId: z.string().regex(MESSAGE_ID_PATTERN),
     title: z.string().min(1).max(200),
     goalContext: z.string().min(1).max(6000),
+    participants: z.array(z.string().max(80)).max(50).optional(),
     maxRounds: z.number().int().min(1).max(3).optional(),
   })
   .strict();
@@ -1572,6 +1574,26 @@ export function registerChatRoutes(
       }
     }
   );
+
+  /** What this session's agent is, so its MCP server lists only the tools that role uses (mcp-server.ts). */
+  app.get('/api/agents/self/tool-profile', async (req, reply) => {
+    if (!agentGate(req, reply)) return;
+    try {
+      const who = await asker(req);
+      if (who.id === ORG_ROOT)
+        throw new AgentStoreError('"self" needs the X-ConclaveHub-Parent-Session header', 'invalid');
+      const [agent, ws, org] = await Promise.all([
+        getAgent(who.id),
+        workspaceForCase(who.caseName),
+        orgForCase(who.caseName).catch(() => undefined),
+      ]);
+      const assistant = agent?.permissions?.assistant === true;
+      const lead = ws?.lead === who.id || (!!org && reportsOf(org, who.id).length > 0);
+      return { success: true, data: { role: assistant ? 'assistant' : lead ? 'lead' : ws ? 'member' : 'solo' } };
+    } catch (err) {
+      return agentErrorReply(reply, err);
+    }
+  });
 
   app.post('/api/agents/self/team-planning', async (req, reply) => {
     if (!agentGate(req, reply)) return;

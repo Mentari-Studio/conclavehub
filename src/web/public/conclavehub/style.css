@@ -15412,34 +15412,13 @@ dialog.task-brief {
   font-size: 12.5px;
   line-height: 1.4;
 }
-.lw-stage-inline {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 11.5px;
-  font-weight: 600;
-}
-.lw-step {
-  color: var(--ui-muted);
-}
-.lw-step.current {
-  color: var(--ui-accent);
-  font-weight: 700;
-}
-.lw-step.done {
-  color: var(--ui-ok-text);
-}
-.lw-sep {
-  color: var(--ui-muted);
-}
 .lw-card {
   background: var(--ui-surface);
   border: 1px solid var(--ui-border-strong);
   border-radius: var(--ui-radius-lg);
   overflow: hidden;
 }
-.lw-clarify,
-.lw-goal {
+.lw-clarify {
   border-color: var(--ui-accent);
 }
 .lw-plan {
@@ -15453,15 +15432,6 @@ dialog.task-brief {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-}
-.lw-head-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-.lw-plan-head {
-  background: var(--ui-info-bg);
 }
 .lw-title {
   font-weight: 700;
@@ -15637,8 +15607,7 @@ dialog.task-brief {
   justify-content: flex-end;
 }
 .lw-foot-left,
-.lw-foot-actions,
-.lw-goal-actions {
+.lw-foot-actions {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -15654,16 +15623,6 @@ dialog.task-brief {
   border-radius: var(--ui-radius-md);
   padding: 7px 10px;
 }
-.lw-receipt-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--ui-ok-text);
-  margin-bottom: 4px;
-}
 .lw-receipt-list {
   margin: 0;
   padding: 0;
@@ -15676,12 +15635,10 @@ dialog.task-brief {
 .lw-receipt-list span {
   color: var(--ui-text-2);
 }
-.lw-plan-body,
-.lw-goal-body {
+.lw-plan-body {
   padding: 8px 10px;
 }
-.lw-plan-steps,
-.lw-task-list {
+.lw-plan-steps {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -15707,44 +15664,7 @@ dialog.task-brief {
   border-radius: var(--ui-radius-pill);
   background: var(--ui-surface-3);
   overflow: hidden;
-  margin-bottom: 8px;
-}
-.lw-typing {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--ui-text-2);
-  padding: 2px 4px;
-}
-.lw-typing-dots {
-  display: inline-flex;
-  gap: 3px;
-}
-.lw-typing-dots span {
-  width: 5px;
-  height: 5px;
-  border-radius: var(--ui-radius-pill);
-  background: var(--ui-muted);
-  animation: lw-bounce 1.2s infinite ease-in-out;
-}
-.lw-typing-dots span:nth-child(2) {
-  animation-delay: 0.15s;
-}
-.lw-typing-dots span:nth-child(3) {
-  animation-delay: 0.3s;
-}
-@keyframes lw-bounce {
-  0%,
-  80%,
-  100% {
-    opacity: 0.35;
-    transform: translateY(0);
-  }
-  40% {
-    opacity: 1;
-    transform: translateY(-2px);
-  }
+  margin: 0 10px 8px;
 }
 .lw-todo-list {
   margin: 0;
@@ -15838,62 +15758,10 @@ dialog.task-brief {
   color: var(--ui-muted);
 }
 .lw-progress-fill {
+  display: block;
   height: 100%;
   background: var(--ui-accent);
   border-radius: var(--ui-radius-pill);
-}
-.lw-task-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 5px 0;
-  border-top: 1px solid var(--ui-border);
-  font-size: 12px;
-  color: var(--ui-text);
-}
-.lw-task-row:first-child {
-  border-top: 0;
-  padding-top: 0;
-}
-.lw-status {
-  font-size: 11px;
-  font-weight: 700;
-  padding: 1px 7px;
-  border-radius: var(--ui-radius-pill);
-  white-space: nowrap;
-}
-.lw-status.done {
-  background: var(--ui-ok-bg);
-  color: var(--ui-ok-text);
-}
-.lw-status.run {
-  background: var(--ui-accent-soft);
-  color: var(--ui-accent);
-}
-.lw-planning-card {
-  border: 1px solid var(--ui-accent);
-  border-radius: var(--ui-radius-lg);
-  background: var(--ui-surface);
-  overflow: hidden;
-}
-.lw-planning-head {
-  padding: 7px 10px;
-  background: var(--ui-accent-soft);
-  border-bottom: 1px solid var(--ui-border);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  font-size: 12px;
-  color: var(--ui-text);
-}
-.lw-plan-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: var(--ui-radius-pill);
-  background: var(--ui-accent);
-  flex-shrink: 0;
 }
 .lw-planning-body {
   padding: 7px 10px;
@@ -15907,13 +15775,6 @@ dialog.task-brief {
   font-size: 12px;
   font-weight: 600;
   color: var(--ui-link);
-}
-.lw-typing-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
 }
 .lw-auto-approve {
   display: inline-flex;
@@ -15933,10 +15794,55 @@ dialog.task-brief {
   accent-color: var(--ui-accent);
 }
 
+.lw-tone-needs {
+  border-color: var(--ui-warn);
+}
+.lw-chip {
+  flex-shrink: 0;
+  padding: 1px 8px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-surface-3);
+  color: var(--ui-text);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.lw-chip.needs {
+  background: var(--ui-warn-bg);
+  color: var(--ui-warn-text);
+}
+.lw-chip.done {
+  background: var(--ui-ok-bg);
+  color: var(--ui-ok-text);
+}
+.lw-now {
+  margin: 0;
+  padding: 8px 10px;
+  color: var(--ui-text);
+  overflow-wrap: anywhere;
+}
+.lw-clarify-body .lw-wiz-dots {
+  padding: 0 10px;
+}
+.lw-details {
+  border-top: 1px solid var(--ui-border);
+  padding: 6px 10px;
+}
+.lw-details > summary {
+  cursor: pointer;
+  color: var(--ui-text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+.lw-details[open] > summary {
+  margin-bottom: 6px;
+}
+.lw-details > .lw-receipt-list {
+  margin-top: 8px;
+}
+
 /* Container query: tighten further inside narrow Thread drawer (~320-400px) & Phone */
 @container lw (max-width: 380px) {
-  .lw-plan-step,
-  .lw-task-row {
+  .lw-plan-step {
     flex-direction: column;
     align-items: flex-start;
     gap: 3px;

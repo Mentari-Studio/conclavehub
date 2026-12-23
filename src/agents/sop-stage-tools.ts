@@ -8,7 +8,7 @@ import type { LeadWorkflow } from './chat-store.js';
 export type SopStage = LeadWorkflow['stage'] | 'intake';
 
 export const STAGE_ALLOWED_TOOLS: Record<SopStage, readonly string[]> = {
-  intake: ['lead_clarify', 'web_search', 'web_fetch', 'post_message'],
+  intake: ['lead_quick_task', 'lead_clarify', 'web_search', 'web_fetch', 'post_message'],
   clarify: ['lead_clarify', 'lead_start_research', 'post_message'],
   researching: ['web_search', 'web_fetch', 'lead_propose_plan', 'lead_start_team_planning', 'post_message'],
   thinking: [
@@ -73,7 +73,9 @@ export function formatStageBanner(opts: {
   const tools = allowedToolsForStage(opts.stage, mode);
   const coordinatorNote =
     mode === 'strict' && (opts.teamSize ?? 0) >= 2 && !opts.leadMayCode
-      ? ' Coordinator mode: delegate all code edits via delegate_task (worktree: true).'
+      ? opts.stage === 'intake'
+        ? ' Do not edit files yourself: a worker makes the change.'
+        : ' Do not edit files yourself: hand every change to a worker with delegate_task (worktree: true).'
       : '';
   return `<sop-stage stage="${opts.stage}" mode="${mode}">Allowed tools: ${tools.join(', ')}.${coordinatorNote}</sop-stage>`;
 }
