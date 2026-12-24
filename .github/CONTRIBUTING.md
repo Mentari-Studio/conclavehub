@@ -121,6 +121,12 @@ Open a [Discussion](https://github.com/Mentari-Studio/conclavehub/discussions) b
 an iPhone app, translations of the interface, or a new way to run sessions. Accounts for several people, single sign-on
 and team backups belong to ConclaveHub Pro, so we do not take them here.
 
+## Contributor agreement
+
+Before we merge your first pull request, we ask you to accept our [Contributor License Agreement](CLA.md). You keep the
+copyright to your work. You allow us to use it in this open source edition and also in ConclaveHub Pro and Cloud, the
+paid products that pay for the work on this one. Issues and test reports need no agreement.
+
 ## PR expectations
 
 - **One change per PR.** Small and focused reviews fast; a grab-bag stalls.

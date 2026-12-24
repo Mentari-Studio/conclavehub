@@ -17,6 +17,10 @@
 - [ ] `npm test`
 - [ ] UI changes verified on desktop (`1440x900`, `1280x720`) and mobile (`390x844`) (if applicable)
 
+## Contributor agreement
+
+- [ ] I have read and accept the [Contributor License Agreement](https://github.com/Mentari-Studio/conclavehub/blob/main/.github/CLA.md)
+
 ## Notes
 
 <!-- Any breaking changes, follow-ups, or manual test notes. -->
