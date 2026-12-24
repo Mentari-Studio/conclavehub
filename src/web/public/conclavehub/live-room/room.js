@@ -329,11 +329,11 @@ export function Room({
   const self = useMemo(
     () => ({
       id: `user:${username}`,
-      name: profile?.name || me?.username || 'You',
+      name: profile?.displayName || me?.username || 'You',
       role: profile?.role || 'Host',
       avatarUrl,
     }),
-    [username, me?.username, profile?.name, profile?.role, avatarUrl]
+    [username, me?.username, profile?.displayName, profile?.role, avatarUrl]
   );
   const everyone = [self.id, ...m.participants];
   const speaker = speech?.by || m.discussionSpeaker || '';
