@@ -1,6 +1,9 @@
-<p align="center"><img src="src/web/public/conclavehub/logo.png" alt="ConclaveHub logo" width="128"></p>
-
-<h1 align="center">ConclaveHub</h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/conclavehub/stacked-for-dark-1200.png">
+    <img src="docs/images/conclavehub/stacked-for-light-1200.png" alt="ConclaveHub" width="320">
+  </picture>
+</h1>
 
 <p align="center"><strong>Your AI coding agents, working as a team.</strong></p>
 
