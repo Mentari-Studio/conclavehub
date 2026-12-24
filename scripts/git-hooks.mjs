@@ -56,7 +56,7 @@ export const PRE_PUSH_CHECKS = [
 
 /**
  * Paths whose uncommitted state would leak into a check, so a dirty one makes the hook skip.
- * Derived from what each check reads: src/ (format:check, lint, typecheck,
+ * Derived from what each check reads: src/ (format:check on every .ts file, lint, typecheck,
  * check:frontend-syntax), config/ (eslint + vitest configs, test-suites.ts, the CLI
  * catalogue), scripts/ (every check is a script there, and typecheck's second pass compiles
  * one), test/ (check:browser-excludes scans it and runs `vitest list` over it),

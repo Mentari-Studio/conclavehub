@@ -372,7 +372,7 @@ class SubagentWatcher {
   // Watch a specific agent
   watchAgent(agentId: string): void {
     const agents = this.findRecentAgents(1440); // Last 24 hours
-    const agent = agents.find(a => a.agentId.startsWith(agentId));
+    const agent = agents.find((a) => a.agentId.startsWith(agentId));
 
     if (!agent) {
       console.log(`${c.red}Agent not found: ${agentId}${c.reset}`);
