@@ -67,8 +67,7 @@ build.
 
 Releases that change `server.Dockerfile`, `docker-compose.yaml`, or add a key to
 `.env.example` cannot be applied that way — the updater detects them, names what
-changed, and asks you to run `Start-ConclaveHub.sh` here on the host instead. Details:
-[`../docs/docker-self-update.md`](../docs/docker-self-update.md).
+changed, and asks you to run `Start-ConclaveHub.sh` here on the host instead.
 
 ### Major updates
 
@@ -89,9 +88,7 @@ bash docker/Update-ConclaveHub.sh
 ```
 
 Pass `--keep-volumes` to skip clearing them (safe only if you know the
-rebuilt image's `node_modules`/`dist` did not change). The scripted default
-is the "Resetting the build artefacts" procedure in
-[`../docs/docker-self-update.md`](../docs/docker-self-update.md). Only those
+rebuilt image's `node_modules`/`dist` did not change). Only those
 two volumes are removed, by name within this Compose project; any volume a
 `docker-compose.override.yml` adds is left alone, and application data and
 case workspaces are host bind mounts, never touched either way.
@@ -138,7 +135,7 @@ services:
       CONCLAVEHUB_AGENT_IMAGE_INSTALL_AZ: '1'
 ```
 
-The `build: args:` pair controls the ConclaveHub server image. The `environment:` pair controls the agent image for [Docker cases](../docs/docker-cases.md), which ConclaveHub builds on the first Docker case; an agent image that already exists is not rebuilt by this, so run `node scripts/build-agent-image.mjs --no-cache` inside the container afterwards. The same variables work in front of that command when building it by hand. Values must be `0` or `1`; anything else stops the build with an error naming the argument.
+The `build: args:` pair controls the ConclaveHub server image. The `environment:` pair controls the agent image for Docker cases, which ConclaveHub builds on the first Docker case; an agent image that already exists is not rebuilt by this, so run `node scripts/build-agent-image.mjs --no-cache` inside the container afterwards. The same variables work in front of that command when building it by hand. Values must be `0` or `1`; anything else stops the build with an error naming the argument.
 
 They are not `.env` settings: turning a CLI on is a per-host choice, which is what the override file is for, and a new `.env.example` key makes the in-app updater refuse to update every existing installation until its `.env` gains the key.
 

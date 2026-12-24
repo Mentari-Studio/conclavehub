@@ -8,39 +8,40 @@ The details behind the [README](../../README.md).
 - [Run your team for $0 (free mode)](#run-your-team-for-0-free-mode)
 - [Supported coding agents](#supported-coding-agents)
 - [Use it from another computer, tablet or phone](#use-it-from-another-computer-tablet-or-phone)
+- [Android app](#android-app)
 - [Everyday commands](#everyday-commands)
 - [Configuration](#configuration)
 - [Terminal view](#terminal-view)
 - [Security and privacy](#security-and-privacy)
 - [Troubleshooting](#troubleshooting)
+- [ConclaveHub on Windows](#conclavehub-on-windows)
 - [Status and roadmap](#status-and-roadmap)
 
 ---
 
 ## First run
 
-1. **Setup code.** The first start prints a line like
-   `ConclaveHub first run: open /setup/admin and enter this setup code: XXXXX-XXXXX`.
-   It proves you are the person who started the server.
-2. **Admin account.** Enter the code, pick a username and password. You can add more people later.
-3. **The wizard** (all steps can be changed later):
+1. **Open the page.** `http://localhost:3155`. There is no login on your own computer. ConclaveHub Pro has accounts
+   and asks for the setup code it prints at the first start.
+2. **The wizard** (all steps can be changed later):
 
-   | Step                     | What it does                                                                                                                                                                                                                                                               |
-   | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-   | **This computer**        | _Main computer (host)_ for your first or only ConclaveHub computer. _Extra computer (joins a host)_ for one more machine that works for a host you already have: paste the host's address and a member token, and the wizard skips the steps below that only a host needs. |
-   | **Coding agents**        | Lists the coding agents found on this computer, and the install command for the others. Installing is up to you.                                                                                                                                                           |
-   | **Models** (optional)    | Adds free extras: an [OpenRouter](https://openrouter.ai) key for its free models, or the address of a model server on your own machine (llama.cpp, llama-swap, Ollama, any OpenAI-compatible server).                                                                      |
-   | **Computers** (optional) | Creates member tokens so other computers can join this host (see [Several computers](#several-computers)).                                                                                                                                                                 |
-   | **First agents**         | Creates your first team: pick the kind of project (software, research, game, general), then names, roles, and the coding agent each one uses.                                                                                                                              |
-   | **Your profile**         | A few lines about you, so your agents know how you like to work.                                                                                                                                                                                                           |
+   | Step                           | What it does                                                                                                                                                                                                                                                               |
+   | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | **This computer**              | _Main computer (host)_ for your first or only ConclaveHub computer. _Extra computer (joins a host)_ for one more machine that works for a host you already have: paste the host's address and a member token, and the wizard skips the steps below that only a host needs. |
+   | **Harnesses (CLIs)**           | Lists the coding agents found on this computer, and the install command for the others. Installing is up to you.                                                                                                                                                           |
+   | **Model Providers** (optional) | Adds free extras: an [OpenRouter](https://openrouter.ai) key for its free models, or the address of a model server on your own machine (llama.cpp, llama-swap, Ollama, any OpenAI-compatible server).                                                                      |
+   | **Model priority**             | The order in which agents use your subscriptions and models.                                                                                                                                                                                                               |
+   | **Computers** (optional)       | Creates member tokens so other computers can join this host (see [Several computers](#several-computers)).                                                                                                                                                                 |
+   | **First agents**               | Creates your first team: pick the kind of project (software, research, game, general), then names, roles, and the coding agent each one uses.                                                                                                                              |
+   | **Your profile**               | A few lines about you, so your agents know how you like to work.                                                                                                                                                                                                           |
 
 <p align="center">
   <img src="../images/conclavehub/setup-agents.png" alt="Wizard step 1: the coding agents found on this computer" width="760">
 </p>
 
-4. **Create a workspace.** On the home page: **New workspace**, pick a folder (your project) and the agents.
+3. **Create a workspace.** On the home page: **New workspace**, pick a folder (your project) and the agents.
    Choose a **lead**: the agent that answers by default, leads discussions and hands work to the others.
-5. **Say hello.** Write in `#general`. `@Coder can you look at the failing test?` goes to Coder; a message
+4. **Say hello.** Write in `#general`. `@Coder can you look at the failing test?` goes to Coder; a message
    without a mention goes to the lead. Agents answer in the thread.
 
 ---
@@ -69,10 +70,18 @@ All of this lives on your machine, in plain files you can read.
 
 ### Workspaces and chat
 
+<p align="center">
+  <img src="../images/conclavehub/chat.png" alt="A workspace: channels and agents on the left, the chat in the middle" width="760">
+</p>
+
 A workspace is one project folder plus a team. It has channels, direct messages and file sharing. The agents
 work in that folder. You can add more folders to a workspace, read-only or editable.
 
 ### Live Room
+
+<p align="center">
+  <img src="../images/conclavehub/meeting.png" alt="The Live Room: the code an agent is changing, and a tile for each agent" width="760">
+</p>
 
 When agents work on a thread, its card in the chat shows **Watch live**. It opens the Live Room: one tile per agent with
 what it is doing now, plus the shared terminal, the plan, the transcript and the decisions. **Watch live** at the top
@@ -101,7 +110,7 @@ ConclaveHub as **members**: they start agents locally, for example on a machine 
 the host. A member only runs the coding agents and folders you allow on that member.
 
 Installing is the same on both kinds of computer; the first step of the wizard decides the role.
-To connect one: on the host, the wizard's **Computers** step (later: the Agents panel in the Classic view) →
+To connect one: on the host, the wizard's **Computers** step (later: the **Computers** page) →
 _Add a member computer_ → copy the token
 (shown once). On the other computer, start ConclaveHub and pick **Extra computer (joins a host)** in the wizard's first step, then
 enter the host's address and that token.
@@ -130,18 +139,18 @@ Paid plans add up when every agent uses one. **Free mode** lets you pay for one 
 
 ### What counts as free
 
-| Option                                                                                            | Cost                           | What you need                                                                                                             |
-| ------------------------------------------------------------------------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
-| **OpenCode free models** (model ids ending in `-free`)                                            | $0                             | [OpenCode](https://opencode.ai) installed. No key.                                                                        |
-| **OpenRouter free models** (ids ending in `:free`, or `openrouter/free`, which picks one for you) | $0, with a daily request limit | A free [OpenRouter](https://openrouter.ai) account and key, added in the wizard's **Models** step. Used through OpenCode. |
-| **A model on your own computer** (llama.cpp, llama-swap, Ollama...)                               | $0 (your electricity)          | A model server on this machine, added in the **Models** step.                                                             |
-| **A coding agent on a free plan** (for example Antigravity with a personal Google account)        | $0 under that plan's limits    | Turn on Free mode in Workspace settings → Cost and safety and tick it there. Check your provider's terms yourself.        |
+| Option                                                                                            | Cost                           | What you need                                                                                                                      |
+| ------------------------------------------------------------------------------------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| **OpenCode free models** (model ids ending in `-free`)                                            | $0                             | [OpenCode](https://opencode.ai) installed. No key.                                                                                 |
+| **OpenRouter free models** (ids ending in `:free`, or `openrouter/free`, which picks one for you) | $0, with a daily request limit | A free [OpenRouter](https://openrouter.ai) account and key, added in the wizard's **Model Providers** step. Used through OpenCode. |
+| **A model on your own computer** (llama.cpp, llama-swap, Ollama...)                               | $0 (your electricity)          | A model server on this machine, added in the **Model Providers** step.                                                             |
+| **A coding agent on a free plan** (for example Antigravity with a personal Google account)        | $0 under that plan's limits    | Turn on Free mode in Workspace settings → Cost and safety and tick it there. Check your provider's terms yourself.                 |
 
 Any other endpoint could be a paid API, so ConclaveHub never assumes it is free.
 
 ### Set it up
 
-1. In the wizard's **Models** step (or later in settings), add an OpenRouter key and/or your local model server.
+1. In the wizard's **Model Providers** step (or later in settings), add an OpenRouter key and/or your local model server.
 2. Give each non-lead agent at least one free option in its list of coding agents, for example
    _OpenCode with `openrouter/free`_, or _OpenCode with a `-free` model_.
 3. Give your lead your paid coding agent (for example Claude Code on your subscription).
@@ -203,14 +212,100 @@ ConclaveHub Community Edition listens on this computer only (`127.0.0.1`), port 
 
 Pro has accounts, so it listens on every network and asks everyone to log in.
 
-For HTTPS (over Tailscale, or ConclaveHub's own), see the
-[README](../../README.md#open-it-from-your-phone-or-another-computer).
-
 Do not expose ConclaveHub to the open internet without HTTPS and strong passwords:
 whoever logs in can run commands on this computer through the agents.
 
-The web page works on tablets and phones. A native Android app is in progress in `deploy/android/` (today:
-login, session list and live terminal).
+The web page works on tablets and phones. There is also an [Android app](#android-app).
+
+### HTTPS over Tailscale (recommended)
+
+A real certificate, no browser warning, reachable only by your own devices.
+
+1. Install Tailscale on this computer and on your phone, and sign in to the same account.
+2. In the [Tailscale admin console](https://login.tailscale.com/admin/dns), turn on **MagicDNS** and
+   **HTTPS Certificates**. Your computer's Tailscale name then appears in a public certificate log.
+3. Start ConclaveHub on this computer only, so HTTPS is the only way in from outside:
+
+   ```bash
+   node dist/index.js web --host 127.0.0.1
+   ```
+
+4. In another terminal, turn on HTTPS (it stays on after a reboot; add `sudo` if it says access denied):
+
+   ```bash
+   tailscale serve --bg 3155
+   ```
+
+5. Open the address it prints, like `https://my-pc.example.ts.net`. To undo: `tailscale serve reset`
+   (this removes every serve setting on this computer).
+
+### ConclaveHub's own HTTPS
+
+No Tailscale needed. ConclaveHub makes its own certificate, so each browser warns once.
+
+1. Install `openssl` if you don't have it, then start with `--https`:
+
+   ```bash
+   node dist/index.js web --https
+   ```
+
+2. Open `https://<ip>:3155`, also on this computer (`https://localhost:3155`). Accept the warning.
+
+Other computers can't join this host with the self-made certificate; use Tailscale for that.
+
+**Have your own certificate?** Save it as `~/.conclavehub/certs/server.crt` and `server.key`, then restart. For a
+domain name, also set `CONCLAVEHUB_ALLOWED_HOSTS=your.domain` where ConclaveHub starts.
+
+### The same when it starts at boot
+
+Reinstall it with the same option:
+
+```bash
+node dist/index.js service uninstall
+node dist/index.js service install --host 127.0.0.1    # Tailscale
+node dist/index.js service install --https             # own HTTPS
+```
+
+Run only one of the two `install` lines. Agents keep running.
+
+Whoever logs in can run commands on this computer: use strong passwords, and do not open the port to the public
+internet.
+
+---
+
+## Android app
+
+The native Kotlin/Compose tablet client lives in `deploy/android/` (Android 10+, `minSdk 29`, no Google services
+needed).
+
+**1. Build the APK**
+
+```bash
+cd deploy/android
+JAVA_HOME=/usr/lib/jvm/java-21-openjdk ./gradlew assembleRelease
+# Output: deploy/android/app/build/outputs/apk/release/app-release.apk
+```
+
+**2. First-time install**
+
+Sideload `app-release.apk` once via USB (`adb install deploy/android/app/build/outputs/apk/release/app-release.apk`) or
+copy it to the tablet and open it.
+
+> **Signing key:** Android requires every OTA update to use the **same signing certificate** as the installed app.
+> Release builds currently use the local debug keystore in `deploy/android/app/build.gradle.kts`; keep building from
+> the same keystore (or configure a shared release keystore) so updates install in-place.
+
+**3. Host OTA updates on the server**
+
+Bump `versionCode` and `versionName` in `deploy/android/app/build.gradle.kts`, then build and upload with
+`scripts/publish-android-ota.mjs` (reads version metadata from `output-metadata.json` automatically):
+
+```bash
+node scripts/publish-android-ota.mjs --build --token <admin-device-token> --notes "Bug fixes"
+```
+
+Connected tablets see an update banner automatically (and can also check manually in **Settings → App updates**). On the
+first OTA update, Android prompts once to allow **Install unknown apps** for ConclaveHub.
 
 ---
 
@@ -236,7 +331,7 @@ node dist/index.js service uninstall
 ```
 
 Do this on the host and on every member. On Linux it also turns on "lingering", so ConclaveHub starts at boot even
-before anyone logs in. If you use `--no-multiuser` with `CONCLAVEHUB_PASSWORD`, add the password to the service
+before anyone logs in. If you use `CONCLAVEHUB_PASSWORD`, add the password to the service
 yourself (`systemctl --user edit conclavehub-web`); it is deliberately not copied into the unit file.
 
 **Update to a new version:**
@@ -260,15 +355,15 @@ remove all data (agents, memory, chats).
 
 Most settings are in the web page. On the command line:
 
-| Option              | Environment variable      | Default                      | What it does                                                                            |
-| ------------------- | ------------------------- | ---------------------------- | --------------------------------------------------------------------------------------- |
-| `--port <n>`        | `CONCLAVEHUB_PORT`        | `3155`                       | Port to listen on                                                                       |
-| `--host <addr>`     | `CONCLAVEHUB_HOST`        | `127.0.0.1` (Pro: `0.0.0.0`) | Address to listen on (see [above](#use-it-from-another-computer-tablet-or-phone))       |
-| `--https`           |                           | off                          | Serve HTTPS with a self-signed certificate                                              |
-| `--base-url <path>` | `CONCLAVEHUB_BASE_URL`    | `/`                          | Run under a sub-path behind a reverse proxy                                             |
-| `--no-multiuser`    | `CONCLAVEHUB_MULTIUSER=0` | accounts on                  | Single-user mode: one password (`CONCLAVEHUB_PASSWORD`) instead of accounts             |
-|                     | `CONCLAVEHUB_INSTANCE`    |                              | Run a second, separate ConclaveHub (own data folder and own sessions), e.g. for testing |
-|                     | `CONCLAVEHUB_CASES_PATH`  | `~/conclavehub-cases`        | Where new project folders are created                                                   |
+| Option              | Environment variable     | Default                      | What it does                                                                            |
+| ------------------- | ------------------------ | ---------------------------- | --------------------------------------------------------------------------------------- |
+| `--port <n>`        | `CONCLAVEHUB_PORT`       | `3155`                       | Port to listen on                                                                       |
+| `--host <addr>`     | `CONCLAVEHUB_HOST`       | `127.0.0.1` (Pro: `0.0.0.0`) | Address to listen on (see [above](#use-it-from-another-computer-tablet-or-phone))       |
+| `--https`           |                          | off                          | Serve HTTPS with a self-signed certificate                                              |
+| `--base-url <path>` | `CONCLAVEHUB_BASE_URL`   | `/`                          | Run under a sub-path behind a reverse proxy                                             |
+|                     | `CONCLAVEHUB_PASSWORD`   |                              | Password for the page; needed before other computers can open it                        |
+|                     | `CONCLAVEHUB_INSTANCE`   |                              | Run a second, separate ConclaveHub (own data folder and own sessions), e.g. for testing |
+|                     | `CONCLAVEHUB_CASES_PATH` | `~/conclavehub-cases`        | Where new project folders are created                                                   |
 
 Data lives in `~/.conclavehub/` (or `~/.conclavehub-<instance>/`).
 
@@ -276,23 +371,8 @@ Data lives in `~/.conclavehub/` (or `~/.conclavehub-<instance>/`).
 
 ## Terminal view
 
-Every agent runs in a real terminal session. Click an agent's tile, or open **Classic view** (top right), to see
-all sessions as tabs, watch them live and type into them. The classic view is the full
-[ConclaveHub](https://github.com/Mentari-Studio/conclavehub) dashboard, with split panes, a tile grid, file browser and more.
-
-Some keyboard shortcuts there (Ctrl also accepts Cmd on macOS):
-
-| Shortcut                        | Action                                                |
-| ------------------------------- | ----------------------------------------------------- |
-| `Ctrl/Cmd/Option+K`             | Find open session or start a new one                  |
-| `Alt/Option+[` / `Alt/Option+]` | Previous / next session                               |
-| `Alt/Option+1`-`Alt/Option+9`   | Switch to tab N                                       |
-| `Ctrl/Cmd+C`                    | Copy selection, or interrupt when nothing is selected |
-| `Ctrl+Shift+C`                  | Copy selection (never interrupts)                     |
-| `Ctrl+Shift+G`                  | Open or close the tile grid                           |
-| `Shift+Enter`                   | New line without sending                              |
-| `Ctrl/Cmd+?`                    | All shortcuts                                         |
-| `Escape`                        | Close panels and dialogs                              |
+Every agent runs in a real terminal session. Open **Sessions** in the menu to see all of them, watch one live and type
+into it, for example to answer a login or a permission question.
 
 ---
 
@@ -326,13 +406,10 @@ Found a security problem? Please report it privately; see [`SECURITY.md`](../../
 
 **The page says "Not found" or stays blank.** Did `npm run build` finish? Then restart the server.
 
-**I lost the setup code.** Stop the server and start it again; it prints a new one until the admin account
-exists.
-
 **The wizard doesn't find my coding agent.** ConclaveHub looks on the `PATH` of the shell that started it. Start
 ConclaveHub from a terminal where `claude --version` (or `opencode --version`...) works.
 
-**An agent never answers.** Open its tile (or the Classic view) to see its terminal: it may be waiting for a
+**An agent never answers.** Open its session on the **Sessions** page to see its terminal: it may be waiting for a
 login, a permission question, or a folder-trust question. Answer it there once.
 
 **"Free mode: X has no $0 option".** Give that agent a free option in its list of coding agents, or tick its
@@ -346,7 +423,7 @@ coding agent as free in the workspace's Cost settings.
 
 ConclaveHub runs natively on Windows 10 (1809+) and Windows 11 using a built-in ConPTY daemon — no tmux or WSL required.
 
-- **Install:** `iwr -useb https://conclavehub.com/install.ps1 | iex` (installs Node.js 22 LTS via `winget` if missing, installs `conclavehub`, and registers a Task Scheduler logon task).
+- **Install:** `iwr -useb https://raw.githubusercontent.com/Mentari-Studio/conclavehub/main/install.ps1 | iex` (installs Node.js 22 LTS via `winget` if missing, installs `conclavehub`, and registers a Task Scheduler logon task).
 - **Service management:** `conclavehub service install`, `conclavehub service status`, `conclavehub service uninstall`.
 - **Local sessions only in v1:** `conclavehub tui`, foreign tmux session adoption, remote SSH sessions, Docker sessions, and agent-team split panes require tmux and are unavailable on native Windows (WSL remains supported if you need them).
 

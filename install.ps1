@@ -1,6 +1,6 @@
 # ConclaveHub Windows One-Line Installer & Uninstaller
-# Install:   iwr -useb https://conclavehub.com/install.ps1 | iex
-# Uninstall: & ([scriptblock]::Create((iwr -useb https://conclavehub.com/install.ps1))) -Uninstall [-Purge]
+# Install:   iwr -useb https://raw.githubusercontent.com/Mentari-Studio/conclavehub/main/install.ps1 | iex
+# Uninstall: & ([scriptblock]::Create((iwr -useb https://raw.githubusercontent.com/Mentari-Studio/conclavehub/main/install.ps1))) -Uninstall [-Purge]
 
 param(
   [switch]$Uninstall,

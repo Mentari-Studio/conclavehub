@@ -597,7 +597,7 @@ crosses, so the login is never on a command line.
 - **An agent is chosen during the install, or added later.** With ConclaveHub
   already installed, or after *Skip for now*, *Add a coding agent* on the This
   Mac tab (*Add a Coding Agent to This Mac…* in the app menu) installs one. The
-  commands are also in [Installing an agent CLI](../../docs/wiki/Installation.md#installing-an-agent-cli).
+  coding agents are listed in the [guide](../../docs/conclavehub/GUIDE.md#supported-coding-agents).
 - **An agent only your interactive profile finds counts as missing.** The app
   reads the login shell's environment, without `.zshrc`, so a CLI on an nvm
   PATH set up there is offered again as if it were not installed. Installing

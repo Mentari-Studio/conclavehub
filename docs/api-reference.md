@@ -1,7 +1,6 @@
 # HTTP API Reference
 
-ConclaveHub's HTTP API is a **stable contract** as of 1.0 — see
-[`versioning-policy.md`](versioning-policy.md) for the SemVer guarantee. This page
+This page
 defines the response envelope, status codes, error codes, versioning, and the SSE
 event channel.
 
@@ -178,8 +177,7 @@ launch-command job without the required privilege grant. Invalid definitions or
 working directories return `INVALID_INPUT`; launch/delivery failures are recorded
 on the run, so inspect its `status` and `errorMessage` even after an HTTP success.
 
-See [Cron Jobs](wiki/Cron-Jobs.md) for the UI, scheduling, and prompt-file rules.
-See the [complete cron guide](cron-guide.md) for the `cron:runCreated` and
+See the [cron guide](cron-guide.md) for scheduling, prompt-file rules and the `cron:runCreated` and
 `cron:runUpdated` SSE events.
 
 ## Live Room activity
@@ -451,8 +449,7 @@ a plain signal wait, so check the endpoint path before blaming the parameters.
 
 **Matching is literal, never a pattern.** A `regex` parameter is rejected with a
 `400` rather than ignored, so a caller that assumed otherwise finds out immediately
-instead of waiting on the wrong thing. The reasoning is in
-[`architecture-invariants.md`](architecture-invariants.md#agent-wait-primitives).
+instead of waiting on the wrong thing.
 
 #### What the matcher actually sees
 
@@ -1028,9 +1025,6 @@ Search retains its 5,000-entry scan budget, 1,000-match cap, depth limit (defaul
 5, maximum 10), and read ceiling. It reports `truncated: true` when a limit or an
 unreachable folder leaves the search incomplete. Existing `q` responses are unchanged.
 
-The panel's filtering, search, pagination and retry controls are described in
-[Working With Files](wiki/Working-With-Files.md#the-file-viewer).
-
 ## Deleting a file (`DELETE /api/v1/sessions/:id/files?path=`)
 
 The Files panel's delete button. `path` is what the listing gave the row: relative to the
@@ -1402,7 +1396,6 @@ screen) and omp (its tool approval events, through the hook module ConclaveHub i
 open **alert-only** items with `answerInTerminal: true`. Items are
 in-memory (a server restart drops them; the next prompt re-fires the hook, and a
 codex dialog still on screen is read again after the pane re-attaches).
-Design: [`approvals-inbox-plan.md`](approvals-inbox-plan.md).
 
 - `GET /api/v1/approvals` → `{ approvals: ApprovalItem[] }`, oldest first,
   ownership-scoped in multi-user mode. `ApprovalItem`: `{ id, sessionId,
@@ -1489,8 +1482,7 @@ goals plus the user's recently submitted prompts, captured from the Claude
 session transcript while the opt-in `readMyMindEnabled` setting is on (default
 OFF). Keyed by owner + workingDir, so the profile survives `/clear`, respawns,
 and session churn. Stored in `~/.conclavehub/intents.json` (mode 0600); never fed
-into `/api/v1/search`. Design: [`readmymind-plan.md`](readmymind-plan.md);
-user guide: [`readmymind.md`](readmymind.md).
+into `/api/v1/search`.
 
 - `GET /api/v1/sessions/:id/intent` -> `{ intent: IntentProfile }` for the
   session's case. `IntentProfile`: `{ key, workingDir, updatedAt, goals,
@@ -1526,8 +1518,7 @@ local (llama.cpp, vLLM, DGX Spark) or cloud (Azure AI Foundry, OpenRouter) —
 instead of its native cloud backend, gated by the opt-in
 `customModelEndpointsEnabled` setting (default OFF). Endpoints are
 machine-level infra, like remote/docker hosts: writes are admin-only in
-multi-user mode. Design: [`custom-model-endpoints-plan.md`](custom-model-endpoints-plan.md);
-user guide: [`custom-model-endpoints.md`](custom-model-endpoints.md).
+multi-user mode.
 
 - `GET /api/v1/model-endpoints` -> `CustomModelHost[]`, an unwrapped bare
   array like every other list route (still riding the standard `{success,
@@ -1874,7 +1865,7 @@ Delivery goes through the same egress guard as web tabs (refused on the resolved
 
 ## Discord bridge
 
-One thread per tab in a private Discord channel, alerts out and replies typed back in. Setup (bot, least-privilege permissions, IDs) is in [discord-bridge.md](discord-bridge.md). The bot token is a bearer secret: stored in `~/.conclavehub/discord.json` (0600), never returned, and the three settings routes are admin only in multi-user mode.
+One thread per tab in a private Discord channel, alerts out and replies typed back in. The bot token is a bearer secret: stored in `~/.conclavehub/discord.json` (0600), never returned, and the three settings routes are admin only in multi-user mode.
 
 | Method | Path | Body | Notes |
 | ------ | ------ | ------ | ------ |
@@ -1883,7 +1874,7 @@ One thread per tab in a private Discord channel, alerts out and replies typed ba
 | `POST` | `/api/discord/test` | none | Posts one message to the parent channel with the saved config, even while disabled. `200` with `data.ok`; `400` if no token or channel is saved. |
 | `POST` | `/api/sessions/:id/discord-notify` | `{ message, urgent?, file? }` (strict, message 1 to 1500 characters) | A CLI asks for the user: posts into that tab's thread, pinging when `urgent`. `file` is an absolute path inside the tab's working folder (real path, regular file, at most 8 MB, not on the attachment blocklist, local sessions only) uploaded with the post; `400` otherwise. A `200` carries the delivery result: `data.ok` is `false` (with `data.error`) when Discord refused or failed the post. `409` while the bridge is disabled, `429` past 6 posts a minute per tab. The `conclavehub notify "message" [--urgent] [--file path]` command wraps this route. |
 
-Only replies from `allowedUserIds`, in `guildId`, inside a thread the bridge created are typed into a session, as one printable line plus Enter (a lone digit while a permission or question is pending goes as the key alone), at most one per second per tab. Attached files are saved under `.conclavehub-discord/` in the tab's folder and their paths appended to that line (see [discord-bridge.md](discord-bridge.md)).
+Only replies from `allowedUserIds`, in `guildId`, inside a thread the bridge created are typed into a session, as one printable line plus Enter (a lone digit while a permission or question is pending goes as the key alone), at most one per second per tab. Attached files are saved under `.conclavehub-discord/` in the tab's folder and their paths appended to that line.
 
 ## Diagnostics
 
@@ -1891,9 +1882,9 @@ Only replies from `allowedUserIds`, in `guildId`, inside a thread the bridge cre
 
 ## Local model
 
-`GET /api/local-model` looks at the machine the server runs on and says which local coding model fits it, with which agent CLI, where an install of one stands and which models are on the machine. Eight verbs install a model (a first one, or another one beside it), switch to a model that is already there, pause and continue a job, stop and start the model runtime, delete one model, install one more agent CLI beside an installed model, and remove everything again. It covers Apple silicon macOS only; anywhere else the GET is still a `200`, with verdict `none`, and nothing can be installed. How it works: [local-models.md](local-models.md).
+`GET /api/local-model` looks at the machine the server runs on and says which local coding model fits it, with which agent CLI, where an install of one stands and which models are on the machine. Eight verbs install a model (a first one, or another one beside it), switch to a model that is already there, pause and continue a job, stop and start the model runtime, delete one model, install one more agent CLI beside an installed model, and remove everything again. It covers Apple silicon macOS only; anywhere else the GET is still a `200`, with verdict `none`, and nothing can be installed.
 
-**Experimental.** These routes and their payloads are labeled experimental: the fields below, the states, the error codes and the sentences may change or go in a MINOR or PATCH release (see [versioning-policy.md](versioning-policy.md), "What SemVer does NOT cover", item 3). Do not build on their shape yet.
+**Experimental.** These routes and their payloads are labeled experimental: the fields below, the states, the error codes and the sentences may change or go in any release. Do not build on their shape yet.
 
 Every route is admin only in multi-user mode (`403 FORBIDDEN`, answered before anything is probed, parsed or started): the GET names the host's hardware, and the verbs download and run a program, install an agent CLI and write the server-wide settings. There is no SSE event: the window polls the GET once a second while it is open.
 
@@ -1994,8 +1985,7 @@ Every computed size a person reads travels twice: as bytes, and as decimal GB te
 
 Browser dictation transcribed through this server's Claude Code login, i.e. the
 same speech-to-text service the CLI's own `/voice` mode uses. Gated on the synced
-`claudeVoiceEnabled` setting (default OFF). Design:
-[`claude-voice-plan.md`](claude-voice-plan.md).
+`claudeVoiceEnabled` setting (default OFF).
 
 - `GET /api/v1/voice/status` -> `{ available, reason?, subscriptionType?,
   expiresAt? }`. `reason` is `disabled` (setting off), `no-credentials` (nobody

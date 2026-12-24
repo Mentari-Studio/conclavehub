@@ -16,8 +16,7 @@ installed:
 | Drive ConclaveHub from a script | [HTTP API](#seam-3-http-api-and-cli) or the `conclavehub` CLI | Anywhere |
 | React inside a Claude session | [Hooks](#seam-4-hooks) | The agent's own machine |
 
-Everything below is covered by the stability promise in
-[`versioning-policy.md`](versioning-policy.md): endpoint paths, the response
+Everything below is meant to stay stable: endpoint paths, the response
 envelope, `errorCode` values, and SSE event names are stable. Additive changes
 (new endpoints, new optional fields, new events) are non-breaking. Breaking
 changes ship under a new prefix (`/api/v2`).
@@ -49,7 +48,7 @@ replies with the bare string `Unauthorized`, so parsing it as JSON throws. Branc
 the status code before you parse, or a missing password looks like a broken endpoint.
 
 **Already driving ConclaveHub from an agent?** The README's
-[Programmatic Guide](../README.md#driving-conclavehub-from-an-agent--programmatic-guide)
+[Everyday commands](conclavehub/GUIDE.md#everyday-commands)
 covers the in-session case: the `CONCLAVEHUB_MUX`, `CONCLAVEHUB_API_URL`,
 `CONCLAVEHUB_SESSION_ID` and `CONCLAVEHUB_HOOK_SECRET_FILE` variables that let a CLI
 running inside ConclaveHub find the API and avoid acting on itself. This page is for
@@ -477,7 +476,7 @@ require nothing of you but HTTP.
 That last point is about integration code specifically, not about ConclaveHub.
 Sandboxing lives on a different axis here: the thing worth isolating is the
 **agent**, and you isolate it per case with
-[Docker cases](docker-cases.md), which run the agent in a hardened container with
+Docker cases, which run the agent in a hardened container with
 a bind-mounted workspace and seeded (not shared) credentials. An integration that
 creates or drives a Docker-backed session inherits that isolation for free, since
 it is a property of the session rather than of the caller.

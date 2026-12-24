@@ -8,14 +8,8 @@ exposing an instance beyond `localhost`. The full model lives in
 
 ## Supported versions
 
-Security fixes land on the latest published `conclavehub@X.Y.Z` release and `master`.
-Older versions are not patched — upgrade to the latest release (App Settings →
-Updates for git-clone installs, or `npm i -g conclavehub@latest`).
-
-| Version | Supported |
-| ------- | --------- |
-| latest `0.9.x` / `master` | ✅ |
-| anything older | ❌ (upgrade) |
+There is no numbered release yet. Security fixes land on the `main` branch, and only the newest `main` is supported:
+update before you report, and update when a fix is announced.
 
 ## Reporting a vulnerability
 
@@ -26,13 +20,12 @@ the repository's **Security** tab → **Report a vulnerability**
 (<https://github.com/Mentari-Studio/conclavehub/security/advisories/new>). This opens a private
 advisory thread with the maintainer.
 
-> Maintainer note: enable *Settings → Code security and analysis → Private
-> vulnerability reporting* so this channel is live.
+If that page is not available, write to [hello@conclavehub.com](mailto:hello@conclavehub.com) with "Security" in the subject.
 
 When reporting, please include: affected version/commit, the deployment shape
 (loopback-only, `CONCLAVEHUB_PASSWORD` set, tunnel/`tailscale serve`, custom
 reverse proxy), reproduction steps, and impact. We aim to acknowledge within a
-few days. Coordinated disclosure is appreciated — we'll agree a disclosure
+few days, and always within 14. Coordinated disclosure is appreciated — we'll agree a disclosure
 timeline with you once impact is confirmed.
 
 ### In scope
@@ -44,24 +37,23 @@ timeline with you once impact is confirmed.
 
 ### Out of scope (by design — see Known limitations)
 - Anything requiring an already-trusted **same-machine, same-uid** process. ConclaveHub trusts the local OS user it runs as; a peer process of that user is already inside the boundary.
-- Running an authless instance bound to a non-loopback host after dismissing the startup warning (you explicitly acknowledged it).
+- Running without a password on a non-loopback host with `--allow-unauthenticated-network` (you explicitly accepted it).
 - The default loopback + no-password posture itself (it is reachable only from the same machine).
 
 ## Trust model (summary)
 
-- **Loopback by default.** Binds `127.0.0.1`; the no-password default is safe out of the box. Binding a non-loopback host without `CONCLAVEHUB_PASSWORD` *starts but prints a loud warning* with concrete fixes.
+- **Loopback by default.** Binds `127.0.0.1`; the no-password default is safe out of the box. Without `CONCLAVEHUB_PASSWORD` it refuses to start on any other address, unless you pass `--allow-unauthenticated-network`.
 - **Always-on Host + Origin guards.** Block DNS-rebinding and cross-site state-changing requests even on the no-auth loopback install (a missing Origin is allowed so CLI/hooks work).
 - **Optional auth.** HTTP Basic via `CONCLAVEHUB_USERNAME`/`CONCLAVEHUB_PASSWORD`; success issues an opaque server-side 256-bit cookie. Per-IP rate limiting on failures.
 - **Hardened file serving, tmux launch, transport headers, and multi-instance isolation** — see the full architecture doc.
 
 ## Known limitations and accepted risk
 
-A 1.0 release is an implicit statement that the documented model *is* the model, so
-these residuals are stated explicitly. Most sit **inside the same-uid OS trust
+These residual risks are stated explicitly. Most sit **inside the same-uid OS trust
 boundary** or behind the always-on Origin guard; they matter mainly for
 shared-host, multi-user, or tunneled deployments.
 
-- **Self-update trusts an unsigned release tag.** The in-app updater does `git checkout <tag> && npm install` (lifecycle scripts run) of a tag matched only by name shape, from whatever `origin` points to — no signature/commit verification. Treat the updater as trusting your `origin` remote and your release pipeline. (Hardening tracked for 1.0.)
+- **Self-update trusts an unsigned release tag.** The in-app updater does `git checkout <tag> && npm install` (lifecycle scripts run) of a tag matched only by name shape, from whatever `origin` points to — no signature/commit verification. Treat the updater as trusting your `origin` remote and your release pipeline.
 - **CSP ships `'unsafe-inline'`.** Inline handlers mean the Content-Security-Policy is defense-in-depth only; all AI-/file-derived sinks are escaped, but a future missed escape would be executable.
 - **`workingDir` is unconstrained.** A session may be created with any absolute working directory (e.g. `/`), which becomes the file-route boundary for that session. Scope it to trusted paths on shared hosts.
 - **Hook-event auth exemption is loopback-IP-based.** `POST /api/hook-event` is exempt from auth for loopback callers; because tunnels (cloudflared / `tailscale serve`) terminate at `127.0.0.1`, a loopback-terminating tunnel inherits the exemption. Set `CONCLAVEHUB_PASSWORD` and prefer a tunnel that preserves the client identity if this matters.
