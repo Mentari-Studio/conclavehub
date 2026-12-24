@@ -166,6 +166,10 @@ export class AgentStoreError extends Error {
 export function agentsRoot(): string {
   return dataPath('agents');
 }
+/** Where ConclaveHub's own short sessions run: the `/usage` reading and the model check. */
+export function probeDir(): string {
+  return join(agentsRoot(), '_probe');
+}
 export function agentDir(id: string): string {
   if (!AGENT_ID_PATTERN.test(id)) throw new AgentStoreError(`Invalid agent id "${id}"`, 'invalid');
   return join(agentsRoot(), id);

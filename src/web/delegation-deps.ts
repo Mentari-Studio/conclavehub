@@ -6,9 +6,8 @@
  * presents the server's own login (env), as `conclavehub agent` does.
  */
 import fs from 'node:fs/promises';
-import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
-import { agentsRoot, getAgent, listAgents, recordAgentSession } from '../agents/agent-store.js';
+import { getAgent, listAgents, probeDir, recordAgentSession } from '../agents/agent-store.js';
 import {
   enqueueJob,
   getMember,
@@ -113,7 +112,7 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
 
   /** A short session of the CLI in agents/_probe that types `/usage` and reads the screen, then closes. */
   async function probeUsageScreen(cli: string): Promise<string | null> {
-    const dir = join(agentsRoot(), '_probe');
+    const dir = probeDir();
     await fs.mkdir(dir, { recursive: true });
     // The envelope's `data` holds the session; reading the top level found no id and leaked one session per probe.
     const created = (await post('/api/sessions', { workingDir: dir, mode: cli, name: `usage-probe-${cli}` }))
@@ -559,7 +558,7 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
     },
     async open(c) {
       if (await cliLacksTools(c.cli)) throw new Error("ConclaveHub's tools are not added to this CLI yet");
-      const dir = join(agentsRoot(), '_probe');
+      const dir = probeDir();
       await fs.mkdir(dir, { recursive: true });
       const created = (await post('/api/sessions', {
         workingDir: dir,

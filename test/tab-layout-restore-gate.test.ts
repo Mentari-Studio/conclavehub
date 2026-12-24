@@ -1,5 +1,6 @@
 /** @fileoverview Startup restoration must gate destructive tab-layout reconciliation. */
 import { describe, expect, it, vi } from 'vitest';
+import { probeDir } from '../src/agents/agent-store.js';
 import { WebServer } from '../src/web/server.js';
 
 describe('tab layout restore gate', () => {
@@ -63,5 +64,28 @@ describe('tab layout restore gate', () => {
     await server.finalizeRestoredState(true);
 
     expect(order).toEqual(['complete', 'cleanup', 'reconcile']);
+  });
+
+  it('ends a probe session the restart cut off, instead of showing it as a session', async () => {
+    const killSession = vi.fn(async () => true);
+    const server = Object.create(WebServer.prototype) as {
+      sessions: Map<string, unknown>;
+      mux: Record<string, unknown>;
+      ensureHooksForRecoveredWorkspaces(): Promise<void>;
+      restoreMuxSessions(): Promise<boolean>;
+    };
+    server.sessions = new Map();
+    server.ensureHooksForRecoveredWorkspaces = async () => {};
+    server.mux = {
+      reconcileSessions: async () => ({ alive: ['probe'], dead: [], discovered: [] }),
+      getSessions: () => [{ sessionId: 'probe', muxName: 'conclavehub-probe', workingDir: probeDir(), mode: 'shell' }],
+      killSession,
+      startStatsCollection: () => {},
+    };
+
+    expect(await server.restoreMuxSessions()).toBe(true);
+
+    expect(killSession).toHaveBeenCalledWith('probe');
+    expect(server.sessions.size).toBe(0);
   });
 });

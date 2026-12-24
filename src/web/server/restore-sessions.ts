@@ -4,6 +4,7 @@
 import type { MuxSession } from '../../mux-interface.js';
 import type { RemoteHost } from '../../types.js';
 import { join } from 'node:path';
+import { probeDir } from '../../agents/agent-store.js';
 import { existsSync } from 'node:fs';
 import { uptime as osUptime } from 'node:os';
 import { looksLikeHostReboot, newestPersistedActivity, planRebootRestore } from '../../reboot-restore.js';
@@ -76,7 +77,11 @@ export function planRebootRestoreOffer(server: Host, dead: string[], livePaneCou
     return 0;
   }
 
-  const { restore, skipped } = planRebootRestore(dead, persisted, (workingDir) => existsSync(workingDir));
+  const { restore, skipped } = planRebootRestore(
+    dead.filter((id) => persisted[id]?.workingDir !== probeDir()),
+    persisted,
+    (workingDir) => existsSync(workingDir)
+  );
   if (skipped.length > 0) {
     console.log(`[Server] Reboot restore is passing over ${skipped.length} dead session(s):`);
     for (const rejection of skipped) {
@@ -124,6 +129,11 @@ export async function restoreMuxSessions(server: Host): Promise<boolean> {
       // snapshot, so refresh the fields that only exist there (see the helper).
       const remoteHostsById = new Map((await readRemoteHosts(getDataDir())).map((host) => [host.id, host]));
       for (const muxSession of muxSessions) {
+        // A probe closes itself; one still here was cut off by the restart and nobody waits for it.
+        if (muxSession.workingDir === probeDir()) {
+          await server.mux.killSession(muxSession.sessionId);
+          continue;
+        }
         if (!server.sessions.has(muxSession.sessionId)) {
           await recoverSession(server, muxSession, remoteHostsById);
         }
