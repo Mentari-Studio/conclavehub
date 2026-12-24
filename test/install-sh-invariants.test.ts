@@ -1451,7 +1451,7 @@ describe('install.sh no-admin route', () => {
 
   it('builds the archive URL from the repository and branch, on GitHub only', () => {
     const url = (env: NodeJS.ProcessEnv) => drive('source_tarball_url || echo REFUSED', env).stdout.trim();
-    expect(url({})).toBe('https://github.com/Mentari-Studio/conclavehub/archive/master.tar.gz');
+    expect(url({})).toBe('https://github.com/Mentari-Studio/conclavehub/archive/main.tar.gz');
     expect(url({ CONCLAVEHUB_REPO_URL: 'https://github.com/someone/fork.git', CONCLAVEHUB_BRANCH: 'feat/x' })).toBe(
       'https://github.com/someone/fork/archive/feat/x.tar.gz'
     );

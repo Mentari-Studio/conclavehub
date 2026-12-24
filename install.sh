@@ -37,7 +37,7 @@
 #   CONCLAVEHUB_SKIP_SYSTEMD=1    - Skip systemd/launchd service setup prompt
 #   CONCLAVEHUB_NODE_VERSION      - Node.js major version to install (default: 22)
 #   CONCLAVEHUB_REPO_URL          - Custom git repository URL (default: upstream ConclaveHub)
-#   CONCLAVEHUB_BRANCH            - Git branch to install (default: master)
+#   CONCLAVEHUB_BRANCH            - Git branch to install (default: main)
 #   CONCLAVEHUB_HOST              - Preset the network binding and skip the prompt
 #                               (0.0.0.0 for LAN access, 127.0.0.1 for local-only)
 #   CONCLAVEHUB_PASSWORD          - Preset the dashboard password
@@ -81,7 +81,7 @@ done
 # prints it into a crash.
 USER="${USER:-$(id -un 2>/dev/null || true)}"
 REPO_URL="${CONCLAVEHUB_REPO_URL:-https://github.com/Mentari-Studio/conclavehub.git}"
-BRANCH="${CONCLAVEHUB_BRANCH:-master}"
+BRANCH="${CONCLAVEHUB_BRANCH:-main}"
 MIN_NODE_VERSION=18
 TARGET_NODE_VERSION="${CONCLAVEHUB_NODE_VERSION:-22}"
 NONINTERACTIVE="${CONCLAVEHUB_NONINTERACTIVE:-0}"
