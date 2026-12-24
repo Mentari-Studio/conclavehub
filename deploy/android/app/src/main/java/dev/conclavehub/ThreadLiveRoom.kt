@@ -462,6 +462,7 @@ internal fun ThreadLiveRoom(
     link: String,
     title: String,
     me: Account,
+    said: Message?,
     compact: Boolean,
     onThread: () -> Unit,
     onClose: () -> Unit,
@@ -480,6 +481,15 @@ internal fun ThreadLiveRoom(
     var target by remember(origin.key) { mutableStateOf("") }
     var watching by remember(origin.key) { mutableStateOf("") }
     var focus by remember(origin.key) { mutableStateOf("") }
+    // A new reply is said out loud: its author's mouth moves for about as long as it takes to read.
+    var talker by remember(origin.key) { mutableStateOf("") }
+    LaunchedEffect(said?.id) {
+        talker = ""
+        if (said == null || said.authorKind != "agent" || System.currentTimeMillis() - said.ts > 10_000) return@LaunchedEffect
+        talker = said.authorId
+        delay((said.text.length * 50L).coerceIn(1500L, 8000L))
+        talker = ""
+    }
     var speaker by remember { mutableStateOf(api.deviceInt("liveRoomSpeaker") == 1) }
 
     fun name(id: String) = if (id == "human") "You" else agentMap[id]?.name ?: id
@@ -564,7 +574,7 @@ internal fun ThreadLiveRoom(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         row.forEach { id ->
                             if (id == "human") MeTile(api, me, Modifier.width(width))
-                            else AgentTile(api, id, agentMap[id], lines[id], id == activeTarget && feed.agents[id]?.optJSONObject("active") != null, Modifier.width(width)) { show(id) }
+                            else AgentTile(api, id, agentMap[id], lines[id], id == talker, Modifier.width(width)) { show(id) }
                         }
                     }
                 }
@@ -575,7 +585,7 @@ internal fun ThreadLiveRoom(
             val screen = computeCellStage(shown, feed.agents[shown], session, watching == shown)
             val stageView: @Composable (Modifier) -> Unit = { mod ->
                 Column(mod, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (screen == null) AgentTile(api, shown, agentMap[shown], lines[shown], true, Modifier.weight(1f).fillMaxWidth(), wide = true) {}
+                    if (screen == null) AgentTile(api, shown, agentMap[shown], lines[shown], shown == talker, Modifier.weight(1f).fillMaxWidth(), wide = true) {}
                     else if (screen.kind == "live" && session != null) Box(Modifier.weight(1f).fillMaxWidth()) {
                         key(session.id) { TerminalScreen(api, session, null, nav::signedOut, showHeader = false) }
                     } else RoomStageView(api, nav, screen, session, feed.tasks, ::name, Modifier.weight(1f).fillMaxWidth(), pinned = false, pin = {}, stop = {})
@@ -588,12 +598,12 @@ internal fun ThreadLiveRoom(
             if (compact) Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 stageView(Modifier.weight(1f).fillMaxWidth())
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    others.forEach { id -> AgentTile(api, id, agentMap[id], lines[id], false, Modifier.width(140.dp)) { show(id) } }
+                    others.forEach { id -> AgentTile(api, id, agentMap[id], lines[id], id == talker, Modifier.width(140.dp)) { show(id) } }
                 }
             } else Row(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 stageView(Modifier.weight(1f).fillMaxHeight())
                 Column(Modifier.width(200.dp).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    others.forEach { id -> AgentTile(api, id, agentMap[id], lines[id], false, Modifier.fillMaxWidth()) { show(id) } }
+                    others.forEach { id -> AgentTile(api, id, agentMap[id], lines[id], id == talker, Modifier.fillMaxWidth()) { show(id) } }
                 }
             }
         }

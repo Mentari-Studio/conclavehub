@@ -64,7 +64,7 @@ private fun Tile(seed: String, speaking: Boolean, modifier: Modifier, wide: Bool
         .background(Brush.verticalGradient(listOf(color, color.copy(red = color.red * .7f, green = color.green * .7f, blue = color.blue * .7f))))
         .then(if (speaking) Modifier.border(3.dp, Web.ok, tileShape) else Modifier)) {
         val size = (minOf(maxHeight, maxWidth) * .62f).coerceAtMost(260.dp)
-        Box(Modifier.align(Alignment.Center)) { face(size) }
+        Box(Modifier.matchParentSize(), contentAlignment = Alignment.Center) { face(size) }
         overlay(maxWidth < 210.dp)
     }
 }
@@ -75,7 +75,12 @@ internal fun AgentTile(api: Api, id: String, agent: Agent?, info: TileInfo?, spe
     val state = LIVE_STATE_LABEL[info?.state] ?: "In room"
     Tile(id, speaking, modifier.semantics(mergeDescendants = true) { contentDescription = "$name, $state" }
         .clickable(role = Role.Button, onClickLabel = "Show $name's screen", onClick = click), wide,
-        { size -> ChatAvatar(api, id, name, "agent", agent?.avatar.orEmpty(), size, pixels = 384) }) { small ->
+        { size ->
+            val still = @Composable { ChatAvatar(api, id, name, "agent", agent?.avatar.orEmpty(), size, pixels = 384) }
+            if (agent == null) still()
+            else CharacterView(api, agent, info?.state?.takeIf { it == "working" || it == "needs" } ?: "listening", speaking,
+                true, Modifier.fillMaxSize(), still)
+        }) { small ->
         if (!small && !agent?.role.isNullOrBlank()) Chip(agent?.role.orEmpty(), Modifier.align(Alignment.TopStart).padding(6.dp).widthIn(max = 120.dp))
         if (!small && info != null) Column(Modifier.align(Alignment.TopEnd).padding(6.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             val left = listOfNotNull(info.tokens, info.plan?.let { "$it% left" }).joinToString(" · ")

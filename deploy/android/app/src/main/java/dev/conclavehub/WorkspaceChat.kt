@@ -800,7 +800,7 @@ internal fun WorkspaceScreen(api: Api, live: Live, screen: Screen.Space, nav: Na
             if (room != null && live0 != null && !roomChat) {
                 val root = messages.find { it.id == rootId } ?: replies.find { it.id == rootId }
                 ThreadLiveRoom(api, nav, live, room, live0, agents, channelLink(api, ws.id, channel) + "?m=" + enc(rootId),
-                    title = firstChatLine(root?.text.orEmpty()).ifBlank { ch.label }, me = account, compact = !desktop,
+                    title = firstChatLine(root?.text.orEmpty()).ifBlank { ch.label }, me = account, said = replies.lastOrNull(), compact = !desktop,
                     onThread = { roomChat = true }, onClose = {
                         if (live0.live) pipRoom = room
                         liveRoom = null

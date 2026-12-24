@@ -15,6 +15,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -191,10 +192,23 @@ private fun AgentDetailPage(api: Api, nav: Nav, workspaces: List<Workspace>, id:
     WorkResult(detail) { agent ->
         val name = agent.optString("name", id)
         WithWorkActions(nav) { state, run ->
+            val actions = @Composable {
+                Actions {
+                    WorkButton("Give a goal") { tab = "Overview" }
+                    WorkButton(if (state.busy) "Starting…" else "Start session", primary = true, enabled = !state.busy) {
+                        run { api.post("$base/sessions"); nav.push(Screen.Global(Destination.Sessions)) }
+                    }
+                }
+            }
+            BoxWithConstraints { val wide = maxWidth >= 560.dp; Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.semantics { contentDescription = "Change ${name}'s avatar and background" }
                     .clickable(role = Role.Button) { tab = "Appearance" }) {
-                    ChatAvatar(api, id, name, "agent", agent.optString("avatar"), 64.dp, Web.panel)
+                    val avatar = agent.optString("avatar")
+                    val still = @Composable { ChatAvatar(api, id, name, "agent", avatar, 64.dp, Web.panel) }
+                    if (!avatar.startsWith("character:")) still()
+                    else CharacterView(api, Agent(id, name, "", "", avatar = avatar), "listening", false, foreground,
+                        Modifier.size(64.dp).clip(Web.panel), still)
                     Text("✎", Modifier.align(Alignment.BottomEnd).background(Web.accent, androidx.compose.foundation.shape.CircleShape)
                         .border(2.dp, Web.surface, androidx.compose.foundation.shape.CircleShape).padding(horizontal = 5.dp)
                         .clearAndSetSemantics {}, color = Web.accentInk, style = MaterialTheme.typography.labelSmall)
@@ -213,13 +227,10 @@ private fun AgentDetailPage(api: Api, nav: Nav, workspaces: List<Workspace>, id:
                         }
                     }
                 }
-                Actions {
-                    WorkButton("Give a goal") { tab = "Overview" }
-                    WorkButton(if (state.busy) "Starting…" else "Start session", primary = true, enabled = !state.busy) {
-                        run { api.post("$base/sessions"); nav.push(Screen.Global(Destination.Sessions)) }
-                    }
-                }
+                if (wide) actions()
             }
+            if (!wide) actions()
+            } }
         }
         Meta("Give a goal to assign work, or start a session to work with the agent directly.")
         if (tab == "Appearance") QuietButton({ tab = "Overview" }) { Text("‹ Back to $name") }
