@@ -86,7 +86,7 @@ function rejectBearer(
 export const AUTH_COOKIE_NAME = 'conclavehub_session';
 
 /** State returned from registerAuthMiddleware for cleanup in server stop() */
-interface AuthState {
+export interface AuthState {
   authSessions: StaleExpirationMap<string, AuthSessionRecord> | null;
   authFailures: StaleExpirationMap<string, number> | null;
   qrAuthFailures: StaleExpirationMap<string, number> | null;

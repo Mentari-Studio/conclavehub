@@ -288,12 +288,8 @@ describe('trip observability through the REAL listener wiring (COD-118)', () => 
 
 describe('push template registration (COD-118)', () => {
   it('SessionRespawnBreakerTripped has a PUSH_EVENT_MAP entry (sendPushNotifications silently no-ops without one)', async () => {
-    const { WebServer } = await import('../src/web/server.js');
-    const map = (WebServer as unknown as Record<string, Record<string, { title: string; urgency: string }>>)[
-      'PUSH_EVENT_MAP'
-    ];
-    expect(map).toBeDefined();
-    const entry = map[SseEvent.SessionRespawnBreakerTripped];
+    const { PUSH_EVENT_MAP } = await import('../src/web/server/push-notifications.js');
+    const entry = PUSH_EVENT_MAP[SseEvent.SessionRespawnBreakerTripped];
     expect(entry).toBeDefined();
     expect(entry.urgency).toBe('critical');
     expect(entry.title.length).toBeGreaterThan(0);

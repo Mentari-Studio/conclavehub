@@ -728,11 +728,17 @@ describe('confirmImages', () => {
 describe('reads only on request (wiring guard)', () => {
   const read = (file: string) => readFileSync(join(__dirname, '..', file), 'utf-8');
 
+  /** `server.ts` and the parts of it in `server/`. */
+  const serverFiles = () => [
+    'src/web/server.ts',
+    ...readdirSync(join(__dirname, '../src/web/server')).map((f) => `src/web/server/${f}`),
+  ];
+
   it('the server never starts a sync itself: it only hands the reader to the routes', () => {
-    const server = read('src/web/server.ts');
-    const uses = [...server.matchAll(/this\.editHistorySync\b(\.\w+)?/g)].map((m) => m[1] ?? '');
+    const server = serverFiles().map(read).join('\n');
+    const uses = [...server.matchAll(/(?:this|server)\.editHistorySync\b(\.\w+)?/g)].map((m) => m[1] ?? '');
     expect(uses.sort()).toEqual(['', '.flushAll', '.remove', '.sweep']);
-    expect(server).toMatch(/registerEditHistoryRoutes\(this\.app, ctx, this\.editHistorySync\)/);
+    expect(server).toMatch(/registerEditHistoryRoutes\(server\.app, ctx, server\.editHistorySync\)/);
   });
 
   it('a remote session looks its transcript up with the stored conversation; a local one keeps the hook path', () => {
@@ -755,6 +761,8 @@ describe('reads only on request (wiring guard)', () => {
       'src/web/edit-history-sync.ts',
       'src/web/routes/edit-history-routes.ts',
       'src/web/server.ts',
+      'src/web/server/route-modules.ts',
+      'src/web/server/session-persistence.ts',
     ]);
     for (const file of [
       'src/web/edit-history-sync.ts',

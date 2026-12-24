@@ -33,18 +33,18 @@ describe('scheduled session layout registration', () => {
   });
 
   it('uses the shared registration helper in the scheduled loop before persistence and listeners', () => {
-    const source = readFileSync(new URL('../src/web/server.ts', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('../src/web/server/scheduled-runs.ts', import.meta.url), 'utf8');
     const loop = source.slice(
-      source.indexOf('private async runScheduledLoop'),
-      source.indexOf('private async stopScheduledRun')
+      source.indexOf('async function runScheduledLoop'),
+      source.indexOf('async function stopScheduledRun')
     );
 
-    expect(loop).toContain('await this.registerSessionWithLayout(session);');
-    expect(loop.indexOf('await this.registerSessionWithLayout(session);')).toBeLessThan(
-      loop.indexOf('this.store.incrementSessionsCreated();')
+    expect(loop).toContain('await server.registerSessionWithLayout(session);');
+    expect(loop.indexOf('await server.registerSessionWithLayout(session);')).toBeLessThan(
+      loop.indexOf('server.store.incrementSessionsCreated();')
     );
-    expect(loop.indexOf('await this.registerSessionWithLayout(session);')).toBeLessThan(
-      loop.indexOf('await this.setupSessionListeners(session);')
+    expect(loop.indexOf('await server.registerSessionWithLayout(session);')).toBeLessThan(
+      loop.indexOf('await server.setupSessionListeners(session);')
     );
   });
 });

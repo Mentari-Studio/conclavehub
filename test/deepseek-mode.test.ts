@@ -263,7 +263,7 @@ describe('DeepSeek status bridge', () => {
         .join('\n');
     expect(uncommented(rmm)).not.toMatch(/hooksAvailableForMode\(/);
 
-    const server = readFileSync(join(process.cwd(), 'src/web/server.ts'), 'utf-8');
+    const server = readFileSync(join(process.cwd(), 'src/web/server/session-listeners.ts'), 'utf-8');
     expect(server).toContain("if (!session || session.mode !== 'claude') return;");
   });
 

@@ -20,11 +20,11 @@
 
 | Area                 | Where                                                                | Notes                                                                                                         |
 | -------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Sessions             | `src/session.ts`, `src/tmux-manager.ts`                              | tmux only for non-claude CLIs; node-pty attaches                                                              |
+| Sessions             | `src/session.ts`, `src/session/`, `src/tmux-manager.ts`              | tmux only for non-claude CLIs; node-pty attaches                                                              |
 | CLI providers        | `src/config/cli-registry/`                                           | `CliEntry` per mode; no id-branching outside `stock.ts` (enforced by tests)                                   |
 | Session list         | `GET /api/sessions` (`src/web/routes/sessions/`)                     |                                                                                                               |
 | Terminal WS          | `GET /ws/sessions/:id/terminal?cid=` (`src/web/routes/ws-routes.ts`) | JSON frames, see below                                                                                        |
-| Events               | `GET /api/events` (`src/web/server.ts:1224`)                         | SSE; keepalive is named event `sse:heartbeat`                                                                 |
+| Events               | `GET /api/events` (`src/web/server/event-stream-routes.ts`)          | SSE; keepalive is named event `sse:heartbeat`                                                                 |
 | Auth                 | `src/web/middleware/auth.ts`                                         | HTTP Basic (`CONCLAVEHUB_USERNAME`/`CONCLAVEHUB_PASSWORD`) then cookie `conclavehub_session` (24h, in memory) |
 | Device tokens (ours) | `src/device-tokens.ts`, `routes/device-token-routes.ts`              | `Authorization: Bearer cmdt_…`, 30 d fixed, survives restart; see BRAINSTORM P1                               |
 | Host/Origin policy   | `src/web/network-auth-policy.ts`                                     | IP-literal Host always allowed; missing Origin allowed (native clients OK)                                    |

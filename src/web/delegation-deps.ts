@@ -78,15 +78,14 @@ export function internalAuthHeaders(): Record<string, string> {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export function createConclaveHubRuntime(
-  app: FastifyInstance,
-  ctx: Ctx
-): {
+export interface ConclaveHubRuntime {
   deps: DelegationDeps;
   monitor: UsageMonitor;
   checkChoice(c: CliChoice): Promise<ChoiceCheck>;
   checkTeam(ws: Workspace): Promise<void>;
-} {
+}
+
+export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): ConclaveHubRuntime {
   // Fastify refuses an empty body under a JSON content-type, so a bodyless call (DELETE) must not send one.
   const headers = (body?: unknown) =>
     body === undefined ? internalAuthHeaders() : { 'content-type': 'application/json', ...internalAuthHeaders() };

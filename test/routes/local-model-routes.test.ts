@@ -510,28 +510,28 @@ describe('GET /api/local-model', () => {
 
     it('is registered on the real server through the routes barrel', () => {
       const root = fileURLToPath(new URL('../../', import.meta.url));
-      const server = readFileSync(join(root, 'src/web/server.ts'), 'utf8');
+      const server = readFileSync(join(root, 'src/web/server/route-modules.ts'), 'utf8');
       const barrel = readFileSync(join(root, 'src/web/routes/index.ts'), 'utf8');
       expect(barrel).toContain("export { registerLocalModelRoutes } from './local-model-routes.js';");
       // The route context for the live sessions, and no third argument: the server runs the
       // real probe, catalogue, facts, recommend() and install service.
-      expect(server).toContain('registerLocalModelRoutes(this.app, ctx);');
+      expect(server).toContain('registerLocalModelRoutes(server.app, ctx);');
     });
 
     it('the server starts the install service at boot and stops it at shutdown, outside tests only', () => {
       const root = fileURLToPath(new URL('../../', import.meta.url));
-      const server = readFileSync(join(root, 'src/web/server.ts'), 'utf8');
-      const boot = server.indexOf('void getLocalModelService().boot();');
-      const shutdown = server.indexOf('void getLocalModelService().shutdown();');
+      const starting = readFileSync(join(root, 'src/web/server/server-start.ts'), 'utf8');
+      const stopping = readFileSync(join(root, 'src/web/server/server-stop.ts'), 'utf8');
+      const boot = starting.indexOf('void getLocalModelService().boot();');
+      const shutdown = stopping.indexOf('void getLocalModelService().shutdown();');
       expect(boot).toBeGreaterThan(-1);
       expect(shutdown).toBeGreaterThan(-1);
       // Each sits in a block that tests never enter: nothing of the runtime runs under vitest.
-      for (const at of [boot, shutdown]) {
-        const before = server.slice(0, at).trimEnd();
-        expect(before.endsWith('if (!this.testMode) {')).toBe(true);
+      for (const before of [starting.slice(0, boot), stopping.slice(0, shutdown)]) {
+        expect(before.trimEnd().endsWith('if (!server.testMode) {')).toBe(true);
       }
       // Shutdown stands beside the other supervised child's stop.
-      const deepseek = server.indexOf('void stopDeepSeekWeb();');
+      const deepseek = stopping.indexOf('void stopDeepSeekWeb();');
       expect(deepseek).toBeGreaterThan(-1);
       expect(shutdown).toBeGreaterThan(deepseek);
       expect(shutdown - deepseek).toBeLessThan(700);

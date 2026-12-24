@@ -30,6 +30,7 @@ Quick pointers:
 - **Styles are global first.** Use a class from `ui/components.css`, `styles/shared.css` or `styles/utilities.css` before you write a rule. No inline `style`, except for a value the script calculates (a bar's width, a menu's place).
 - **A stylesheet's place in `styles/index.css` matters:** a later file wins over an earlier one.
 - **Server files are split by part too:** `src/web/routes/session-routes.ts` and the other large route files only register the files in the folder next to them (`sessions/`, `files/`, `cases/`, `chat/`, `system/`). The same holds for `src/web/schemas/`, `src/hooks-config/`, `src/mcp/`, `src/tmux/`, `src/docker/` and `src/config/cli-registry/stock/` (one file per CLI).
+- **`WebServer` and `Session` are split by part as well:** `src/web/server.ts` and `src/session.ts` hold the state and short methods; the work is in `src/web/server/` and `src/session/`, as functions that take the server or session first. The `Host` type at the top of each file lists what that part uses. Put new logic in the part it belongs to, not in the class.
 - **Guards:** `npm run check:frontend-names` (a name that does not exist, an unused import), `npm run check:frontend-dead` (functions and styles nobody uses) and `npm run check:css-tokens` (raw colours) run before every push and in CI. `npx knip --config config/knip.json` does the same for the server code; mark something you keep for later with `@knipignore` and the reason.
 
 ## Community Edition & Design Rules

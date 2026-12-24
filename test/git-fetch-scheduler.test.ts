@@ -313,7 +313,7 @@ describe('who runs', () => {
   });
 
   it('is wired to the strict Docker reader the Fetch button uses', () => {
-    const server = readFileSync(resolve(import.meta.dirname, '../src/web/server.ts'), 'utf8');
+    const server = readFileSync(resolve(import.meta.dirname, '../src/web/server/session-schedulers.ts'), 'utf8');
     const block = server.slice(server.indexOf('new GitFetchScheduler('));
     // defaultDockerWorkspaces is the strict one: test/routes/git-status-routes.test.ts pins that it rejects.
     expect(block.slice(0, block.indexOf('});'))).toContain('dockerWorkspaces: defaultDockerWorkspaces,');

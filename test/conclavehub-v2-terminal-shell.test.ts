@@ -29,10 +29,10 @@ describe('Unified ConclaveHub UI & Standalone Terminal Shell', () => {
     expect(js).toContain('/terminal?full=1&lines=');
   });
 
-  it('wires /index.html redirect and /session/:id standalone shell in server.ts', () => {
-    const serverTs = readFileSync(resolve(root, 'src/web/server.ts'), 'utf-8');
-    expect(serverTs).not.toContain('indexHtmlTemplate');
-    expect(serverTs).toContain('sendTerminalShell');
-    expect(serverTs).toContain("join(__dirname, 'public', 'conclavehub', 'terminal.html')");
+  it('wires /index.html redirect and /session/:id standalone shell in the page shell', () => {
+    const pageShell = readFileSync(resolve(root, 'src/web/server/page-shell.ts'), 'utf-8');
+    expect(pageShell).not.toContain('indexHtmlTemplate');
+    expect(pageShell).toContain('sendTerminalShell');
+    expect(pageShell).toContain("join(PUBLIC_DIR, 'conclavehub', 'terminal.html')");
   });
 });

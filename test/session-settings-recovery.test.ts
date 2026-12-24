@@ -17,17 +17,18 @@ import { describe, expect, it } from 'vitest';
 import { Session } from '../src/session.js';
 
 const SRC = fileURLToPath(new URL('../src', import.meta.url));
-const server = readFileSync(join(SRC, 'web', 'server.ts'), 'utf-8');
+/** The restore steps live in one file, so the whole file is what `restoreMuxSessions()` does. */
+const restore = readFileSync(join(SRC, 'web', 'server', 'restore-sessions.ts'), 'utf-8');
+const persistence = readFileSync(join(SRC, 'web', 'server', 'session-persistence.ts'), 'utf-8');
 
-function functionBody(name: string): string {
-  const start = server.indexOf(`async ${name}(`);
+function functionBody(source: string, name: string): string {
+  const start = source.indexOf(`function ${name}(`);
   expect(start, `${name} not found`).toBeGreaterThan(-1);
-  const next = server.indexOf('\n  /**', start);
-  return server.slice(start, next === -1 ? undefined : next);
+  return source.slice(start, source.indexOf('\n}\n', start));
 }
 
 describe('restoreMuxSessions() hands back every persisted user setting', () => {
-  const body = functionBody('restoreMuxSessions');
+  const body = restore;
 
   it.each([
     ['name', /name:\s*sessionName/],
@@ -46,13 +47,17 @@ describe('restoreMuxSessions() hands back every persisted user setting', () => {
   });
 
   it('sets the image-watcher flag before the listeners read it', () => {
-    expect(body.indexOf('session.imageWatcherEnabled = savedState.imageWatcherEnabled')).toBeLessThan(
-      body.indexOf('await this.setupSessionListeners(session)')
+    expect(functionBody(restore, 'applySavedSettings')).toContain(
+      'session.imageWatcherEnabled = savedState.imageWatcherEnabled'
     );
+    const recover = functionBody(restore, 'recoverSession');
+    const apply = recover.indexOf('applySavedSettings(server, savedState, session)');
+    expect(apply).toBeGreaterThan(-1);
+    expect(recover.indexOf('await server.setupSessionListeners(session)')).toBeGreaterThan(apply);
   });
 
   it('restores everything the reboot-restore path restores', () => {
-    const reapply = functionBody('reapplyPersistedSessionState');
+    const reapply = functionBody(persistence, 'reapplyPersistedSessionState');
     // Each persisted setting that path re-applies must also be re-applied here.
     for (const call of ['setColor(', 'restorePin(', 'imageWatcherEnabled =', 'flickerFilterEnabled =']) {
       expect(reapply, `reapply lacks ${call}`).toContain(call);
@@ -63,7 +68,7 @@ describe('restoreMuxSessions() hands back every persisted user setting', () => {
   it('re-applies the fetch choice only when the case actually chose one', () => {
     // `undefined` is what "follows the app" means here, so a restore that called the setter unconditionally
     // would hand every case the app default as if it had picked it, and the half-choice rows would read wrong.
-    const reapply = functionBody('reapplyPersistedSessionState');
+    const reapply = functionBody(persistence, 'reapplyPersistedSessionState');
     expect(reapply).toMatch(
       /if \(saved\.gitFetchEnabled !== undefined \|\| saved\.gitFetchIntervalSeconds !== undefined\)[\s\S]{0,160}session\.setGitFetchSettings\(saved\.gitFetchEnabled, saved\.gitFetchIntervalSeconds\)/
     );

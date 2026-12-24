@@ -93,17 +93,15 @@ describe('every launch decides the opt-out and records it', () => {
   });
 
   it('the session hands its choice to the create AND the relaunch option bags', () => {
-    const session = src('session.ts');
-    const handoff = /keepWarm: this\._keepWarmEnabled,\n\s+spawnedByAgent: !!this\._parentSessionId,/;
-    expect(session.match(new RegExp(handoff, 'g'))).toHaveLength(2);
-    expect(methodSlice(session, 'private _buildRespawnPaneOptions(')).toMatch(handoff);
-    expect(methodSlice(session, 'async startInteractive(')).toMatch(handoff);
+    const handoff = /keepWarm: session\._keepWarmEnabled,\n\s+spawnedByAgent: !!session\._parentSessionId,/g;
+    expect(src('session/mux-attach.ts').match(handoff)).toHaveLength(1); // relaunch
+    expect(src('session/start-interactive.ts').match(handoff)).toHaveLength(1); // create
   });
 });
 
 describe('restart keeps the choice and the real-prompt clock', () => {
   it('both constructors that rebuild a session from state.json pass them', () => {
-    for (const file of ['web/server.ts', 'web/routes/reboot-restore-routes.ts']) {
+    for (const file of ['web/server/restore-sessions.ts', 'web/routes/reboot-restore-routes.ts']) {
       const source = src(file);
       expect(source, file).toMatch(/lastRealPromptAt: saved(State\?)?\.lastRealPromptAt,/);
       expect(source, file).toMatch(/keepWarmEnabled: saved(State\?)?\.keepWarmEnabled,/);
@@ -113,11 +111,11 @@ describe('restart keeps the choice and the real-prompt clock', () => {
 
 describe('the pane read behind the last two guards', () => {
   it('reads the usage-limit message off the same frame and counts only a reset still ahead', () => {
-    const port = src('web/server.ts');
+    const port = src('web/server/session-schedulers.ts');
     const at = port.indexOf('readPane: (view) => {');
     expect(at).toBeGreaterThan(-1);
     const body = port.slice(at, port.indexOf('publish: (id, status) => {', at));
-    expect(body).toContain('this.mux.capturePaneText?.(muxName, undefined, { styles: true })');
+    expect(body).toContain('server.mux.capturePaneText?.(muxName, undefined, { styles: true })');
     expect(body).toContain('const limit = detectUsageLimitPause(plainFrame(text));');
     expect(body).toContain('limitShown: limit !== null && limit.resetAt > Date.now(),');
     expect(body).toContain('composerEmpty: composerIsEmpty(text,');
@@ -126,9 +124,7 @@ describe('the pane read behind the last two guards', () => {
 
 describe('Read My Mind capture', () => {
   it('records a transcript prompt only through the filter that drops the nudge', () => {
-    expect(methodSlice(src('web/server.ts'), 'private async captureIntentPrompt(')).toContain(
-      'intentStore.recordPrompt('
-    );
+    expect(src('web/server/session-listeners.ts')).toContain('intentStore.recordPrompt(');
     const record = methodSlice(src('intent-store.ts'), 'recordPrompt(');
     expect(record.indexOf('if (!isCapturablePrompt(rawText)) return false;')).toBeGreaterThan(-1);
     expect(src('intent-store.ts')).toContain('if (text.trim() === KEEP_WARM_NUDGE) return false;');
@@ -170,6 +166,6 @@ describe('readKeepWarmSettings', () => {
     await writeFile(SETTINGS_PATH, '{"promptCacheKeepWarm": tr');
     await expect(readKeepWarmSettingsOrThrow()).rejects.toThrow();
     expect(await readKeepWarmSettings()).toEqual({ keepWarmDefault: false, maxHours: 2 });
-    expect(src('web/server.ts')).toContain('readSettings: readKeepWarmSettingsOrThrow,');
+    expect(src('web/server/session-schedulers.ts')).toContain('readSettings: readKeepWarmSettingsOrThrow,');
   });
 });

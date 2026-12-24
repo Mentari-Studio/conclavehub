@@ -21,7 +21,7 @@ event channel.
 ## Response envelope
 
 Every JSON response uses one uniform envelope, applied centrally by a
-`preSerialization` hook (`src/web/server.ts`) — handlers return bare data and the
+`preSerialization` hook (`src/web/server/core-plugins.ts`) — handlers return bare data and the
 hook wraps it:
 
 **Success** — HTTP `2xx`:

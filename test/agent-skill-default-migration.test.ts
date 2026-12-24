@@ -195,17 +195,17 @@ describe('placement', () => {
   });
 
   it('WebServer.start() runs it before its first settings read, the restore and listen, and drops the settings cache', () => {
-    const source = readFileSync(resolve(import.meta.dirname, '../src/web/server.ts'), 'utf8');
-    const start = source.slice(source.indexOf('  async start(): Promise<void> {'));
+    const read = (file: string) => readFileSync(resolve(import.meta.dirname, '../src/web', file), 'utf8');
+    const start = read('server/server-start.ts');
     const call = start.indexOf('await migrateAgentSkillDefault()');
     expect(call).toBeGreaterThan(0);
-    for (const later of [
-      'await this.getAgentInboxPersistEnabled()',
-      'await this.restoreMuxSessions()',
-      'await this.app.listen(',
-    ]) {
+    for (const later of ['await server.getAgentInboxPersistEnabled()', 'await server.restoreMuxSessions()']) {
       expect(start.indexOf(later), later).toBeGreaterThan(call);
     }
-    expect(start.slice(call, call + 200)).toContain('this._settingsCache = null;');
+    expect(start.slice(call, call + 200)).toContain('server._settingsCache = null;');
+    const server = read('server.ts');
+    const prepare = server.indexOf('await prepareBeforeListen(this);');
+    expect(prepare).toBeGreaterThan(0);
+    expect(server.indexOf('await this.app.listen(')).toBeGreaterThan(prepare);
   });
 });

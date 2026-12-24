@@ -143,3 +143,5 @@ export function createThreadTokenTracker(deps: {
     },
   };
 }
+
+export type ThreadTokenTracker = ReturnType<typeof createThreadTokenTracker>;

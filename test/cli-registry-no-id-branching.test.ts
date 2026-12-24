@@ -107,19 +107,20 @@ const ALLOWED_BRANCHES: Record<string, Allowance> = {
   "web/routes/sessions/quick-start-routes.ts::mode === 'deepseek'": allow(1, 'legacy <Mode>Config plumbing'),
   "web/routes/sessions/lifecycle-routes.ts::mode === 'jcode'": allow(1, 'legacy <Mode>Config plumbing'),
   "web/routes/sessions/quick-start-routes.ts::mode === 'jcode'": allow(1, 'legacy <Mode>Config plumbing'),
-  "web/server.ts::mode === 'opencode'": allow(1, 'legacy <Mode>Config plumbing (session recovery)'),
-  "web/server.ts::mode === 'codex'": allow(
-    2,
-    'legacy <Mode>Config plumbing (session recovery), and the agent launch over a custom endpoint skips Codex approvals'
+  "web/server/restore-sessions.ts::mode === 'opencode'": allow(1, 'legacy <Mode>Config plumbing (session recovery)'),
+  "web/server/restore-sessions.ts::mode === 'codex'": allow(1, 'legacy <Mode>Config plumbing (session recovery)'),
+  "web/server/agent-chat.ts::mode === 'codex'": allow(
+    1,
+    'the agent launch over a custom endpoint skips Codex approvals'
   ),
-  "web/server.ts::mode === 'gemini'": allow(1, 'legacy <Mode>Config plumbing (session recovery)'),
-  "web/server.ts::mode === 'antigravity'": allow(1, 'legacy <Mode>Config plumbing (session recovery)'),
-  "web/server.ts::mode === 'pi'": allow(1, 'legacy <Mode>Config plumbing (session recovery)'),
-  "web/server.ts::mode === 'grok'": allow(1, 'legacy <Mode>Config plumbing (session recovery)'),
-  "web/server.ts::mode === 'copilot'": allow(1, 'legacy <Mode>Config plumbing (session recovery)'),
-  "web/server.ts::mode === 'deepseek'": allow(1, 'legacy <Mode>Config plumbing (session recovery)'),
-  "web/server.ts::mode === 'omp'": allow(1, 'legacy <Mode>Config plumbing (session recovery)'),
-  "web/server.ts::mode === 'jcode'": allow(1, 'legacy <Mode>Config plumbing (session recovery)'),
+  "web/server/restore-sessions.ts::mode === 'gemini'": allow(1, 'legacy <Mode>Config plumbing (session recovery)'),
+  "web/server/restore-sessions.ts::mode === 'antigravity'": allow(1, 'legacy <Mode>Config plumbing (session recovery)'),
+  "web/server/restore-sessions.ts::mode === 'pi'": allow(1, 'legacy <Mode>Config plumbing (session recovery)'),
+  "web/server/restore-sessions.ts::mode === 'grok'": allow(1, 'legacy <Mode>Config plumbing (session recovery)'),
+  "web/server/restore-sessions.ts::mode === 'copilot'": allow(1, 'legacy <Mode>Config plumbing (session recovery)'),
+  "web/server/restore-sessions.ts::mode === 'deepseek'": allow(1, 'legacy <Mode>Config plumbing (session recovery)'),
+  "web/server/restore-sessions.ts::mode === 'omp'": allow(1, 'legacy <Mode>Config plumbing (session recovery)'),
+  "web/server/restore-sessions.ts::mode === 'jcode'": allow(1, 'legacy <Mode>Config plumbing (session recovery)'),
 
   // --- Claude's remote/docker command construction ---
   "tmux/remote-command.ts::mode === 'claude'": allow(
@@ -173,10 +174,13 @@ const ALLOWED_BRANCHES: Record<string, Allowance> = {
     1,
     'deliberately mode-not-capability; pinned by deepseek-mode.test.ts'
   ),
-  "web/server.ts::mode !== 'claude'": allow(
-    2,
-    "intent capture reads Claude's own transcript, and the recovered-workspace hook sweep " +
-      'writes .claude hooks — both are claude questions, not capability ones (see CLAUDE.md)'
+  "web/server/session-listeners.ts::mode !== 'claude'": allow(
+    1,
+    "intent capture reads Claude's own transcript: a claude question, not a capability one (see CLAUDE.md)"
+  ),
+  "web/server/restore-sessions.ts::mode !== 'claude'": allow(
+    1,
+    'the recovered-workspace hook sweep writes .claude hooks: a claude question, not a capability one (see CLAUDE.md)'
   ),
 
   // The TUI is a CLIENT of the server, and these two are about what it can offer for a row:

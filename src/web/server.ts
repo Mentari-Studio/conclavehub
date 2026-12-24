@@ -27,75 +27,36 @@
  * @module web/server
  */
 
-import {
-  channelAudience,
-  isPeopleDm,
-  peopleDmSpace,
-  workspaceAudience,
-  workspaceOfSpace,
-} from '../agents/chat-access.js';
-import { personOf } from './conclavehub-auth.js';
-import { createConclaveHubRuntime, internalAuthHeaders } from './delegation-deps.js';
-import { createMemberClient } from '../agents/member-client.js';
+import type { ConclaveHubRuntime } from './delegation-deps.js';
+import type { ThreadTokenTracker } from './thread-token-tracker.js';
 import Fastify, { FastifyInstance, FastifyReply } from 'fastify';
-import fastifyCompress from '@fastify/compress';
-import fastifyCookie from '@fastify/cookie';
-import fastifyStatic from '@fastify/static';
-import fastifyWebsocket from '@fastify/websocket';
-import fastifyMultipart from '@fastify/multipart';
-import { pasteImageDirInUseByOtherSession, startPasteImageGc, uploadDirs } from './paste-image-gc.js';
-import { CLEAN_EXIT_CLOSE_REASON, shouldCloseCleanlyExitedSession } from '../pane-exit-sweep.js';
-import { findLiveWorktree, type OutsideWorktreeOptions } from '../live-worktree.js';
-import { join, dirname, relative, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { existsSync, mkdirSync, readFileSync, chmodSync, statSync } from 'node:fs';
-import fs from 'node:fs/promises';
-import { execFile, execSync } from 'node:child_process';
-import { promisify } from 'node:util';
-import { hostname as getHostname, uptime as osUptime } from 'node:os';
-import { looksLikeHostReboot, newestPersistedActivity, planRebootRestore } from '../reboot-restore.js';
-import { rebootRestoreRegistry } from './reboot-restore-registry.js';
-import { dataPath, getDataDir, CONCLAVEHUB_INSTANCE } from '../config/instance.js';
+import { hostname as getHostname } from 'node:os';
+import { getDataDir } from '../config/instance.js';
 import { WebhookNotifier, readWebhookConfig } from '../webhook-notify.js';
-import { DiscordBridge, screenTail } from '../discord-bridge.js';
+import { DiscordBridge } from '../discord-bridge.js';
 import { MessagingGateway } from '../messaging-gateway.js';
 import { TelegramBridge } from '../telegram-bridge.js';
 import { SlackBridge } from '../slack-bridge.js';
 import { WhatsAppBridge } from '../whatsapp-bridge.js';
 import { MatrixBridge } from '../matrix-bridge.js';
-import { startHeartbeatScheduler, stopHeartbeatScheduler } from '../cron/heartbeat.js';
-import { emitLifecycleHook } from '../agents/lifecycle-hooks.js';
-import { sendEnterpriseAlert } from '../agents/enterprise-channels.js';
-import { closeAllBrowserSessions } from '../agents/browser-runner.js';
-import { runTaskEventPlugins } from '../agents/plugin-runtime.js';
-import { startPaBriefScheduler, stopPaBriefScheduler } from '../cron/pa-brief-scheduler.js';
-import { answerDecision, listDecisions } from '../agents/decision-gate.js';
-import { registerWorkspacePreviewRoutes } from './routes/workspace-preview-routes.js';
-import { isExternalCliTranscriptMode } from './response-viewer-transcript.js';
-import { stopHostSensors } from '../host-sensors.js';
-import type { WebhookUrgency } from '../types/push.js';
+import { stopHeartbeatScheduler } from '../cron/heartbeat.js';
 import { webviewFetch } from './webview-egress.js';
-import { randomAgentName } from '../agents/name-generator.js';
-import { readRemoteHosts, rehydrateRemoteHostFields } from '../remote-hosts.js';
 import type { RemoteWakeRegistry } from '../remote-wake.js';
-import { normalizeBasePath, stripBasePath, joinBasePath } from '../config/base-path.js';
+import { normalizeBasePath, stripBasePath } from '../config/base-path.js';
 import { GLYPH, palette } from '../cli-style.js';
 import { getHookSecret } from '../config/hook-secret.js';
 import { EventEmitter } from 'node:events';
-import { Session, cliTakesSessionModel, isExternalCliMode, type BackgroundTask } from '../session.js';
-import type { ClaudeMode, SessionAttachmentHistoryItem, SessionState, WorkflowRunInfo } from '../types.js';
+import { Session, type BackgroundTask } from '../session.js';
+import type { ClaudeMode, SessionState, WorkflowRunInfo } from '../types.js';
 import { RespawnController, RespawnConfig } from '../respawn-controller.js';
 import type { TerminalMultiplexer } from '../mux-interface.js';
 import { createMultiplexer } from '../mux-factory.js';
 import { getStore } from '../state-store.js';
 import { TabLayoutService, type SessionPlacementHint } from '../tab-layout-service.js';
 import type { TabLayout } from '../tab-layout.js';
-import { ownerLayoutKey } from '../tab-layout-persistence.js';
 import { readWebviews } from '../webview-store.js';
-import { extractCompletionPhrase } from '../ralph-config.js';
 import { fileStreamManager } from '../file-stream-manager.js';
 import {
-  subagentWatcher,
   type SubagentInfo,
   type SubagentToolCall,
   type SubagentProgress,
@@ -103,90 +64,50 @@ import {
   type SubagentToolResult,
 } from '../subagent-watcher.js';
 import { imageWatcher } from '../image-watcher.js';
-import { workflowRunWatcher, summarizeRun } from '../workflow-run-watcher.js';
-import { attachmentRegistry, buildFileThumbnailRoute, registerExternalAttachment } from '../attachment-registry.js';
-import { folderAllowedForUser, folderGrants } from '../folder-listing.js';
-import { isOutsideWorktreeRootRefused, loadAttachmentGuardConfig } from '../config/attachment-guard.js';
-import { getCli } from '../config/cli-registry/registry.js';
-import { readCustomModelHosts, resolveCustomModelContextLength } from '../custom-model-hosts.js';
-import { sensitiveLaunchRefusal } from '../agents/sensitive-data.js';
-import { freeChain, freeModeApplies, isFreeCloudChoice, isFreeTierAgent } from '../agents/free-mode.js';
-import {
-  applyCustomModelInjection,
-  customModelConfigDir,
-  removeConfigDir,
-  type AppliedCustomModel,
-} from '../custom-model-injection-apply.js';
+import { type AppliedCustomModel } from '../custom-model-injection-apply.js';
 import type { CustomModelBookkeeping } from '../types/session.js';
-import { registerGeneratedArtifactAttachment } from '../generated-artifact-attachments.js';
-import {
-  buildDetectedAttachmentHistoryItem,
-  buildExternalAttachmentHistoryItem,
-} from '../session-attachment-history.js';
 import { TranscriptWatcher } from '../transcript-watcher.js';
 import { TeamWatcher } from '../team-watcher.js';
 import { TunnelManager } from '../tunnel-manager.js';
-import { v4 as uuidv4 } from 'uuid';
-import { createRequire } from 'node:module';
 import { RunSummaryTracker } from '../run-summary.js';
 import { PlanOrchestrator } from '../plan-orchestrator.js';
 import { OrchestratorLoop } from '../orchestrator-loop.js';
 import { getLifecycleLog } from '../session-lifecycle-log.js';
-import { clampEnvOverridesForOwner } from '../session-env-clamp.js';
-import {
-  applyWorkspaceHooks,
-  pruneAgentSessionPreambles,
-  readGitFetchSettings,
-  readKeepWarmSettingsOrThrow,
-  readPlanUsageTelemetryEnabled,
-  removeAgentSessionPreamble,
-} from '../hooks-config.js';
 import { PushSubscriptionStore } from '../push-store.js';
-import webpush from 'web-push';
 import { SseStreamManager } from './sse-stream-manager.js';
-import { deriveTabLayoutSseHint } from './tab-layout-sse.js';
-import { deriveWebviewSseHint } from './webview-sse.js';
-import {
-  type SessionListenerRefs,
-  createSessionListeners,
-  attachSessionListeners,
-  detachSessionListeners,
-} from './session-listener-wiring.js';
-import { sessionWaits } from './session-wait-registry.js';
-import { intentStore } from '../intent-store.js';
-import { agentInbox } from './agent-inbox.js';
+import { type SessionListenerRefs, detachSessionListeners } from './session-listener-wiring.js';
 import { agentInboxPersistence } from './agent-inbox-persistence.js';
-import { AI_CHECK_MODEL } from '../config/ai-defaults.js';
-import { approvalInbox, type ApprovalItem } from './approval-inbox.js';
-import { SCREEN_BLOCKED_SOURCE } from './screen-blocked.js';
 import { PromptCacheKeepWarmService } from '../prompt-cache-keepwarm.js';
-import { fetchWorkspaceOnce } from '../git-fetch.js';
 import { GitFetchScheduler } from '../git-fetch-scheduler.js';
-import { probePathKind } from '../utils/bounded-path-probe.js';
-import { defaultDockerWorkspaces } from './routes/git-status-routes.js';
-import { guardSessionConfigDirHome } from './routes/session-routes.js';
-import { composerIsEmpty, plainFrame } from '../session-submit-verifier.js';
-import { detectUsageLimitPause } from '../usage-limit-patterns.js';
 import { EditHistorySync, remoteTranscriptIds } from './edit-history-sync.js';
 import { EditHistoryStore } from '../edit-history-store.js';
 import { probeLocalPaths, readClaudeEditSources, resolveClaudeTranscript } from '../edit-history-local-source.js';
 import { remoteLocateClaudeTranscript, remoteProbePaths, remoteReadClaudeEditSources } from '../remote-files.js';
 import { remoteTmuxLocation } from '../tmux-manager.js';
-import { stopDeepSeekWeb } from '../deepseek-web-server.js';
-import { getLocalModelService } from '../local-model/install-job.js';
 import {
   wireRespawnListeners,
   setupTimedRespawn,
   restoreRespawnController,
   saveRespawnConfig,
-  type RespawnWiringDeps,
 } from './respawn-event-wiring.js';
 
-import { reconcileUpdateOnBoot } from './self-update.js';
+import {
+  getErrorMessage,
+  type PersistedRespawnConfig,
+  type NiceConfig,
+  type ImageDetectedEvent,
+  type AttachmentDetectedEvent,
+} from '../types.js';
+import { CleanupManager, KeyedDebouncer, StaleExpirationMap } from '../utils/index.js';
+import type { EventLoopMonitorHandle } from '../utils/index.js';
+import { MAX_ROUTE_PARAM_LENGTH } from './route-helpers.js';
+import type { ScheduledRun } from './ports/index.js';
+import { isMultiUserMode } from '../config/multiuser.js';
+import { isExplicitlyEnabled, isLoopbackBindHost, buildHostPolicy, type HostPolicy } from './network-auth-policy.js';
+import { registerCronRoutes, registerWsRoutes, registerVoiceRoutes } from './routes/index.js';
+import { CronService } from '../cron/cron-service.js';
 
 // Load version from package.json
-const require = createRequire(import.meta.url);
-const { version: APP_VERSION } = require('../../package.json');
 
 /**
  * `/api/v1/*` is the versioned public alias of the (unversioned) `/api/*` routes.
@@ -197,178 +118,6 @@ function rewriteApiV1Url(url: string): string {
   if (url === '/api/v1') return '/api';
   if (url.startsWith('/api/v1/')) return '/api/' + url.slice('/api/v1/'.length);
   return url;
-}
-import {
-  getErrorMessage,
-  httpStatusForErrorCode,
-  createErrorResponse,
-  ApiErrorCode,
-  type PersistedRespawnConfig,
-  type NiceConfig,
-  type ImageDetectedEvent,
-  type AttachmentDetectedEvent,
-  DEFAULT_NICE_CONFIG,
-} from '../types.js';
-import {
-  CleanupManager,
-  KeyedDebouncer,
-  StaleExpirationMap,
-  startEventLoopMonitor,
-  isSafePushEndpoint,
-} from '../utils/index.js';
-import type { EventLoopMonitorHandle } from '../utils/index.js';
-import { MAX_CONCURRENT_SESSIONS, MAX_SSE_CLIENTS } from '../config/map-limits.js';
-import { MAX_PASTE_IMAGE_BYTES } from '../config/buffer-limits.js';
-import { resolveTerminalHistoryConfig } from '../config/terminal-history.js';
-import { SseEvent } from './sse-events.js';
-import { getAuthUser, MAX_ROUTE_PARAM_LENGTH, requireAdmin } from './route-helpers.js';
-import { mutateSettingsFile } from './settings-writer.js';
-import { migrateAgentSkillDefault } from './agent-skill-default-migration.js';
-import { sealStoredHostKeys } from '../custom-model-hosts-writer.js';
-import {
-  getLatestPlanUsage,
-  getObservedPlanUsageReadings,
-  setLatestCodexPlanUsage,
-  setLatestCopilotPlanUsage,
-} from './plan-usage-latest.js';
-import { telemetrySignature } from '../usage-telemetry.js';
-import { readCodexPlanUsage, resolveCodexBinaryPath } from '../utils/codex-cli-resolver.js';
-import { isCopilotAvailable } from '../utils/copilot-cli-resolver.js';
-import {
-  readCopilotPlanUsage,
-  readCopilotPlanUsageIfEnabled,
-  resolveCopilotToken,
-} from '../utils/copilot-plan-usage.js';
-import type { ScheduledRun } from './ports/index.js';
-import {
-  registerAuthMiddleware,
-  setSessionLookup,
-  registerSecurityHeaders,
-  registerHostGuard,
-  isLostWebviewRootFrame,
-  sendLostWebviewFramePage,
-  AUTH_COOKIE_NAME,
-  characterPreviewAuthorization,
-} from './middleware/auth.js';
-import { registerPayloadCrypto } from './middleware/payload-crypto.js';
-import { isMultiUserMode } from '../config/multiuser.js';
-import { bootstrapInitialAdmin, findUser, resolveClaudeModeForUsername } from '../user-store.js';
-import { claimAdmin, needsAdmin, prepareFirstRun } from './conclavehub-setup.js';
-import {
-  CHARACTER_BODY_LIMIT,
-  CharacterAsset,
-  deleteUserCharacter,
-  getUserCharacter,
-  getUserCharacterImage,
-  saveUserCharacter,
-} from '../agents/character-store.js';
-import {
-  AvatarChoiceSchema,
-  getProfile,
-  isSetupDone,
-  markSetupDone,
-  ProfileSchema,
-  saveProfile,
-} from './conclavehub-profile.js';
-import { renderAvatar } from '../agents/avatar.js';
-import { ConclaveHubSetupAdminSchema } from './schemas.js';
-import { installRouteErrorHandler } from './route-error-handler.js';
-import { installEmptyApiPostParser } from './request-body-parser.js';
-import { isExplicitlyEnabled, isLoopbackBindHost, buildHostPolicy, type HostPolicy } from './network-auth-policy.js';
-import {
-  registerPushRoutes,
-  registerTeamRoutes,
-  registerMuxRoutes,
-  registerFileRoutes,
-  registerHtmlViewRoutes,
-  registerScheduledRoutes,
-  registerHookEventRoutes,
-  registerApprovalRoutes,
-  registerInboxRoutes,
-  registerRebootRestoreRoutes,
-  registerReadMyMindRoutes,
-  registerGitStatusRoutes,
-  registerEditHistoryRoutes,
-  registerStatusTelemetryRoutes,
-  registerSystemRoutes,
-  registerCaseRoutes,
-  registerWorktreeRoutes,
-  registerSessionRoutes,
-  registerAgentSessionRoutes,
-  registerRespawnRoutes,
-  registerRalphRoutes,
-  registerPlanRoutes,
-  registerClipboardRoutes,
-  registerSearchRoutes,
-  registerOrchestratorRoutes,
-  registerCronRoutes,
-  registerMeRoutes,
-  registerSsoRoutes,
-  registerDeviceTokenRoutes,
-  registerAgentRoutes,
-  registerAgentKnowledgeRoutes,
-  registerAgentOrgRoutes,
-  registerTraceRoutes,
-  registerHostRoutes,
-  registerAgentSkillRoutes,
-  registerAdminRoutes,
-  registerWsRoutes,
-  registerVoiceRoutes,
-  registerWebviewRoutes,
-  registerTabLayoutRoutes,
-  registerMcpSyncRoutes,
-  registerConfigBackupRoutes,
-  runConfigBackup,
-  registerWebhookRoutes,
-  registerDiscordRoutes,
-  registerDoctorRoutes,
-  registerSecurityRoutes,
-  registerCustomModelRoutes,
-  refreshAllCustomModelHosts,
-  readCustomModelEndpointsEnabled,
-  closeAllLlamaSwapLogTails,
-  detectCustomModelSwapDisplacements,
-  pruneIdleLlamaSwapLogTails,
-  tryWebviewRefererFallback,
-  registerCliRegistryRoutes,
-  registerLocalModelRoutes,
-  registerAndroidOtaRoutes,
-  registerChatRoutes,
-  registerMcpHttpRoutes,
-  registerBrowserRoutes,
-  registerWorkspaceEditorRoutes,
-  registerCharacterPreviewRoutes,
-  registerLiveRoomRoutes,
-  registerMessagingRoutes,
-  registerSupportRoutes,
-} from './routes/index.js';
-import { escapedWebviewAssetPath, isLostWebviewFrameNavigation } from './webview-proxy.js';
-import { CronService } from '../cron/cron-service.js';
-import { caseSessionSettled } from '../case-rename.js';
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-
-// Bounded, predictable shape for SSE client identifiers: alphanumerics, `_`, `-`.
-// Length range covers crypto.randomUUID() (36 chars) plus any short stable IDs,
-// while capping growth of `sseClientsById` and blocking pathological inputs.
-const SSE_CLIENT_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
-const CODEX_USAGE_POLL_INTERVAL_MS = 5 * 60_000;
-// Copilot's quota is read over the network from GitHub, and a monthly figure moves slowly.
-const COPILOT_USAGE_POLL_INTERVAL_MS = 10 * 60_000;
-
-// Config backups: one cheap read-and-hash of a handful of small files; a snapshot is written only when
-// their content changed since the latest one, so this is one entry per real change, not per tick.
-const CONFIG_BACKUP_INTERVAL_MS = 5 * 60_000;
-const CUSTOM_MODEL_REDISCOVER_INTERVAL_MS = 5 * 60_000;
-// Much shorter than the model-LIST refresh above on purpose: this catches an actual
-// eviction (a session's model no longer loaded, silently swapped out by another
-// session's use), which the user wants to know about promptly, not once every 5
-// minutes. Cheap either way — one /running GET per distinct endpoint with at least
-// one live custom-model session, not per session.
-const CUSTOM_MODEL_SWAP_CHECK_INTERVAL_MS = 20_000;
-
-function escapeHtmlText(value: string): string {
-  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 }
 
 /**
@@ -385,126 +134,124 @@ export function escapeScriptJson(json: string): string {
   return json.replace(/</g, '\\u003c');
 }
 
-import {
-  SESSIONS_LIST_CACHE_TTL,
-  SCHEDULED_CLEANUP_INTERVAL,
-  SCHEDULED_RUN_MAX_AGE,
-  SSE_HEARTBEAT_INTERVAL,
-  SESSION_LIMIT_WAIT_MS,
-  ITERATION_PAUSE_MS,
-  STATS_COLLECTION_INTERVAL_MS,
-  INACTIVITY_TIMEOUT_MS,
-  CRON_TICK_INTERVAL,
-  GIT_FETCH_TICK_INTERVAL_MS,
-} from '../config/server-timing.js';
-import { agentForSession, updateAgentSession } from '../agents/agent-store.js';
-import { pruneSnapshots, removeSnapshot } from '../agents/snapshot.js';
-import { forgetAgentSession } from '../agents/review.js';
 import { RelayTunnelClient } from '../host/relay-tunnel.js';
-import { sendMobilePushRelay } from '../push-relay.js';
 import { onSkillLearned } from '../agents/skill-store.js';
-import { isEstopActive } from '../agents/estop.js';
-import { stripAnsi as stripAnsiText } from '../utils/index.js';
-import { startCuratorScheduler, stopCuratorScheduler } from '../agents/learning.js';
-import { createChatService, type ChatService } from './chat-service.js';
-import { readDaemonConfig, recordDaemonRun } from '../agents/daemon-settings.js';
-import { answerApprovalItem } from './routes/approval-routes.js';
-import { readingsFromPlanUsage } from '../agents/usage-monitor.js';
-import { listTasks as listAgentTasks, taskForWorker, type TaskOrigin } from '../agents/task-store.js';
-import { repositoryOfCase } from '../agents/final-gate.js';
-import { delegate, nudgeIdleWorker, tick as tickDelegation } from '../agents/delegation.js';
-import { threadTokens, THREAD_TOKEN_LIMIT } from '../agents/thread-tokens.js';
-import { createThreadTokenTracker } from './thread-token-tracker.js';
-import { canWatchLiveRoom, loadLiveRoom, parseLiveRoomId } from './live-room.js';
-import { createLiveRoomActivity } from './live-room-activity.js';
-import { isActivityFormat, resolveActivitySource } from './live-room-activity-readers.js';
-import { getWorkspace, listWorkspaces, workspaceForCase } from '../agents/workspace-store.js';
-import { peopleDmFiles, sweepOrphanChatFiles } from '../agents/chat-files.js';
-import { resolveCasePath } from './routes/case-routes.js';
-import { refreshCliMcpAllow, repairCliMcp } from '../agents/cli-mcp.js';
-import { enabledCliIds } from '../config/cli-registry/index.js';
-import { limitPreviewControlPayload } from './routes/character-preview-routes.js';
-import { createCharacterPreview } from './character-preview.js';
-import { launchCharacterPreview } from './character-preview-renderer.js';
-import { getAgent } from '../agents/agent-store.js';
-import { createSupportService, findRepoRoot, spawnRestartHelper } from '../agents/support.js';
-import { deliverSnapshotIfNeeded } from '../agents/agent-launch.js';
-import { appendMessage } from '../agents/chat-store.js';
-import { agentEffortPayload, agentLaunchPayload } from './routes/agent-routes.js';
-import { recordFlightEvent } from '../agents/flight-recorder.js';
+import { stopCuratorScheduler } from '../agents/learning.js';
+import { type ChatService } from './chat-service.js';
+import { type TaskOrigin } from '../agents/task-store.js';
+import { getOrCreateSelfSignedCert } from './server/self-signed-cert.js';
+import {
+  getDefaultClaudeMdPath,
+  readSettings,
+  getGlobalNiceConfig,
+  getClaudeModeConfig,
+  getTerminalHistoryConfig,
+  getAgentSkillEnabled,
+  getAgentInboxPersistEnabled,
+  getWorkspaceHooksEnabled,
+  getClaudeVoiceEnabled,
+  getVoiceSttConfig,
+  getReadMyMindModel,
+  getModelConfig,
+  isSubagentTrackingEnabled,
+  isWorkflowAgentTrackingEnabled,
+  isImageWatcherEnabled,
+  isTunnelEnabled,
+} from './server/settings-readers.js';
+import { sendPushNotifications } from './server/push-notifications.js';
+import {
+  setupSubagentWatcherListeners,
+  cleanupSubagentWatcherListeners,
+  setupWorkflowRunWatcherListeners,
+  cleanupWorkflowRunWatcherListeners,
+  setupImageWatcherListeners,
+  cleanupImageWatcherListeners,
+  setupTeamWatcherListeners,
+  cleanupTeamWatcherListeners,
+} from './server/watcher-listeners.js';
+import {
+  startScheduledRun,
+  runScheduledLoop,
+  stopScheduledRun,
+  cleanupScheduledRuns,
+} from './server/scheduled-runs.js';
+import {
+  recordPeriodicTokenUsage,
+  refreshCodexPlanUsage,
+  refreshCopilotPlanUsage,
+} from './server/plan-usage-polling.js';
+import {
+  getSessionStateWithRespawn,
+  getLightSessionsState,
+  getLightState,
+  broadcast,
+  bridgeSessionEvent,
+  deriveSseHint,
+} from './server/light-state.js';
+import { registerCorePlugins, registerErrorHandlers } from './server/core-plugins.js';
+import {
+  registerShellPages,
+  registerStaticFiles,
+  sendConclaveHubShell,
+  sendTerminalShell,
+  cacheBustAssets,
+} from './server/page-shell.js';
+import { registerProfileRoutes } from './server/profile-routes.js';
+import { registerEventStream, registerCrashDiagnostics } from './server/event-stream-routes.js';
+import { registerSessionAndCaseRoutes, registerIntegrationRoutes } from './server/route-modules.js';
+import { registerAgentTeam, activitySource, type InjectJson } from './server/agent-team-routes.js';
+import { createChat, startChatTimers } from './server/agent-chat.js';
+import {
+  persistSessionState,
+  rebuildCustomModelEnv,
+  restoreCustomModel,
+  persistSessionStateNow,
+  reapplyPersistedSessionState,
+  forgetEditHistory,
+  cleanupStaleSessions,
+} from './server/session-persistence.js';
+import {
+  registerSessionWithLayout,
+  setupSessionListeners,
+  registerAttachment,
+  buildRespawnWiringDeps,
+  startTranscriptWatcher,
+  captureIntentPrompt,
+  stopTranscriptWatcher,
+} from './server/session-listeners.js';
+import { cleanupSession, doCleanupSession, discardPartiallyBuiltSession } from './server/session-cleanup.js';
+import { applyPaneExits } from './server/pane-exits.js';
+import {
+  restoreMuxSessions,
+  finalizeRestoredState,
+  ensureHooksForRecoveredWorkspaces,
+  noteRemoteReconnect,
+} from './server/restore-sessions.js';
+import {
+  startSchedulersAndFirstRun,
+  prepareBeforeListen,
+  startPeriodicWork,
+  startWatchers,
+  startDockerBridgeHooksListener,
+} from './server/server-start.js';
+import { stopBackgroundWork, stopWatchers, disposeAuthState } from './server/server-stop.js';
+import { createKeepWarmService, createGitFetchScheduler } from './server/session-schedulers.js';
+import {
+  createDiscordBridge,
+  createTelegramBridge,
+  createSlackBridge,
+  createWhatsAppBridge,
+  createMatrixBridge,
+} from './server/messaging-bridges.js';
+import { wireMuxAndApprovalEvents, wireTunnelEvents } from './server/event-wiring.js';
 
-/**
- * Get or generate a self-signed TLS certificate for HTTPS.
- * Certs are stored in ~/.conclavehub/certs/ and reused across restarts.
- */
-function getOrCreateSelfSignedCert(): { key: string; cert: string } {
-  const certsDir = dataPath('certs');
-  const keyPath = join(certsDir, 'server.key');
-  const certPath = join(certsDir, 'server.crt');
-
-  if (existsSync(keyPath) && existsSync(certPath)) {
-    return {
-      key: readFileSync(keyPath, 'utf-8'),
-      cert: readFileSync(certPath, 'utf-8'),
-    };
-  }
-
-  mkdirSync(certsDir, { recursive: true, mode: 0o700 });
-
-  // Generate self-signed cert valid for 365 days, covering localhost and common LAN access patterns
-  execSync(
-    `openssl req -x509 -newkey rsa:2048 -nodes ` +
-      `-keyout "${keyPath}" -out "${certPath}" ` +
-      `-days 365 -subj "/CN=conclavehub" ` +
-      `-addext "subjectAltName=DNS:localhost,IP:127.0.0.1,IP:0.0.0.0"`,
-    { stdio: 'pipe' }
-  );
-
-  // Restrict private key to owner-only (prevent other local users from reading it)
-  chmodSync(keyPath, 0o600);
-
-  return {
-    key: readFileSync(keyPath, 'utf-8'),
-    cert: readFileSync(certPath, 'utf-8'),
-  };
-}
-
-/**
- * One warn per escaped path per few minutes.
- *
- * A page whose boot module 404s retries in a loop, so an undeduped warn would
- * bury the log it is meant to explain. Capped so a page emitting unbounded
- * unique paths cannot grow the map without limit.
- */
-const escapedWebviewWarnedAt = new Map<string, number>();
-const ESCAPED_WEBVIEW_WARN_TTL_MS = 5 * 60_000;
-
-/**
- * Name a root-absolute request that escaped a web tab's proxy prefix.
- *
- * Nothing is retried or rewritten here — the request genuinely has no capability
- * to relay to. This exists because that failure is otherwise silent: the tab
- * shows a blank page or a spinner that never resolves, and the log says nothing.
- *
- * @param path - request path already judged as that shape.
- */
-function warnEscapedWebviewAsset(path: string): void {
-  const now = Date.now();
-  const last = escapedWebviewWarnedAt.get(path);
-  if (last !== undefined && now - last < ESCAPED_WEBVIEW_WARN_TTL_MS) return;
-  if (escapedWebviewWarnedAt.size >= 200) escapedWebviewWarnedAt.clear();
-  escapedWebviewWarnedAt.set(path, now);
-  console.warn(
-    `[Webview] ${path} escaped the proxy: a web tab asked for a root-absolute URL that no ConclaveHub route serves. ` +
-      `Its URL is masked, so the Referer cannot identify the dashboard. Usual cause: a URL built at runtime ` +
-      `(dynamic import(), worker, service worker) or an import inside an external script. The tab will look blank or stuck.`
-  );
-}
+/** What the route modules get: the ports in `ports/`, filled in by `createRouteContext()`. */
+export type RouteContext = ReturnType<WebServer['createRouteContext']>;
 
 export class WebServer extends EventEmitter {
-  private app: FastifyInstance;
-  private sessions: Map<string, Session> = new Map();
-  private chatService: ChatService | null = null;
+  app: FastifyInstance;
+  sessions: Map<string, Session> = new Map();
+  chatService: ChatService | null = null;
   /**
    * The edit history panel's reader (edit-history-sync.ts). Reads only when the panel asks.
    * A local session's main transcript is the one the transcript watcher follows (hook-reported
@@ -513,7 +260,7 @@ export class WebServer extends EventEmitter {
    * the pane's claude writes, else the stored conversation's (`remoteTranscriptIds`), and is
    * never woken for it (remote-files.ts).
    */
-  private readonly editHistorySync = new EditHistorySync({
+  readonly editHistorySync = new EditHistorySync({
     transcriptPath: (session, storedTranscriptId) =>
       session.remote
         ? remoteLocateClaudeTranscript(
@@ -535,92 +282,19 @@ export class WebServer extends EventEmitter {
     deleteStore: (sessionId) => EditHistoryStore.delete(sessionId),
     sweepStores: (keep) => EditHistoryStore.sweep(keep),
   });
-  private respawnControllers: Map<string, RespawnController> = new Map();
-  private respawnTimers: Map<string, { timer: NodeJS.Timeout; endAt: number; startedAt: number }> = new Map();
-  private runSummaryTrackers: Map<string, RunSummaryTracker> = new Map();
-  private transcriptWatchers: Map<string, TranscriptWatcher> = new Map();
+  respawnControllers: Map<string, RespawnController> = new Map();
+  respawnTimers: Map<string, { timer: NodeJS.Timeout; endAt: number; startedAt: number }> = new Map();
+  runSummaryTrackers: Map<string, RunSummaryTracker> = new Map();
+  transcriptWatchers: Map<string, TranscriptWatcher> = new Map();
   // Store session listener references for explicit cleanup (prevents memory leaks)
-  private sessionListenerRefs: Map<string, SessionListenerRefs> = new Map();
-  private scheduledRuns: Map<string, ScheduledRun> = new Map();
+  sessionListenerRefs: Map<string, SessionListenerRefs> = new Map();
+  scheduledRuns: Map<string, ScheduledRun> = new Map();
   /** De-dupe state for the swap-displacement sweep — see detectCustomModelSwapDisplacements. */
-  private _customModelDisplacedNotified: Set<string> = new Set();
+  _customModelDisplacedNotified: Set<string> = new Set();
   /** Cron service (assigned in setupRoutes). */
-  private cronService!: CronService;
-  // Prompt-cache keep-warm (prompt-cache-keepwarm.ts): the rulebook and timers live in the
-  // service; the server only lends it the facts a decision needs. A field initializer, not a
-  // setupRoutes() step: cleanup and listener wiring reach it on servers that never set up routes
-  // (the pane-exit and discard tests build a bare WebServer), and every port reads `this.*` lazily.
-  private readonly keepWarmService = new PromptCacheKeepWarmService({
-    getSession: (id) => this.sessions.get(id),
-    sessionIds: () => this.sessions.keys(),
-    readSettings: readKeepWarmSettingsOrThrow,
-    isAutomationActive: (id) => {
-      const session = this.sessions.get(id);
-      if (!session) return true;
-      return (
-        (this.respawnControllers.get(id)?.isRunning ?? false) ||
-        session.ralphTracker.loopState.active ||
-        session.currentTaskId !== null ||
-        sessionWaits.signalWaiterCount(id) > 0
-      );
-    },
-    hasPendingApproval: (id) =>
-      approvalInbox.listPending().some((item) => item.sessionId === id && item.kind !== 'idle'),
-    readPane: (view) => {
-      const session = view as Session;
-      const muxName = session.muxName;
-      // `capture-pane -p -e`: the visible frame with its styles, which is how `composerIsEmpty()`
-      // tells Claude Code's faint prompt suggestion from a typed draft.
-      const text = muxName ? (this.mux.capturePaneText?.(muxName, undefined, { styles: true }) ?? null) : null;
-      if (!text) return { composerEmpty: null, limitShown: false };
-      const limit = detectUsageLimitPause(plainFrame(text));
-      return {
-        composerEmpty: composerIsEmpty(text, getCli(session.mode)?.capabilities.workDetect?.promptGlyph ?? '') ?? null,
-        limitShown: limit !== null && limit.resetAt > Date.now(),
-      };
-    },
-    publish: (id, status) => {
-      const session = this.sessions.get(id);
-      if (!session?.setKeepWarmStatus(status)) return;
-      this.broadcast(SseEvent.SessionKeepWarm, { sessionId: id, ...status });
-      // Change-only, so one line per transition names whichever guard holds it now.
-      if (status.state !== 'off' || status.reason !== 'off') {
-        console.log(`[KeepWarm] ${id.slice(0, 8)}: ${status.state}${status.reason ? ` (${status.reason})` : ''}`);
-      }
-    },
-    log: (message) => console.log(message),
-  });
-  // Git fetch on an interval (git-fetch-scheduler.ts): the due-tracking lives in the service; the server
-  // lends it the facts a decision needs and stores what it reports on the session. A field initializer for
-  // the same reason as the keep-warm one above, and the scheduler reads the app setting FRESH on every tick:
-  // that is what makes a live toggle take effect on the next tick, and what makes turning it off actually
-  // stop the fetching. Default OFF, so an install that never enabled it spawns nothing at all.
-  private readonly gitFetchScheduler = new GitFetchScheduler({
-    sessionIds: () => this.sessions.keys(),
-    getSession: (id) => this.sessions.get(id),
-    readSettings: readGitFetchSettings,
-    // The same Docker list the panel's Fetch button uses: the rule has to be one rule. It rejects on a list
-    // that cannot be read, and the tick then fetches nothing (fail closed).
-    dockerWorkspaces: defaultDockerWorkspaces,
-    // Bounded probe, DEFAULT options (rule #516): a tick is a bulk scan, so it keeps the stall cap and must
-    // never be handed `pastCap`. A folder on a mount that stopped answering is skipped, not fetched.
-    probePath: (path) => probePathKind(path),
-    // Through the join, so the tick and the panel's Fetch button are the same run: a click on a folder the
-    // tick is already fetching joins it rather than starting a second `git fetch` in the same clone, and the
-    // run that gets published is the one that ran, with its own trigger.
-    fetch: (cwd, opts, trigger) => fetchWorkspaceOnce(cwd, opts, trigger),
-    publish: (id, status) => {
-      const session = this.sessions.get(id);
-      if (!session?.setGitFetchStatus(status)) return;
-      // No new SSE event: the status rides the session state the page already listens for, and the Git
-      // panel polls on its own clock. It is written to disk with the rest of the record, but the restore
-      // copies only the fields its own config lists and this is not one of them (src/types/session.ts), so
-      // what a run found is the panel's truth for the life of the session, not across a restart.
-      this.persistSessionState(session);
-      this.broadcast(SseEvent.SessionUpdated, this.getSessionStateWithRespawn(session));
-    },
-    log: (message) => console.log(message),
-  });
+  cronService!: CronService;
+  readonly keepWarmService: PromptCacheKeepWarmService = createKeepWarmService(this);
+  readonly gitFetchScheduler: GitFetchScheduler = createGitFetchScheduler(this);
   /**
    * Wake-on-LAN registry, returned by `registerSessionRoutes`. Held for its LIFETIME
    * only — `drop()` on session cleanup, `stop()` on shutdown. Waking from here would
@@ -628,11 +302,11 @@ export class WebServer extends EventEmitter {
    * the wiring guard in `test/remote-wake.test.ts` pins that this file calls nothing
    * but `drop`/`stop` on it.
    */
-  private remoteWake: RemoteWakeRegistry | null = null;
-  private sse: SseStreamManager;
-  private store = getStore();
-  private tabLayouts!: TabLayoutService;
-  private port: number;
+  remoteWake: RemoteWakeRegistry | null = null;
+  sse: SseStreamManager;
+  store = getStore();
+  tabLayouts!: TabLayoutService;
+  port: number;
 
   /**
    * The port the server is actually listening on once `start()` has resolved — the
@@ -641,36 +315,35 @@ export class WebServer extends EventEmitter {
   get boundPort(): number {
     return this.port;
   }
-  private host: string;
-  private https: boolean;
+  host: string;
+  https: boolean;
   /** Reverse-proxy sub-path prefix (normalized: '' for root, or '/foo'). */
-  private basePath: string;
-  private testMode: boolean;
-  private mux: TerminalMultiplexer;
+  basePath: string;
+  testMode: boolean;
+  mux: TerminalMultiplexer;
   // Centralized cleanup for standalone timers (intervals + resettable timeouts)
-  private cleanup = new CleanupManager();
+  cleanup = new CleanupManager();
   // Cached light state for SSE init (avoids rebuilding on every reconnect)
-  private cachedLightState: { data: Record<string, unknown>; timestamp: number } | null = null;
-  private static readonly LIGHT_STATE_CACHE_TTL_MS = 1000;
+  cachedLightState: { data: Record<string, unknown>; timestamp: number } | null = null;
   // Cached sessions list for getLightSessionsState() (avoids re-serializing all sessions on every call)
-  private cachedSessionsList: { data: unknown[]; timestamp: number } | null = null;
-  private chatIdleListener?: (sessionId: string) => void;
-  private closeThreadTokenSession?: (sessionId: string) => Promise<void>;
+  cachedSessionsList: { data: unknown[]; timestamp: number } | null = null;
+  chatIdleListener?: (sessionId: string) => void;
+  closeThreadTokenSession?: (sessionId: string) => Promise<void>;
   // Token recording for daily stats (track what's been recorded to avoid double-counting)
-  private lastRecordedTokens: Map<string, { input: number; output: number }> = new Map();
-  private codexUsageRefreshInFlight = false;
-  private lastCodexUsageSignature: string | null = null;
-  private copilotUsageRefreshInFlight = false;
-  private lastCopilotUsageSignature: string | null = null;
+  lastRecordedTokens: Map<string, { input: number; output: number }> = new Map();
+  codexUsageRefreshInFlight = false;
+  lastCodexUsageSignature: string | null = null;
+  copilotUsageRefreshInFlight = false;
+  lastCopilotUsageSignature: string | null = null;
   // Server startup time for respawn grace period calculation
-  private readonly serverStartTime: number = Date.now();
+  readonly serverStartTime: number = Date.now();
   // Pending respawn start timers (for cleanup on shutdown)
-  private pendingRespawnStarts: Map<string, NodeJS.Timeout> = new Map();
+  pendingRespawnStarts: Map<string, NodeJS.Timeout> = new Map();
   // Active plan orchestrators (for cancellation via API)
-  private activePlanOrchestrators: Map<string, PlanOrchestrator> = new Map();
-  private persistDeb = new KeyedDebouncer(100);
+  activePlanOrchestrators: Map<string, PlanOrchestrator> = new Map();
+  persistDeb = new KeyedDebouncer(100);
   // Stored listener handlers for cleanup
-  private subagentWatcherHandlers: {
+  subagentWatcherHandlers: {
     discovered: (info: SubagentInfo) => void;
     updated: (info: SubagentInfo) => void;
     toolCall: (data: SubagentToolCall) => void;
@@ -680,134 +353,48 @@ export class WebServer extends EventEmitter {
     completed: (info: SubagentInfo) => void;
     error: (error: Error, agentId?: string) => void;
   } | null = null;
-  private imageWatcherHandlers: {
+  imageWatcherHandlers: {
     detected: (event: ImageDetectedEvent) => void;
     attachmentDetected: (event: AttachmentDetectedEvent) => void;
     error: (error: Error, sessionId?: string) => void;
   } | null = null;
-  private workflowRunWatcherHandlers: {
+  workflowRunWatcherHandlers: {
     discovered: (info: WorkflowRunInfo) => void;
     updated: (info: WorkflowRunInfo) => void;
     removed: (data: { runId: string }) => void;
   } | null = null;
-  private tunnelManager: TunnelManager = new TunnelManager();
-  private authSessions: StaleExpirationMap<string, import('./ports/auth-port.js').AuthSessionRecord> | null = null;
-  private authFailures: StaleExpirationMap<string, number> | null = null;
-  private qrAuthFailures: StaleExpirationMap<string, number> | null = null;
-  private hookSecretFailures: StaleExpirationMap<string, number> | null = null;
-  private userFailures: StaleExpirationMap<string, number> | null = null;
-  private userIpFailures: StaleExpirationMap<string, number> | null = null;
-  private pushStore: PushSubscriptionStore = new PushSubscriptionStore();
+  tunnelManager: TunnelManager = new TunnelManager();
+  authSessions: StaleExpirationMap<string, import('./ports/auth-port.js').AuthSessionRecord> | null = null;
+  authFailures: StaleExpirationMap<string, number> | null = null;
+  qrAuthFailures: StaleExpirationMap<string, number> | null = null;
+  hookSecretFailures: StaleExpirationMap<string, number> | null = null;
+  userFailures: StaleExpirationMap<string, number> | null = null;
+  userIpFailures: StaleExpirationMap<string, number> | null = null;
+  pushStore: PushSubscriptionStore = new PushSubscriptionStore();
   /** ntfy / Slack / Discord / generic webhook for the push events; config in webhook.json (0600). */
-  private webhookNotifier = new WebhookNotifier(() => readWebhookConfig(getDataDir()), webviewFetch);
+  webhookNotifier = new WebhookNotifier(() => readWebhookConfig(getDataDir()), webviewFetch);
   /** Two-way Discord bridge (thread per tab); config in discord.json (0600). Idle until enabled in Settings. */
   /** Set by the session routes when they register (see SessionPort). */
   lastResponseFor?: (session: Session, context?: string) => Promise<{ text: string; timestamp?: string }>;
-  private discordBridge = new DiscordBridge({
-    configDir: getDataDir(),
-    fetchImpl: webviewFetch,
-    sendInput: async (sessionId, text) => {
-      const session = this.sessions.get(sessionId);
-      if (!session) return false;
-      // A Discord reply is a person's own input, so it names the tab like any other prompt.
-      if (await session.writeViaMux(text, { fromUser: true }).catch(() => false)) return true;
-      return session.write(text, { fromUser: true });
-    },
-    agentExited: (id) => !!this.sessions.get(id)?.paneExit,
-    awaitingChoice: (id) => approvalInbox.listPending().some((item) => item.sessionId === id && item.kind !== 'idle'),
-    // Remote (ssh) sessions keep their folder on another host, so received files have nowhere local to go.
-    // An adopted session's folder is the neutral wrapper folder, which its agent need not be able to read.
-    sessionDir: (sessionId) => {
-      const session = this.sessions.get(sessionId);
-      return session && !session.remote && !session.isAdopted ? session.workingDir : undefined;
-    },
-  });
-  private telegramBridge = new TelegramBridge({
-    dataDir: getDataDir,
-    fetchImpl: webviewFetch,
-    onInbound: async (msg) => {
-      const pending = await listDecisions({ status: 'pending' }).catch(() => []);
-      if (pending.length > 0) {
-        const clean = msg.text.replace(/^\/answer\s+/i, '').trim();
-        if (clean) {
-          const answered = await answerDecision(pending[0].id, clean, msg.senderName).catch(() => undefined);
-          if (answered) {
-            this.broadcast(SseEvent.ApprovalResolved, { id: answered.id, status: answered.status });
-            this.broadcast('decision:answered', answered);
-            return;
-          }
-        }
-      }
-      const cfg = this.telegramBridge.getPublicConfig();
-      const wsList = await listWorkspaces().catch(() => []);
-      const wsId = cfg.workspaceId || wsList[0]?.id;
-      if (!wsId) return;
-      const channel = cfg.channel || 'general';
-      await this.app
-        .inject({
-          method: 'POST',
-          url: `/api/workspaces/${encodeURIComponent(wsId)}/channels/${encodeURIComponent(channel)}/messages`,
-          headers: { 'content-type': 'application/json', ...internalAuthHeaders() },
-          payload: { text: `[Telegram · ${msg.senderName}] ${msg.text}` },
-        })
-        .catch(() => {});
-    },
-  });
-  private slackBridge = new SlackBridge({
-    dataDir: getDataDir,
-    fetchImpl: webviewFetch,
-    onInbound: async (msg) => {
-      if (!msg.workspaceId) return;
-      await this.app
-        .inject({
-          method: 'POST',
-          url: `/api/workspaces/${encodeURIComponent(msg.workspaceId)}/channels/${encodeURIComponent(msg.channel || 'general')}/messages`,
-          headers: { 'content-type': 'application/json', ...internalAuthHeaders() },
-          payload: { text: `[Slack · ${msg.user}] ${msg.text}` },
-        })
-        .catch(() => {});
-    },
-  });
-  private whatsappBridge = new WhatsAppBridge({
-    onInbound: async (msg) => {
-      if (!msg.workspaceId) return;
-      await this.app
-        .inject({
-          method: 'POST',
-          url: `/api/workspaces/${encodeURIComponent(msg.workspaceId)}/channels/${encodeURIComponent(msg.channel || 'general')}/messages`,
-          headers: { 'content-type': 'application/json', ...internalAuthHeaders() },
-          payload: { text: `[WhatsApp · +${msg.from}] ${msg.text}` },
-        })
-        .catch(() => {});
-    },
-  });
-  private matrixBridge = new MatrixBridge({
-    onInbound: async (msg) => {
-      if (!msg.workspaceId) return;
-      await this.app
-        .inject({
-          method: 'POST',
-          url: `/api/workspaces/${encodeURIComponent(msg.workspaceId)}/channels/${encodeURIComponent(msg.channel || 'general')}/messages`,
-          headers: { 'content-type': 'application/json', ...internalAuthHeaders() },
-          payload: { text: `[Matrix · ${msg.sender}] ${msg.text}` },
-        })
-        .catch(() => {});
-    },
-  });
-  private messagingGateway = new MessagingGateway();
-  private relayTunnel: RelayTunnelClient | null = null;
-  private teamWatcher: TeamWatcher = new TeamWatcher();
+  discordBridge: DiscordBridge = createDiscordBridge(this);
+  telegramBridge: TelegramBridge = createTelegramBridge(this);
+  slackBridge: SlackBridge = createSlackBridge(this);
+  whatsappBridge: WhatsAppBridge = createWhatsAppBridge(this);
+  matrixBridge: MatrixBridge = createMatrixBridge(this);
+  messagingGateway = new MessagingGateway();
+  relayTunnel: RelayTunnelClient | null = null;
+  teamWatcher: TeamWatcher = new TeamWatcher();
   private _orchestratorLoop: import('../orchestrator-loop.js').OrchestratorLoop | null = null;
   private readonly titleHostname: string;
-  private windowTitle: string;
+  windowTitle: string;
   private readonly allowUnauthenticatedNetwork: boolean;
   /** `--allow-unauthenticated-tunnel`; the tunnel guard reads it through the route context (#706). */
   private readonly allowUnauthenticatedTunnel: boolean;
-  private _pasteImageGcStop: (() => void) | null = null;
-  private _eventLoopMonitor: EventLoopMonitorHandle | null = null;
+  _pasteImageGcStop: (() => void) | null = null;
+  _eventLoopMonitor: EventLoopMonitorHandle | null = null;
   /** Opt-in hooks-only listener on the docker bridge gateway (CONCLAVEHUB_DOCKER_BRIDGE_HOOKS). */
-  private _dockerBridgeServer: import('node:http').Server | import('node:https').Server | null = null;
-  private teamWatcherHandlers: {
+  _dockerBridgeServer: import('node:http').Server | import('node:https').Server | null = null;
+  teamWatcherHandlers: {
     teamCreated: (config: unknown) => void;
     teamUpdated: (config: unknown) => void;
     teamRemoved: (config: unknown) => void;
@@ -881,283 +468,46 @@ export class WebServer extends EventEmitter {
     });
     if (this.testMode) this.tabLayouts.markRestorationSkipped();
 
-    // Approvals Inbox → SSE. The singleton has no server reference; these
-    // callbacks are its only way out. Broadcasts carry sessionId, so the
-    // multi-user SSE scoping applies to them like any session event.
-    approvalInbox.onPending = (item) => {
-      this.broadcast(SseEvent.ApprovalPending, { ...item });
-      void this.forwardWorkerPromptToLead(item);
-    };
-    approvalInbox.onUpdated = (item) => this.broadcast(SseEvent.ApprovalUpdated, { ...item });
-    approvalInbox.onResolved = (info) => {
-      this.broadcast(SseEvent.ApprovalResolved, { ...info });
-      this.chatService?.clearWorkerPromptTimer(info.id);
-    };
-
-    // Set up mux event listeners
-    this.mux.on('sessionCreated', (session) => {
-      this.broadcast(SseEvent.MuxCreated, session);
-    });
-    this.mux.on('sessionKilled', (data) => {
-      this.broadcast(SseEvent.MuxKilled, data);
-    });
-    this.mux.on('sessionDied', (data) => {
-      getLifecycleLog().log({
-        event: 'mux_died',
-        sessionId: (data as { sessionId?: string }).sessionId || 'unknown',
-        extra: data as Record<string, unknown>,
-      });
-      this.broadcast(SseEvent.MuxDied, data);
-    });
-    this.mux.on('statsUpdated', (sessions) => {
-      this.broadcast(SseEvent.MuxStatsUpdated, sessions);
-    });
-    // Mentari-Studio/conclavehub#446 — a pane read finished. Internal only: the field reaches
-    // the browser on `session:updated`, and no SSE event was added for it.
-    this.mux.on('paneExitsUpdated', () => {
-      this.applyPaneExits();
-    });
-
-    // COD-108 — remote-session auto-reconnect. The TmuxManager watcher detects a
-    // dead remote pane and emits `remoteSessionDropped`; the session owner (here)
-    // reassembles the respawn options and reattaches via Session.reattachRemote()
-    // (D1: the watcher does NOT reassemble options itself). On success we reset
-    // the watcher's backoff; on failure the backoff schedules the next attempt.
-    this.mux.on('remoteSessionDropped', (data) => {
-      const { sessionId, attempt } = data as { sessionId: string; attempt: number };
-      this.broadcast(SseEvent.RemoteSessionDropped, { sessionId, attempt });
-      void this.handleRemoteSessionDropped(sessionId);
-    });
-    this.mux.on('remoteReconnectExhausted', (data) => {
-      const { sessionId } = data as { sessionId: string };
-      console.warn(`[Server] Remote auto-reconnect exhausted for session ${sessionId}`);
-      this.broadcast(SseEvent.RemoteReconnectExhausted, { sessionId });
-    });
+    wireMuxAndApprovalEvents(this);
 
     // Set up subagent watcher listeners
-    this.setupSubagentWatcherListeners();
-    this.setupWorkflowRunWatcherListeners();
+    setupSubagentWatcherListeners(this);
+    setupWorkflowRunWatcherListeners(this);
 
     // Set up image watcher listeners
-    this.setupImageWatcherListeners();
+    setupImageWatcherListeners(this);
 
     // Set up team watcher listeners
-    this.setupTeamWatcherListeners();
+    setupTeamWatcherListeners(this);
 
-    // Set up tunnel manager listeners
-    this.tunnelManager.on('started', (data: { url: string }) => {
-      this.sse.setTunnelActive(true);
-      this.broadcast(SseEvent.TunnelStarted, data);
-    });
-    this.tunnelManager.on('stopped', () => {
-      this.sse.setTunnelActive(false);
-      this.broadcast(SseEvent.TunnelStopped, {});
-    });
-    this.tunnelManager.on('error', (message: string) => {
-      this.broadcast(SseEvent.TunnelError, { message });
-    });
-    this.tunnelManager.on('progress', (data: { message: string }) => {
-      this.broadcast(SseEvent.TunnelProgress, data);
-    });
-
-    // QR token rotation — broadcast inline SVG for instant desktop refresh
-    this.tunnelManager.on('qrTokenRotated', async () => {
-      const url = this.tunnelManager.getUrl();
-      if (url && process.env.CONCLAVEHUB_PASSWORD) {
-        try {
-          const svg = await this.tunnelManager.getQrSvg(url);
-          this.broadcast(SseEvent.TunnelQrRotated, { svg });
-        } catch {
-          // QR generation failed — skip this rotation
-        }
-      }
-    });
-
-    this.tunnelManager.on('qrTokenRegenerated', async () => {
-      const url = this.tunnelManager.getUrl();
-      if (url && process.env.CONCLAVEHUB_PASSWORD) {
-        try {
-          const svg = await this.tunnelManager.getQrSvg(url);
-          this.broadcast(SseEvent.TunnelQrRegenerated, { svg });
-        } catch {
-          // QR generation failed — skip
-        }
-      }
-    });
+    wireTunnelEvents(this);
   }
 
-  /**
-   * Set up event listeners for subagent watcher.
-   * Broadcasts real-time subagent activity to SSE clients.
-   *
-   * The SubagentWatcher now extracts descriptions directly from the parent session's
-   * transcript, which contains the exact Task tool call with the description parameter.
-   * This is more reliable than the previous timing-based correlation approach.
-   */
-  private setupSubagentWatcherListeners(): void {
-    // Store handlers for cleanup on shutdown
-    this.subagentWatcherHandlers = {
-      discovered: (info: SubagentInfo) => this.broadcast(SseEvent.SubagentDiscovered, info),
-      updated: (info: SubagentInfo) => this.broadcast(SseEvent.SubagentUpdated, info),
-      toolCall: (data: SubagentToolCall) => this.broadcast(SseEvent.SubagentToolCall, data),
-      toolResult: (data: SubagentToolResult) => this.broadcast(SseEvent.SubagentToolResult, data),
-      progress: (data: SubagentProgress) => this.broadcast(SseEvent.SubagentProgress, data),
-      message: (data: SubagentMessage) => this.broadcast(SseEvent.SubagentMessage, data),
-      completed: (info: SubagentInfo) => this.broadcast(SseEvent.SubagentCompleted, info),
-      error: (error: Error, agentId?: string) => {
-        console.error(`[SubagentWatcher] Error${agentId ? ` for ${agentId}` : ''}:`, error.message);
-      },
-    };
-
-    subagentWatcher.on('subagent:discovered', this.subagentWatcherHandlers.discovered);
-    subagentWatcher.on('subagent:updated', this.subagentWatcherHandlers.updated);
-    subagentWatcher.on('subagent:tool_call', this.subagentWatcherHandlers.toolCall);
-    subagentWatcher.on('subagent:tool_result', this.subagentWatcherHandlers.toolResult);
-    subagentWatcher.on('subagent:progress', this.subagentWatcherHandlers.progress);
-    subagentWatcher.on('subagent:message', this.subagentWatcherHandlers.message);
-    subagentWatcher.on('subagent:completed', this.subagentWatcherHandlers.completed);
-    subagentWatcher.on('subagent:error', this.subagentWatcherHandlers.error);
+  cleanupSubagentWatcherListeners(): void {
+    return cleanupSubagentWatcherListeners(this);
   }
 
-  /**
-   * Clean up subagent watcher listeners to prevent memory leaks.
-   */
-  private cleanupSubagentWatcherListeners(): void {
-    if (this.subagentWatcherHandlers) {
-      subagentWatcher.off('subagent:discovered', this.subagentWatcherHandlers.discovered);
-      subagentWatcher.off('subagent:updated', this.subagentWatcherHandlers.updated);
-      subagentWatcher.off('subagent:tool_call', this.subagentWatcherHandlers.toolCall);
-      subagentWatcher.off('subagent:tool_result', this.subagentWatcherHandlers.toolResult);
-      subagentWatcher.off('subagent:progress', this.subagentWatcherHandlers.progress);
-      subagentWatcher.off('subagent:message', this.subagentWatcherHandlers.message);
-      subagentWatcher.off('subagent:completed', this.subagentWatcherHandlers.completed);
-      subagentWatcher.off('subagent:error', this.subagentWatcherHandlers.error);
-      this.subagentWatcherHandlers = null;
-    }
+  cleanupWorkflowRunWatcherListeners(): void {
+    return cleanupWorkflowRunWatcherListeners(this);
   }
 
-  /**
-   * Bridge WorkflowRunWatcher events → SSE. Broadcasts run SUMMARIES (no agents[])
-   * to keep payloads small; the full agents[] is fetched per-run via
-   * GET /api/workflows/:runId when the user selects a run.
-   */
-  private setupWorkflowRunWatcherListeners(): void {
-    this.workflowRunWatcherHandlers = {
-      discovered: (info: WorkflowRunInfo) => this.broadcast(SseEvent.WorkflowRunDiscovered, summarizeRun(info)),
-      updated: (info: WorkflowRunInfo) => this.broadcast(SseEvent.WorkflowRunUpdated, summarizeRun(info)),
-      removed: (data: { runId: string }) => this.broadcast(SseEvent.WorkflowRunRemoved, data),
-    };
-    workflowRunWatcher.on('run_discovered', this.workflowRunWatcherHandlers.discovered);
-    workflowRunWatcher.on('run_updated', this.workflowRunWatcherHandlers.updated);
-    workflowRunWatcher.on('run_removed', this.workflowRunWatcherHandlers.removed);
+  cleanupImageWatcherListeners(): void {
+    return cleanupImageWatcherListeners(this);
   }
 
-  private cleanupWorkflowRunWatcherListeners(): void {
-    if (this.workflowRunWatcherHandlers) {
-      workflowRunWatcher.off('run_discovered', this.workflowRunWatcherHandlers.discovered);
-      workflowRunWatcher.off('run_updated', this.workflowRunWatcherHandlers.updated);
-      workflowRunWatcher.off('run_removed', this.workflowRunWatcherHandlers.removed);
-      this.workflowRunWatcherHandlers = null;
-    }
+  cleanupTeamWatcherListeners(): void {
+    return cleanupTeamWatcherListeners(this);
   }
 
-  /**
-   * Set up event listeners for image watcher.
-   * Broadcasts image detection events to SSE clients for auto-popup.
-   */
-  private setupImageWatcherListeners(): void {
-    // Store handlers for cleanup on shutdown
-    this.imageWatcherHandlers = {
-      detected: (event: ImageDetectedEvent) => this.broadcast(SseEvent.ImageDetected, event),
-      attachmentDetected: (event: AttachmentDetectedEvent) => {
-        const attachmentEvent = {
-          ...event,
-          source: event.source || 'detected',
-          thumbnailUrl:
-            event.thumbnailUrl || buildFileThumbnailRoute(event.sessionId, event.relativePath || event.fileName),
-        };
-        const session = this.sessions.get(event.sessionId);
-        if (session) {
-          session.upsertAttachmentHistory(buildDetectedAttachmentHistoryItem(attachmentEvent));
-          this.persistSessionState(session);
-        }
-        this.broadcast(SseEvent.AttachmentDetected, attachmentEvent);
-      },
-      error: (error: Error, sessionId?: string) => {
-        console.error(`[ImageWatcher] Error${sessionId ? ` for ${sessionId}` : ''}:`, error.message);
-      },
-    };
-
-    imageWatcher.on('image:detected', this.imageWatcherHandlers.detected);
-    imageWatcher.on('attachment:detected', this.imageWatcherHandlers.attachmentDetected);
-    imageWatcher.on('image:error', this.imageWatcherHandlers.error);
-  }
-
-  /**
-   * Clean up image watcher listeners to prevent memory leaks.
-   */
-  private cleanupImageWatcherListeners(): void {
-    if (this.imageWatcherHandlers) {
-      imageWatcher.off('image:detected', this.imageWatcherHandlers.detected);
-      imageWatcher.off('attachment:detected', this.imageWatcherHandlers.attachmentDetected);
-      imageWatcher.off('image:error', this.imageWatcherHandlers.error);
-      this.imageWatcherHandlers = null;
-    }
-  }
-
-  /**
-   * Set up event listeners for team watcher.
-   * Broadcasts team activity events to SSE clients.
-   */
-  private setupTeamWatcherListeners(): void {
-    this.teamWatcherHandlers = {
-      teamCreated: (config: unknown) => this.broadcast(SseEvent.TeamCreated, config),
-      teamUpdated: (config: unknown) => this.broadcast(SseEvent.TeamUpdated, config),
-      teamRemoved: (config: unknown) => this.broadcast(SseEvent.TeamRemoved, config),
-      taskUpdated: (data: unknown) => this.broadcast(SseEvent.TeamTaskUpdated, data),
-    };
-
-    this.teamWatcher.on('teamCreated', this.teamWatcherHandlers.teamCreated);
-    this.teamWatcher.on('teamUpdated', this.teamWatcherHandlers.teamUpdated);
-    this.teamWatcher.on('teamRemoved', this.teamWatcherHandlers.teamRemoved);
-    this.teamWatcher.on('taskUpdated', this.teamWatcherHandlers.taskUpdated);
-  }
-
-  /**
-   * Clean up team watcher listeners to prevent memory leaks.
-   */
-  private cleanupTeamWatcherListeners(): void {
-    if (this.teamWatcherHandlers) {
-      this.teamWatcher.off('teamCreated', this.teamWatcherHandlers.teamCreated);
-      this.teamWatcher.off('teamUpdated', this.teamWatcherHandlers.teamUpdated);
-      this.teamWatcher.off('teamRemoved', this.teamWatcherHandlers.teamRemoved);
-      this.teamWatcher.off('taskUpdated', this.teamWatcherHandlers.taskUpdated);
-      this.teamWatcherHandlers = null;
-    }
-  }
-
-  /**
-   * Add a tentative session only after its owner layout accepts the creation.
-   * The session enters the live map inside the layout service's owner lock, so
-   * the placement it asked for (`tabGroupId`, else its case's default group)
-   * lands in the same versioned write that first records it.
-   */
-  private async registerSessionWithLayout(session: Session, placement?: SessionPlacementHint): Promise<TabLayout> {
-    return this.tabLayouts.sessionCreated(ownerLayoutKey(session.owner), session.id, placement, () => {
-      this.sessions.set(session.id, session);
-      // In the map now, so a case rename lists (and on request stops) it instead of refusing the move.
-      caseSessionSettled(session);
-      return () => {
-        if (this.sessions.get(session.id) === session) this.sessions.delete(session.id);
-      };
-    });
+  registerSessionWithLayout(session: Session, placement?: SessionPlacementHint): Promise<TabLayout> {
+    return registerSessionWithLayout(this, session, placement);
   }
 
   /**
    * Build a route context object satisfying all 5 port interfaces.
    * Single object with zero runtime cost — ISP enforced at the type level.
    */
-  private createRouteContext() {
+  createRouteContext() {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const self = this;
     return {
@@ -1240,7 +590,7 @@ export class WebServer extends EventEmitter {
    * Current Host/Origin allowlist policy. Read per request so a tunnel started at
    * runtime (PUT /api/settings) is reflected without a restart.
    */
-  private getHostPolicy(): HostPolicy {
+  getHostPolicy(): HostPolicy {
     return buildHostPolicy(this.host, this.tunnelManager.getUrl());
   }
 
@@ -1250,1174 +600,22 @@ export class WebServer extends EventEmitter {
     // legacy routes that read the raw stream directly (e.g. /api/screenshots)
     // continue to work alongside routes that use req.file() (e.g. paste-image).
 
-    // Enable gzip/brotli compression for all responses.
-    // Massive win: 793KB uncompressed → ~120KB compressed for static assets.
-    // Threshold 1024 = don't compress tiny responses (headers > savings).
-    await this.app.register(fastifyCompress, {
-      threshold: 1024,
-    });
+    const authState = await registerCorePlugins(this);
+    await registerShellPages(this);
+    registerProfileRoutes(this);
+    await registerStaticFiles(this);
 
-    // Cookie plugin (needed for auth session tokens)
-    await this.app.register(fastifyCookie);
+    registerEventStream(this);
 
-    // Egress: when mounted under a reverse-proxy sub-path, any root-absolute
-    // `Location` we emit (redirects in system/webview/file routes, `/`, `/api/...`)
-    // must carry the prefix or the browser resolves it against the origin root and
-    // escapes the mount. One hook covers every current and future redirect, mirroring
-    // the ingress strip in `rewriteUrl`. No-op when mounted at root (basePath === '').
-    if (this.basePath) {
-      this.app.addHook('onSend', (_req, reply, payload, done) => {
-        const loc = reply.getHeader('location');
-        if (typeof loc === 'string') {
-          reply.header('location', joinBasePath(this.basePath, loc));
-        }
-        done(null, payload);
-      });
-    }
+    registerErrorHandlers(this);
 
-    // Uniform response envelope (stable HTTP contract — docs/api-reference.md):
-    // wrap bare JSON payloads as { success:true, data } and map { success:false }
-    // error envelopes to a conventional HTTP status (instead of 200). Skips
-    // non-JSON responses (buffers/streams) and non-/api routes.
-    this.app.addHook('preSerialization', (req, reply, payload: unknown, done) => {
-      if (!req.url.startsWith('/api')) return done(null, payload);
-      // JSON-RPC 2.0 MCP endpoint must return raw JSON-RPC envelopes unmodified.
-      if (req.url === '/api/mcp' || req.url.startsWith('/api/mcp?')) return done(null, payload);
-      if (payload === null || typeof payload !== 'object') return done(null, payload);
-      if (Buffer.isBuffer(payload) || typeof (payload as { pipe?: unknown }).pipe === 'function') {
-        return done(null, payload);
-      }
-      const p = payload as { success?: unknown; errorCode?: unknown };
-      if (p.success === false) {
-        if (reply.statusCode === 200 && typeof p.errorCode === 'string') {
-          reply.code(httpStatusForErrorCode(p.errorCode as ApiErrorCode));
-        }
-        return done(null, payload);
-      }
-      if (p.success === true) return done(null, payload);
-      return done(null, { success: true, data: payload });
-    });
-
-    // Anti-DNS-rebinding Host allowlist + cross-site (CSRF) Origin guard. Registered
-    // before auth so forged cross-site / rebound requests are rejected up front, even
-    // on the default no-password install. See docs/reports/security-review-2026-06-09.md.
-    registerHostGuard(this.app, () => this.getHostPolicy(), this.basePath);
-
-    // Application-layer payload & auth header encryption (ECDH P-256 + AES-256-GCM)
-    registerPayloadCrypto(this.app);
-
-    // Auth middleware (Basic Auth + session cookies + rate limiting)
-    const authState = registerAuthMiddleware(this.app, this.https, this.basePath);
-    setSessionLookup((id) => {
-      const s = this.sessions.get(id);
-      return s ? { owner: s.owner } : undefined;
-    });
-    if (authState) {
-      this.authSessions = authState.authSessions;
-      this.authFailures = authState.authFailures;
-      this.qrAuthFailures = authState.qrAuthFailures;
-      this.hookSecretFailures = authState.hookSecretFailures;
-      this.userFailures = authState.userFailures;
-      this.userIpFailures = authState.userIpFailures;
-    }
-
-    // Bodyless API POSTs may arrive as empty chunked streams through a proxy.
-    installEmptyApiPostParser(this.app);
-
-    // WebSocket support (terminal I/O — low-latency bidirectional channel)
-    await this.app.register(fastifyWebsocket, { options: { verifyClient: limitPreviewControlPayload(this.app) } });
-
-    // Multipart parsing (used by paste-image). Replaces a hand-rolled
-    // boundary scanner that had several edge-case bugs: literal boundary
-    // anywhere in body was a match, LF-only clients silently corrupted the
-    // last byte (hard-coded \r\n offsets), and there was no part-count cap.
-    await this.app.register(fastifyMultipart, {
-      limits: {
-        fileSize: MAX_PASTE_IMAGE_BYTES, // per file (default 50MB) — large phone photos / screenshots
-        files: 1, // paste-image sends one file per request (clients batch up to 20 requests)
-        fields: 4, // small headroom for accompanying form fields
-      },
-    });
-
-    // Security headers + CORS
-    registerSecurityHeaders(this.app, this.https, this.basePath);
-    this.app.get('/', async (req, reply) => {
-      // A web-tab frame that reloaded on its dashboard's landing page. The proxy's
-      // runtime shim maps `/webview/<cap>/` to exactly `/`, so that reload asks for
-      // ConclaveHub's own root as an iframe navigation, and it used to get the app
-      // shell rendered inside the web tab. Only the credential-free form is taken
-      // (nothing in ConclaveHub frames its root; the sandboxed frame has no cookie and
-      // no Authorization); under a password the auth hook has answered it already.
-      if (isLostWebviewRootFrame(req)) return sendLostWebviewFramePage(reply);
-      return this.sendConclaveHubShell(reply);
-    });
-    // ConclaveHub UI pages: one static shell, the client router picks the screen. Public on purpose
-    // (CONCLAVEHUB_PUBLIC_ROUTES): the shell holds no data, every screen reads the authenticated API.
-    for (const path of [
-      '/login',
-      '/setup',
-      '/setup/admin',
-      '/setup/profile',
-      '/invite/:token',
-      '/home',
-      '/assistant',
-      '/support',
-      '/safety',
-      '/w/*',
-      '/activity',
-      '/tasks',
-      '/agents',
-      '/agents/*',
-      '/skills',
-      '/learning',
-      '/usage',
-      '/sessions',
-      '/computers',
-      '/settings',
-    ]) {
-      this.app.get(path, async (_req, reply) => this.sendConclaveHubShell(reply));
-    }
-    await this.app.register(fastifyStatic, {
-      root: join(__dirname, 'public', 'conclavehub'),
-      prefix: '/conclavehub/',
-      decorateReply: false,
-      cacheControl: false,
-      setHeaders: (res) => res.header('Cache-Control', 'no-cache'),
-    });
-    // The shared design tokens and components the shell links: public like /conclavehub/*, so the sign-in and
-    // invite pages are styled for a visitor who is not signed in yet. CSS only, no data.
-    await this.app.register(fastifyStatic, {
-      root: join(__dirname, 'public', 'ui'),
-      prefix: '/ui/',
-      decorateReply: false,
-      cacheControl: false,
-      setHeaders: (res) => res.header('Cache-Control', 'no-cache'),
-    });
-    // Self-hosted Monaco editor assets (built into public/vendor/monaco/vs in dist, or node_modules in dev).
-    const monacoProdRoot = join(__dirname, 'public', 'vendor', 'monaco', 'vs');
-    const monacoDevRoot = join(__dirname, '..', '..', 'node_modules', 'monaco-editor', 'min', 'vs');
-    const monacoRoot = existsSync(monacoProdRoot) ? monacoProdRoot : existsSync(monacoDevRoot) ? monacoDevRoot : null;
-    if (monacoRoot) {
-      await this.app.register(fastifyStatic, {
-        root: monacoRoot,
-        prefix: '/vendor/monaco/vs/',
-        decorateReply: false,
-        maxAge: '1d',
-      });
-    }
-    this.app.get('/api/conclavehub/state', async () => ({
-      success: true,
-      data: { needsAdmin: await needsAdmin(), multiUser: isMultiUserMode(), setupDone: await isSetupDone() },
-    }));
-    // The signed-in user's own profile (BRAINSTORM P). Any user, own record only.
-    this.app.get('/api/conclavehub/profile', async (req) => ({
-      success: true,
-      data: { profile: (await getProfile(getAuthUser(req).username)) ?? null },
-    }));
-    this.app.put('/api/conclavehub/profile', async (req, reply) => {
-      const parsed = ProfileSchema.safeParse(req.body);
-      if (!parsed.success) {
-        reply.code(400);
-        return createErrorResponse(ApiErrorCode.INVALID_INPUT, parsed.error.issues[0]?.message ?? 'Invalid profile');
-      }
-      try {
-        return { success: true, data: { profile: await saveProfile(getAuthUser(req).username, parsed.data) } };
-      } catch (err) {
-        reply.code(409);
-        return createErrorResponse(ApiErrorCode.OPERATION_FAILED, (err as Error).message);
-      }
-    });
-    // Per-user 3D character avatar (same baker & schema as agent 3D avatars).
-    this.app.get('/api/conclavehub/profile/character', async (req, reply) => {
-      try {
-        const user = getAuthUser(req).username;
-        return reply.header('Cache-Control', 'no-store').send({ success: true, data: await getUserCharacter(user) });
-      } catch (err) {
-        reply.code(500);
-        return createErrorResponse(ApiErrorCode.OPERATION_FAILED, (err as Error).message);
-      }
-    });
-    this.app.get('/api/conclavehub/profile/character/:asset/:hash.webp', async (req, reply) => {
-      try {
-        const { asset, hash } = req.params as { asset: string; hash: string };
-        const parsedAsset = CharacterAsset.safeParse(asset);
-        if (!parsedAsset.success || !/^[a-f0-9]{64}$/.test(hash)) {
-          reply.code(400);
-          return createErrorResponse(ApiErrorCode.INVALID_INPUT, 'Invalid character asset');
-        }
-        const bytes = await getUserCharacterImage(getAuthUser(req).username, parsedAsset.data, hash);
-        return reply
-          .type('image/webp')
-          .header('X-Content-Type-Options', 'nosniff')
-          .header('Cache-Control', 'private, max-age=31536000, immutable')
-          .send(bytes);
-      } catch {
-        reply.code(404);
-        return createErrorResponse(ApiErrorCode.NOT_FOUND, 'Character image not found');
-      }
-    });
-    this.app.put('/api/conclavehub/profile/character', { bodyLimit: CHARACTER_BODY_LIMIT }, async (req, reply) => {
-      try {
-        const user = getAuthUser(req).username;
-        const data = await saveUserCharacter(user, req.body);
-        const cur = await getProfile(user);
-        if (cur) {
-          await saveProfile(user, { ...cur, characterHash: data.assets.still });
-        }
-        return { success: true, data };
-      } catch (err) {
-        reply.code(400);
-        return createErrorResponse(ApiErrorCode.INVALID_INPUT, (err as Error).message);
-      }
-    });
-    this.app.delete('/api/conclavehub/profile/character', async (req, reply) => {
-      try {
-        const user = getAuthUser(req).username;
-        await deleteUserCharacter(user);
-        const cur = await getProfile(user);
-        if (cur && cur.characterHash) {
-          const { characterHash: _drop, ...rest } = cur;
-          await saveProfile(user, rest);
-        }
-        return { success: true };
-      } catch (err) {
-        reply.code(500);
-        return createErrorResponse(ApiErrorCode.OPERATION_FAILED, (err as Error).message);
-      }
-    });
-    // Drawn here from the vendored style JSON; never DiceBear's HTTP API (the seed is a name).
-    this.app.get('/api/conclavehub/avatar', async (req, reply) => {
-      const parsed = AvatarChoiceSchema.safeParse(req.query);
-      if (!parsed.success) {
-        reply.code(400);
-        return createErrorResponse(ApiErrorCode.INVALID_INPUT, 'Unknown avatar style or seed');
-      }
-      return reply
-        .header('Cache-Control', 'private, max-age=86400')
-        .header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox")
-        .type('image/svg+xml')
-        .send(renderAvatar(parsed.data.style, parsed.data.seed));
-    });
-    this.app.get('/api/conclavehub/random-name', async () => ({
-      success: true,
-      data: await randomAgentName((url, init) => webviewFetch(new URL(url), init)),
-    }));
-    this.app.post('/api/conclavehub/setup-done', async (req, reply) => {
-      if (isMultiUserMode() && !requireAdmin(req, reply)) return;
-      await markSetupDone(getAuthUser(req).username);
-      return { success: true };
-    });
-    this.app.post('/api/conclavehub/setup-admin', async (req, reply) => {
-      const parsed = ConclaveHubSetupAdminSchema.safeParse(req.body);
-      if (!parsed.success) {
-        reply.code(400);
-        return createErrorResponse(ApiErrorCode.INVALID_INPUT, 'Setup code, username and password are required');
-      }
-      const result = await claimAdmin(parsed.data);
-      if (result.ok) return { success: true, data: { username: result.username } };
-      const status = { exists: 409, 'bad-code': 403, invalid: 400, busy: 409 }[result.reason];
-      reply.code(status);
-      return createErrorResponse(
-        result.reason === 'bad-code' ? ApiErrorCode.FORBIDDEN : ApiErrorCode.INVALID_INPUT,
-        result.message
-      );
-    });
-    // Ends THIS browser's login only (/api/auth/revoke with no token ends every session for an admin).
-    this.app.post('/api/conclavehub/logout', async (req, reply) => {
-      const token = req.cookies[AUTH_COOKIE_NAME];
-      if (token) this.authSessions?.delete(token);
-      reply.clearCookie(AUTH_COOKIE_NAME, { path: '/' });
-      return { success: true };
-    });
-    this.app.get('/index.html', async (_req, reply) => {
-      return reply.redirect(`${this.basePath || ''}/`);
-    });
-    // Standalone interactive ConclaveHub terminal window (embedded in Workspace / Live Room or undocked).
-    // Served from `public/conclavehub/terminal.html` with zero Classic UI dependency.
-    this.app.get('/session/:id', async (req, reply) => {
-      const { id } = req.params as { id: string };
-      return this.sendTerminalShell(reply, id);
-    });
-    // Service worker must never be cached — browsers check for SW updates on navigation
-    this.app.get('/sw.js', async (_req, reply) => {
-      return reply
-        .header('Cache-Control', 'no-cache, no-store')
-        .header('Service-Worker-Allowed', '/')
-        .type('application/javascript')
-        .sendFile('sw.js', join(__dirname, 'public'));
-    });
-
-    // Serve static files — content-hashed assets (e.g. app.a3f8c2e1.js) are immutable, cache aggressively.
-    // HTML must revalidate every time so browsers pick up new hashed filenames after deploys, and every
-    // HTML page has its own route that says so (/, /index.html, /session/:id). ⚠️ A new static .html
-    // needs such a route too: this plugin would hand it a year of `immutable`.
-    // cacheControl disabled so setHeaders owns Cache-Control for plain static assets.
-    // preCompressed: serve pre-built .br/.gz files (from build step) to avoid per-request CPU compression
-    await this.app.register(fastifyStatic, {
-      root: join(__dirname, 'public'),
-      prefix: '/',
-      cacheControl: false,
-      preCompressed: true,
-      // ⚠️ @fastify/static v10 changed this callback's first argument from a Node
-      // `ServerResponse` to a `FastifyReply`, so it is `reply.header()` here and
-      // NOT `res.setHeader()`. A v9-style body throws TypeError on every static
-      // request, which is every page load. See the v10.0.0 release notes.
-      setHeaders: (reply, filePath) => {
-        // ⚠️ That same change ALSO flipped precedence, and silently. Under v9 this
-        // callback wrote to the raw response and Fastify's staged reply headers then
-        // overwrote it, so a route that set its own Cache-Control before .sendFile()
-        // won. Under v10 the callback writes to the reply itself and now wins instead,
-        // which handed `/sw.js` a year of `immutable` in place of the `no-cache,
-        // no-store` its route asks for — a service worker that can never update.
-        // So: a route that already decided keeps its answer.
-        if (reply.getHeader('Cache-Control') !== undefined) return;
-        // A JSON file here is DATA the page fetches at runtime (whats-new.json is rewritten every
-        // release, security-notices.json by hand, manifest.json), never content-hashed and never
-        // `?v=`-busted, so it must revalidate. Under `immutable` a browser may keep last release's
-        // copy for a year, and the page's `fetch(..., { cache: 'no-cache' })` is the only thing
-        // asking it not to; the response header is what every browser honours.
-        if (filePath.endsWith('.json')) {
-          reply.header('Cache-Control', 'no-cache');
-          return;
-        }
-        // The workspace UI (conclavehub/, ui/) is native ES modules and CSS `@import`s under stable
-        // names: only its HTML shell could carry `?v=`, never the files those import, so an
-        // `immutable` copy of a module or stylesheet outlived every release. Revalidate instead
-        // (the ETag makes an unchanged file a 304).
-        const rel = relative(join(__dirname, 'public'), filePath).split(sep);
-        if (rel[0] === 'conclavehub' || rel[0] === 'ui') {
-          reply.header('Cache-Control', 'no-cache');
-          return;
-        }
-        reply.header('Cache-Control', 'public, max-age=31536000, immutable');
-      },
-    });
-
-    // SSE endpoint for real-time updates
-    this.app.get('/api/events', (req, reply) => {
-      // Enforce SSE client limit to prevent memory exhaustion from too many connections
-      if (this.sse.clientCount >= MAX_SSE_CLIENTS) {
-        reply.code(503).send('Too many SSE connections');
-        return;
-      }
-
-      // Parse optional session subscription filter from query parameter.
-      // /api/events?sessions=id1,id2 — client only receives session:terminal
-      //   events for those sessions (other events broadcast to all clients).
-      // /api/events?clientId=<uuid> — enables live filter updates via
-      //   POST /api/events/subscribe without reconnecting.
-      const query = req.query as { sessions?: string; clientId?: string; lastEventId?: string };
-      let sessionFilter: Set<string> | null = null;
-      if (query.sessions) {
-        const ids = query.sessions
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean);
-        if (ids.length > 0) {
-          sessionFilter = new Set(ids);
-        }
-      }
-      const clientId =
-        typeof query.clientId === 'string' && SSE_CLIENT_ID_RE.test(query.clientId) ? query.clientId : undefined;
-
-      // Carry over the headers the security hook already set on this reply.
-      //
-      // writeHead goes straight to the Node response and bypasses Fastify's header
-      // store, so everything the onRequest hook granted is silently dropped —
-      // including the Access-Control-Allow-Origin it emits for localhost origins.
-      // The result is an internal contradiction: a localhost page may call every
-      // /api endpoint cross-origin, but its EventSource fails CORS. The security
-      // headers (nosniff, frame-options, CSP) were lost the same way.
-      //
-      // The other raw-writeHead routes live in file-routes.ts and share a helper;
-      // this one keeps its own copy so the server does not import from a route
-      // module it registers.
-      const inherited: Record<string, number | string | string[]> = {};
-      for (const [name, value] of Object.entries(reply.getHeaders())) {
-        if (value !== undefined) inherited[name] = value;
-      }
-      reply.raw.writeHead(200, {
-        ...inherited,
-        'Content-Type': 'text/event-stream',
-        'Cache-Control': 'no-cache',
-        Connection: 'keep-alive',
-        'X-Accel-Buffering': 'no', // Disable nginx buffering
-      });
-
-      // Track tunnel clients — cloudflared proxies locally so req.ip is always
-      // 127.0.0.1; detect tunnel traffic via Cf-Connecting-Ip header instead.
-      const isRemote = !!req.headers['cf-connecting-ip'];
-      this.sse.addClient(reply, sessionFilter, isRemote, clientId, req.authUser, personOf(req));
-
-      // Send initial state
-      // Use light state for SSE init to avoid sending 2MB+ terminal buffers
-      // Buffers are fetched on-demand when switching tabs
-      this.sse.sendSSE(reply, SseEvent.Init, this.getLightState(req.authUser));
-      // Flush Cloudflare tunnel buffer with padding — ensures the init event
-      // (and any immediately following events) are delivered without proxy delay.
-      this.sse.sendPadding(reply);
-      const lastEventId =
-        (typeof req.headers['last-event-id'] === 'string' ? req.headers['last-event-id'] : undefined) ??
-        (typeof query.lastEventId === 'string' ? query.lastEventId : undefined);
-      this.sse.replayMissed(reply, lastEventId);
-
-      req.raw.on('close', () => {
-        this.sse.removeClient(reply);
-      });
-    });
-
-    // Live subscription update — change a connected client's session filter
-    // without forcing an SSE reconnect. Body: { clientId, sessions: string[] | null }
-    // Empty/null sessions array = remove filter (receive all session:terminal events).
-    this.app.post('/api/events/subscribe', (req, reply) => {
-      const body = (req.body || {}) as { clientId?: string; sessions?: string[] | null };
-      if (typeof body.clientId !== 'string' || !SSE_CLIENT_ID_RE.test(body.clientId)) {
-        reply.code(400).send(createErrorResponse(ApiErrorCode.INVALID_INPUT, 'clientId required'));
-        return;
-      }
-      const sessions = Array.isArray(body.sessions)
-        ? body.sessions.filter((s) => typeof s === 'string' && s.length > 0 && s.length <= 128).slice(0, 64)
-        : null;
-      const updated = this.sse.updateClientFilter(body.clientId, sessions);
-      reply.code(updated ? 204 : 404).send();
-    });
-
-    // Global error handler for structured errors thrown by findSessionOrFail /
-    // parseBody. Shared with the route test harness so test behavior matches prod.
-    installRouteErrorHandler(this.app);
-
-    // Stable-contract 404 for unknown /api routes — without this, Fastify's
-    // default not-found payload {message,error,statusCode} would be wrapped by
-    // the envelope hook into a contradictory HTTP 404 {success:true,...}.
-    this.app.setNotFoundHandler(async (req, reply) => {
-      const notFound = `Route ${req.method}:${req.url} not found`;
-      // A web-tab dashboard asking for a root-absolute asset (`fetch('/api/data')`,
-      // `import('/chunk.js')`, `url(/img.png)` inside a stylesheet) lands here,
-      // because `<base href>` cannot rewrite a URL built at runtime. Its Referer says
-      // which dashboard to relay to. Deliberately placed on the 404 path so every
-      // real ConclaveHub route still wins.
-      //
-      // Tried BEFORE the API-shaped 404, because a dashboard's own assets commonly
-      // live under its `/api/...` namespace and were the one class this could never
-      // rescue. Reaching this handler at all already proves no ConclaveHub route matched,
-      // and the relay declines unless the Referer carries a live capability, so
-      // genuinely unknown `/api` paths still get the envelope below.
-      if (await tryWebviewRefererFallback(req, reply, this.basePath)) return reply;
-      // No capability in the Referer, so this cannot be relayed — but if it has
-      // the shape of a dashboard asset, say so once. Silent 404s here are what
-      // turned a boot-module failure into a "blank tab" mystery more than once.
-      const escaped = escapedWebviewAssetPath({ method: req.method, url: req.url, headers: req.headers });
-      if (escaped) warnEscapedWebviewAsset(escaped);
-      // An authenticated web-tab frame (Basic auth, or trusted mode with a cookie)
-      // that navigated itself off its proxy prefix: the runtime shim masks the
-      // prefix so the page's router sees its own path, and a reload of that page
-      // lands here. The unauthenticated form is answered in the auth middleware.
-      if (!req.url.startsWith('/api') && isLostWebviewFrameNavigation(req)) return sendLostWebviewFramePage(reply);
-      if (req.url.startsWith('/api')) {
-        return reply.code(404).send(createErrorResponse(ApiErrorCode.NOT_FOUND, notFound));
-      }
-      const destination = req.headers['sec-fetch-dest'];
-      // Classic Terminal's service worker re-fetches every navigation with `fetch(request)`,
-      // which arrives as `Sec-Fetch-Dest: empty` but keeps the browser's HTML Accept header.
-      // Without the `empty` case, any unknown URL opened after a Classic visit rendered raw JSON.
-      if (
-        (req.method === 'GET' || req.method === 'HEAD') &&
-        (destination === 'document' ||
-          ((!destination || destination === 'empty') && req.headers.accept?.includes('text/html')))
-      ) {
-        return this.sendConclaveHubShell(reply.code(404));
-      }
-      return reply.code(404).send({ message: notFound, error: 'Not Found', statusCode: 404 });
-    });
-
-    // Crash diagnostics beacon — frontend POSTs breadcrumbs, GET to read them.
-    // text/plain is used ONLY by this beacon (navigator.sendBeacon sends text/plain).
-    // Keep the body as a RAW STRING and parse it inside the handler — a global
-    // text/plain -> JSON parser would let a cross-site "simple request" (no CORS
-    // preflight) submit JSON to any route. See security review C2.
-    // Keyed by the client's per-page-load id so (a) a page reload (fresh id)
-    // ARCHIVES the previous page's breadcrumbs instead of overwriting them —
-    // iOS PWA reloads used to wipe the trace of the very bug being chased —
-    // and (b) concurrent clients (desktop + phone) don't clobber each other.
-    // Same id replaces in place (each beacon carries the full ring buffer).
-    const MAX_CRASH_PAGES = 10;
-    const _crashPages = new Map<string, { at: number; data: string }>();
-    this.app.addContentTypeParser('text/plain;charset=UTF-8', { parseAs: 'string' }, (_req, body, done) => {
-      done(null, body);
-    });
-    this.app.addContentTypeParser('text/plain', { parseAs: 'string' }, (_req, body, done) => {
-      done(null, body);
-    });
-    this.app.post('/api/crash-diag', (req, reply) => {
-      const raw = typeof req.body === 'string' ? req.body : '';
-      let data = raw;
-      let pageId = 'legacy';
-      try {
-        const parsed = JSON.parse(raw) as { data?: unknown; id?: unknown };
-        if (parsed && typeof parsed.data === 'string') data = parsed.data;
-        if (parsed && typeof parsed.id === 'string' && parsed.id) pageId = parsed.id.slice(0, 64);
-      } catch {
-        /* not JSON — treat the raw beacon text as the breadcrumbs */
-      }
-      _crashPages.delete(pageId); // re-insert = move to MRU end
-      _crashPages.set(pageId, { at: Date.now(), data: String(data || '') });
-      if (_crashPages.size > MAX_CRASH_PAGES) {
-        const oldest = _crashPages.keys().next().value;
-        if (oldest !== undefined) _crashPages.delete(oldest);
-      }
-      reply.code(204).send();
-    });
-    this.app.get('/api/crash-diag', (_req, reply) => {
-      const pages = [..._crashPages.entries()].map(([id, p]) => ({ id, at: p.at, data: p.data }));
-      const breadcrumbs = pages
-        .map((p) => `═══ page ${p.id} (last beacon ${new Date(p.at).toISOString()}) ═══\n${p.data}`)
-        .join('\n\n');
-      reply.code(200).send({ breadcrumbs, pages, timestamp: Date.now() });
-    });
+    registerCrashDiagnostics(this);
 
     // Register all route modules
     const ctx = this.createRouteContext();
-    registerPushRoutes(this.app, ctx);
-    registerTeamRoutes(this.app, ctx);
-    registerMuxRoutes(this.app, ctx);
-    registerFileRoutes(this.app, ctx);
-    registerHtmlViewRoutes(this.app, ctx);
-    registerScheduledRoutes(this.app, ctx);
-    registerHookEventRoutes(this.app, ctx);
-    registerApprovalRoutes(this.app, ctx);
-    registerInboxRoutes(this.app, ctx);
-    registerRebootRestoreRoutes(this.app, ctx);
-    registerReadMyMindRoutes(this.app, ctx);
-    registerGitStatusRoutes(this.app, ctx);
-    registerEditHistoryRoutes(this.app, ctx, this.editHistorySync);
-    // Git fetch on an interval: this is only the wake-up, the scheduler itself decides what is due. Off in
-    // tests for the same reason as the polls below: a test drives `tick()` directly instead of waiting on
-    // a timer the harness would have to keep alive. The setting is read FRESH inside `tick()`, so turning
-    // it on takes effect on the next tick and turning it off actually stops the fetching.
-    if (!this.testMode) {
-      this.cleanup.setInterval(
-        () => {
-          this.gitFetchScheduler.tick().catch((err) => {
-            console.error('[git fetch] interval tick failed:', getErrorMessage(err));
-          });
-        },
-        GIT_FETCH_TICK_INTERVAL_MS,
-        { description: 'git fetch interval checker' }
-      );
-    }
-    registerStatusTelemetryRoutes(this.app, ctx);
-    registerSystemRoutes(this.app, ctx);
-    registerCaseRoutes(this.app, ctx);
-    registerWorktreeRoutes(this.app, ctx);
-    // The registry's lifetime is the server's: it drops per-session wake state on every
-    // cleanup path and resolves in-flight wakes on shutdown.
-    this.remoteWake = registerSessionRoutes(this.app, ctx);
-    // The routes' ctx is a separate object: take the last-response reader they registered on it (Discord alerts).
-    this.lastResponseFor = (ctx as { lastResponseFor?: WebServer['lastResponseFor'] }).lastResponseFor;
-    registerAgentSessionRoutes(this.app, ctx);
-    registerRespawnRoutes(this.app, ctx);
-    registerRalphRoutes(this.app, ctx);
-    registerPlanRoutes(this.app, ctx);
-    registerClipboardRoutes(this.app, ctx);
-    registerSearchRoutes(this.app, ctx);
-    registerMeRoutes(this.app, ctx);
-    registerSsoRoutes(this.app, ctx);
-    registerDeviceTokenRoutes(this.app);
-    registerAndroidOtaRoutes(this.app, ctx);
-    registerAgentRoutes(this.app, ctx);
-    registerAgentKnowledgeRoutes(this.app);
-    {
-      const rt = createConclaveHubRuntime(this.app, {
-        sessions: this.sessions,
-        broadcast: (e, d) => this.broadcast(e, d),
-        screen: (id) => {
-          const muxName = this.sessions.get(id)?.muxName;
-          return muxName ? (this.mux.capturePaneText?.(muxName) ?? null) : null;
-        },
-      });
-      const transcript = (s: Session) => {
-        const format = getCli(s.mode)?.capabilities.transcript;
-        if (!isActivityFormat(format)) return;
-        const conversation =
-          format === 'claude-jsonl'
-            ? s.claudeSessionIdIsFirstHand
-              ? (s.claudeSessionId ?? s.id)
-              : s.id
-            : s.activityConversationId;
-        return {
-          id: s.id,
-          format,
-          conversation,
-          cwd: s.workingDir,
-          createdAt: s.createdAt,
-          env: s.getEnvOverridesForPersist(),
-        };
-      };
-      const notifyTokenLimit = async (origin: TaskOrigin) => {
-        const ws = await getWorkspace(origin.workspace);
-        if (!ws) return;
-        const note = await appendMessage(ws, {
-          channel: origin.channel,
-          thread: origin.thread,
-          author: { kind: 'system', id: 'conclavehub', name: 'ConclaveHub' },
-          text: `**${THREAD_TOKEN_LIMIT}.** Raise or remove the limit in this thread to continue.`,
-        });
-        this.broadcast(SseEvent.ChatMessage, { workspace: ws.id, message: note });
-      };
-      const usage = createThreadTokenTracker({
-        session: (id) => {
-          const s = this.sessions.get(id);
-          return s && !s.remote && !s.docker && !s.adopt ? transcript(s) : undefined;
-        },
-        crossed: notifyTokenLimit,
-        interrupt: async (id, stillCurrent) => {
-          const s = this.sessions.get(id);
-          if (!s?.muxName || !s.isWorking) return false;
-          let sent = false;
-          await s
-            .performAuxiliaryInput(async () => {
-              if (!stillCurrent() || !s.isWorking || !s.muxName || !this.mux.sendKeys) return;
-              await this.mux.sendKeys(s.muxName, ['C-c']);
-              sent = true;
-            })
-            .catch(() => {});
-          return sent;
-        },
-      });
-      this.app.addHook('onClose', usage.dispose);
-      const threadBudgetReached = (origin: TaskOrigin) => threadTokens(origin).reached;
-      rt.deps.threadBudgetReached = threadBudgetReached;
-      rt.deps.trackWorker = (id, origin, at) => usage.track(id, origin, at, true);
-      rt.deps.refreshThreadUsage = usage.refresh;
-      this.closeThreadTokenSession = usage.close;
-      // ConclaveHub chat (BRAINSTORM L step 4): agents get messages in their chat session, and
-      // delegation shows up as threads in #agent-chat.
-      const injectJson = async (url: string, payload: unknown) => {
-        const res = await this.app.inject({
-          method: 'POST',
-          url,
-          headers: { 'content-type': 'application/json', ...internalAuthHeaders() },
-          payload: payload as object,
-        });
-        const json = res.json() as { success?: boolean; error?: string; data?: Record<string, unknown> };
-        if (res.statusCode >= 400 || json.success === false) throw new Error(json.error ?? `HTTP ${res.statusCode}`);
-        return json.data ?? {};
-      };
-      const chat = createChatService({
-        threadBudgetReached,
-        trackTurn: usage.track,
-        weeklyQuotaReadings: () => [
-          ...getObservedPlanUsageReadings(),
-          ...rt.monitor.list().filter((reading) => reading.source === 'antigravity' || reading.source === 'cursor'),
-        ],
-        start: async (ws, agent, prompt) => {
-          // Use the same quota-aware auto-router as delegated tasks (bench failover, free-mode, sensitive-data).
-          const syntheticTask = {
-            id: `chat-${ws.id}-${agent.id}`,
-            title: `Chat in ${ws.name}`,
-            brief: '',
-            from: 'human',
-            to: agent.id,
-            caseName: ws.caseName,
-            depth: 0,
-            state: 'queued' as const,
-            attempts: 0,
-            dedupeKey: '',
-            createdAt: Date.now(),
-            updatedAt: Date.now(),
-          };
-          const picked = await rt.deps.pickCli(syntheticTask, agent);
-          if ('hold' in picked) throw new Error(picked.hold);
-          const viaEndpoint = picked.endpoint ? picked : undefined;
-          const mode = picked.cli;
-          const model = picked.model;
-          const effort = picked.effort ?? agent.preferredEffort;
-          const endpointEffort = agentEffortPayload(mode, effort);
-          const codexEndpointCfg =
-            mode === 'codex'
-              ? {
-                  ...(endpointEffort.codexConfig as Record<string, unknown> | undefined),
-                  ...(process.env.CONCLAVEHUB_AGENT_CODEX_SANDBOX !== 'strict'
-                    ? { dangerouslyBypassApprovals: true }
-                    : {}),
-                }
-              : undefined;
-          const startedAt = Date.now();
-          try {
-            const data = await injectJson('/api/quick-start', {
-              agentId: agent.id,
-              mode,
-              caseName: ws.caseName,
-              sessionName: `${agent.name} · ${ws.name}`.slice(0, 128),
-              agentFirstPrompt: prompt,
-              ...(viaEndpoint
-                ? {
-                    ...endpointEffort,
-                    ...(codexEndpointCfg && Object.keys(codexEndpointCfg).length > 0
-                      ? { codexConfig: codexEndpointCfg }
-                      : {}),
-                    customModel: {
-                      endpointId: viaEndpoint.endpoint,
-                      modelId: viaEndpoint.model,
-                      confirmed: true,
-                      confirmedContext: true,
-                    },
-                  }
-                : agentLaunchPayload(mode, model, effort)),
-            });
-            if (typeof data.sessionId !== 'string') throw new Error('quick-start returned no session');
-            recordFlightEvent({
-              traceId: ws.caseName || ws.id,
-              phase: 'launch',
-              kind: 'session.start',
-              workspaceId: ws.id,
-              agentId: agent.id,
-              sessionId: data.sessionId,
-              summary: `Chat session ${mode}${model ? `/${model}` : ''}${effort ? ` (${effort})` : ''}`,
-              data: {
-                mode,
-                model,
-                endpoint: viaEndpoint?.endpoint,
-                effort,
-                durationMs: Date.now() - startedAt,
-              },
-            });
-            return data.sessionId;
-          } catch (err) {
-            recordFlightEvent({
-              traceId: ws.caseName || ws.id,
-              phase: 'launch',
-              kind: 'session.start_error',
-              level: 'error',
-              workspaceId: ws.id,
-              agentId: agent.id,
-              summary: err instanceof Error ? err.message : String(err),
-              data: { mode, model, endpoint: viaEndpoint?.endpoint, effort, durationMs: Date.now() - startedAt },
-            });
-            throw err;
-          }
-        },
-        send: async (id, prompt) => {
-          // A session from before the mark may run on a model that is no longer allowed here.
-          const s = this.sessions.get(id);
-          const refused =
-            s &&
-            (await sensitiveLaunchRefusal(s.launchChoice, {
-              dir: s.workingDir,
-              owner: s.owner,
-              caseName: (await agentForSession(id))?.caseName,
-            }));
-          if (refused) throw new Error(`${refused} Close this agent's session first.`);
-          await injectJson(`/api/sessions/${encodeURIComponent(id)}/input`, { input: `${prompt}\r`, useMux: true });
-        },
-        isFreeTier: async (ws, agentId, sessionId) => {
-          const endpoints = await readCustomModelHosts(getDataDir()).catch(() => []);
-          const s = sessionId ? this.sessions.get(sessionId) : undefined;
-          if (s && isFreeCloudChoice(s.launchChoice, endpoints)) return true;
-          const a = await getAgent(agentId).catch(() => undefined);
-          if (!a) return false;
-          if (isFreeTierAgent(a, endpoints)) return true;
-          if (freeModeApplies(ws, agentId)) {
-            const free = freeChain(a, ws, endpoints);
-            return !!free[0] && isFreeCloudChoice(free[0], endpoints);
-          }
-          return false;
-        },
-        alive: (id) => {
-          const s = this.sessions.get(id);
-          return !!s && !s.paneExit;
-        },
-        working: (id) => !!this.sessions.get(id)?.isWorking,
-        limitHit: rt.deps.limitHit,
-        whySilent: rt.deps.whySilent,
-        checkTeam: rt.checkTeam,
-        sessionMeta: (id) => this.sessions.get(id)?.launchChoice,
-        bench: rt.deps.bench,
-        stopSession: rt.deps.stopSession,
-        delegateStep: async (ws, step) => {
-          // Each step gets its own worktree, merged before the next one starts.
-          if (!ws.caseName || !(await repositoryOfCase(ws.caseName)))
-            throw new Error('the project folder is not a git repository');
-          return (await delegate({ ...step, caseName: ws.caseName }, rt.deps)).task.id;
-        },
-        broadcast: (ws, message) =>
-          this.broadcast(SseEvent.ChatMessage, { workspace: workspaceOfSpace(ws.id), message }),
-        broadcastTyping: (event) =>
-          this.broadcast(SseEvent.ChatTyping, { ...event, workspace: workspaceOfSpace(event.workspace) }),
-        online: (username) => this.sse.isUserConnected(username),
-        approvalStillPending: (id) => Boolean(approvalInbox.getById(id)),
-      });
-      const notify = rt.deps.notify;
-      rt.deps.notify = (task, change) => {
-        notify(task, change);
-        void chat.taskChanged(task, change).catch((e) => console.warn('[chat] task thread:', e));
-      };
-      registerAgentOrgRoutes(
-        this.app,
-        rt.deps,
-        rt.monitor,
-        (event, data) => this.broadcast(event, data),
-        async (workspaceId, leadAgentId, prompt) => {
-          const ws = (await listWorkspaces()).find((w) => w.id === workspaceId);
-          if (ws) await chat.deliver(ws, leadAgentId, prompt);
-        },
-        () => chat.checkLimitFallbacks(),
-        rt.checkChoice
-      );
-      registerTraceRoutes(this.app, {
-        screen: (sessionId) => {
-          const muxName = this.sessions.get(sessionId)?.muxName;
-          return muxName ? (this.mux.capturePaneText?.(muxName) ?? null) : null;
-        },
-      });
-      this.chatIdleListener = (sessionId) => {
-        chat.notifyIdle(sessionId);
-        void nudgeIdleWorker(sessionId, async (id, prompt) => {
-          await injectJson(`/api/sessions/${encodeURIComponent(id)}/input`, { input: `${prompt}\r`, useMux: true });
-        }).catch((e) => console.warn('[tasks] idle worker:', e));
-      };
-      this.chatService = chat;
-      registerChatRoutes(
-        this.app,
-        chat,
-        (e) => this.broadcast(SseEvent.ChatRead, e),
-        async (origin, crossed) => {
-          if (crossed) await notifyTokenLimit(origin);
-          await tickDelegation(rt.deps);
-        },
-        (item, answer) => answerApprovalItem(ctx, item, answer)
-      );
-      if (!this.testMode) {
-        // Watch all active chat/Lead/DM agent sessions for quota hits on the same 15s cadence
-        // as delegated task workers so ANY agent (not just delegated workers) fails over automatically.
-        this.cleanup.setInterval(
-          () => {
-            if (!readDaemonConfig().quotaFailover.enabled) return;
-            const startedAt = Date.now();
-            void chat
-              .checkLimitFallbacks()
-              .then((switched) => {
-                if (switched.length > 0) {
-                  recordDaemonRun({
-                    daemon: 'quotaFailover',
-                    at: Date.now(),
-                    status: 'success',
-                    modelUsed: 'system (failover watcher)',
-                    summary: `Auto-failed over ${switched.length} session(s): ${switched.join(', ')}.`,
-                    outputPaths: ['conclavehub.db (quota)'],
-                    durationMs: Date.now() - startedAt,
-                  });
-                }
-              })
-              .catch(() => {});
-          },
-          15_000,
-          {
-            description: 'Chat/Lead quota failover watcher',
-          }
-        );
-        const sweepOrphans = async () => {
-          const all = await listWorkspaces().catch(() => []);
-          for (const ws of all) {
-            await sweepOrphanChatFiles(peopleDmFiles(), peopleDmSpace(ws.id)).catch(() => {});
-            if (ws.host && ws.host !== 'local') continue;
-            const folder = await resolveCasePath(ws.caseName).catch(() => '');
-            if (folder) await sweepOrphanChatFiles(folder, ws.id).catch(() => {});
-          }
-        };
-        this.cleanup.setInterval(() => void sweepOrphans(), 6 * 3600_000, {
-          description: 'Orphan chat-file GC',
-        });
-        const idleTtlMin = Number(process.env.CONCLAVEHUB_IDLE_SESSION_TTL_MIN || 0);
-        if (Number.isFinite(idleTtlMin) && idleTtlMin > 0) {
-          const idleTtlMs = idleTtlMin * 60_000;
-          this.cleanup.setInterval(
-            () => {
-              const cutoff = Date.now() - idleTtlMs;
-              for (const [sid, s] of this.sessions) {
-                if (s.isWorking || this.respawnControllers.has(sid)) continue;
-                if (s.lastActivityAt < cutoff) {
-                  void this.cleanupSession(sid, true, 'idle_timeout').catch(() => {});
-                }
-              }
-            },
-            5 * 60_000,
-            { description: 'Idle session reaper' }
-          );
-        }
-      }
-      void repairCliMcp(enabledCliIds())
-        .then((fixed) => fixed.length && console.log(`[agents] repaired the ConclaveHub tools of: ${fixed.join(', ')}`))
-        .catch((e) => console.warn('[agents] tools repair:', e instanceof Error ? e.message : e))
-        .then(() => refreshCliMcpAllow(enabledCliIds()))
-        .then(
-          (fixed) =>
-            fixed.length && console.log(`[agents] added new agent tools to the allow list of: ${fixed.join(', ')}`)
-        )
-        .catch((e) => console.warn('[agents] allow-list refresh:', e instanceof Error ? e.message : e));
-      const roomViewer = (viewer: { clientId: string; username: string | null }) => {
-        if (isMultiUserMode() !== (viewer.username !== null)) return;
-        return this.sse.roomViewer(viewer.clientId, viewer.username);
-      };
-      const activity = createLiveRoomActivity({
-        room: async (mid) => {
-          const scope = parseLiveRoomId(mid);
-          const discussion = scope?.thread ? chat.discussion({ ...scope, thread: scope.thread }) : undefined;
-          return loadLiveRoom(mid, await listAgentTasks(), discussion);
-        },
-        workspace: getWorkspace,
-        tasks: listAgentTasks,
-        connected: (viewer) => !!roomViewer(viewer),
-        authorize: async ({ username }, room) => {
-          if (username === null) return !isMultiUserMode();
-          const scope = parseLiveRoomId(room.id);
-          return !!scope && canWatchLiveRoom(await findUser(username).catch(() => undefined), scope);
-        },
-        send: (viewer, payload) => {
-          const reply = roomViewer(viewer);
-          if (reply) this.sse.sendRoomActivity(reply, payload);
-        },
-        session: (ws, agent, room) => {
-          // A channel's room shows only the sessions doing its tasks; a thread's room also the agent's chat session.
-          const chatSession = parseLiveRoomId(room.id)?.thread ? chat.sessionOf(ws.id, agent) : undefined;
-          const id = room.workers[agent] ?? chatSession;
-          const s = id && this.sessions.get(id);
-          if (!s || s.remote || s.docker || s.adopt || s.paneExit) return;
-          const source = transcript(s);
-          const { env, conversation } = source ?? {};
-          const plan =
-            !s.customModel &&
-            !env?.CLAUDE_CONFIG_DIR &&
-            !env?.CODEX_HOME &&
-            !env?.COPILOT_HOME &&
-            [...readingsFromPlanUsage(getLatestPlanUsage(), Date.now()), ...rt.monitor.list()].find(
-              (r) => r.source === s.mode && r.tier === 'subscription'
-            );
-          return {
-            id: s.id,
-            identity: s.id + ':' + (conversation ?? ''),
-            busy: s.isWorking,
-            harness: s.mode,
-            model: s.displayModel?.model,
-            context: s.contextUsedPercent,
-            planRemaining: plan ? plan.remainingPct : undefined,
-            needsApproval:
-              s.screenBlocked || approvalInbox.listPending().some((a) => a.sessionId === s.id && a.kind !== 'idle'),
-            resolve: async () => (source ? resolveActivitySource(source) : undefined),
-          };
-        },
-      });
-      registerCharacterPreviewRoutes(this.app, {
-        preview: createCharacterPreview({ launch: launchCharacterPreview(join(__dirname, 'public')) }),
-        hostPolicy: () => this.getHostPolicy(),
-        authorize: (req, reply) => characterPreviewAuthorization(req, reply, authState),
-      });
-      registerLiveRoomRoutes(this.app, activity);
-      // Support agent (BRAINSTORM W): changes ConclaveHub's own source in a worktree; live only on Apply.
-      {
-        const repo = findRepoRoot();
-        const fromDist = /[\\/]dist[\\/]index\.js$/.test(process.argv[1] ?? '');
-        const support = repo
-          ? createSupportService({
-              repo,
-              startSession: async (dir, prompt, name, opts) => {
-                const mode = opts?.mode || 'claude';
-                const created = await injectJson('/api/sessions', {
-                  workingDir: dir,
-                  mode,
-                  ...(cliTakesSessionModel(mode as Parameters<typeof cliTakesSessionModel>[0]) && opts?.model
-                    ? { model: opts.model }
-                    : {}),
-                  name: name.slice(0, 128),
-                });
-                const id = (created.session as { id?: string } | undefined)?.id;
-                if (!id) throw new Error('session create returned no id');
-                await injectJson(`/api/sessions/${encodeURIComponent(id)}/interactive`, {});
-                void deliverSnapshotIfNeeded(
-                  mode,
-                  async () => '',
-                  () => this.sessions.get(id),
-                  undefined,
-                  prompt
-                );
-                return id;
-              },
-              send: async (id, text) => {
-                await injectJson(`/api/sessions/${encodeURIComponent(id)}/input`, { input: `${text}\r`, useMux: true });
-              },
-              stopSession: async (id) => {
-                await this.app.inject({
-                  method: 'DELETE',
-                  url: `/api/sessions/${encodeURIComponent(id)}`,
-                  headers: internalAuthHeaders(),
-                });
-              },
-              build: fromDist
-                ? () =>
-                    promisify(execFile)('npm', ['run', 'build'], {
-                      cwd: repo,
-                      timeout: 600_000,
-                      maxBuffer: 64 * 1024 * 1024,
-                    }).then(() => {})
-                : null,
-              restart: async (ticketId, commit) => {
-                const host = !this.host || this.host === '0.0.0.0' || this.host === '::' ? '127.0.0.1' : this.host;
-                const h = host.includes(':') ? `[${host}]` : host;
-                await spawnRestartHelper({
-                  repo,
-                  ticketId,
-                  commit,
-                  statusUrl: `${this.https ? 'https' : 'http'}://${h}:${this.boundPort}/api/status`,
-                  build: fromDist,
-                });
-                if (!process.env.VITEST) setTimeout(() => process.kill(process.pid, 'SIGTERM'), 500);
-              },
-            })
-          : null;
-        if (support) void support.recover().catch((e) => console.warn('[support] recover:', e));
-        registerSupportRoutes(
-          this.app,
-          support,
-          'Support needs ConclaveHub installed from a git checkout (git clone).'
-        );
-      }
-      // P3 §6: a member long-polls its host; it only acts once `member.json` is set (Agents panel → Host).
-      const member = createMemberClient({
-        local: async (method, url, body) => {
-          const res = await this.app.inject({
-            method,
-            url,
-            headers:
-              body === undefined
-                ? internalAuthHeaders()
-                : { 'content-type': 'application/json', ...internalAuthHeaders() },
-            payload: body as object | undefined,
-          });
-          const json = res.json() as Record<string, unknown> & { success?: boolean; error?: string };
-          if (res.statusCode >= 400 || json.success === false) throw new Error(json.error ?? `HTTP ${res.statusCode}`);
-          return json;
-        },
-        sessionAlive: (id) => {
-          const s = this.sessions.get(id);
-          return !!s && !s.paneExit;
-        },
-        transcriptOf: (id) => {
-          const s = this.sessions.get(id);
-          return s ? stripAnsiText(s.terminalBuffer) : null;
-        },
-        localEstop: isEstopActive,
-        fetch,
-        log: (m) => console.warn(m),
-      });
-      registerHostRoutes(this.app, member);
-      if (!this.testMode && !process.env.VITEST) void member.run();
-      this.app.addHook('onClose', async () => member.stop());
-    }
-    registerAgentSkillRoutes(this.app);
-    // "What agents learned": every non-human skill save reaches the page and the notification channels.
-    onSkillLearned((e) => {
-      this.broadcast(SseEvent.AgentSkillLearned, e);
-      void this.sendPushNotifications(SseEvent.AgentSkillLearned, {
-        message: `${e.agentId ?? 'shared'} ${e.status === 'active' ? 'learned' : 'drafted'} skill "${e.name}" (v${e.version})${e.blocked ? `, blocked: ${e.blocked}` : ''}`,
-      });
-    });
-    registerAdminRoutes(this.app, ctx);
-    registerOrchestratorRoutes(this.app, ctx);
-    registerWebviewRoutes(this.app, ctx, this.basePath);
-    registerBrowserRoutes(this.app);
-    registerWorkspaceEditorRoutes(this.app);
-    registerWorkspacePreviewRoutes(this.app);
-    registerTabLayoutRoutes(this.app, ctx);
-    registerMcpSyncRoutes(this.app);
-    registerConfigBackupRoutes(this.app, { reloadDiscord: () => this.discordBridge.reload() });
-    registerWebhookRoutes(this.app, {
-      notifier: this.webhookNotifier,
-      configDir: getDataDir(),
-      hostTitle: () => this.windowTitle,
-    });
-    registerDiscordRoutes(this.app, {
-      bridge: this.discordBridge,
-      configDir: getDataDir(),
-      ctx,
-      hostTitle: () => this.windowTitle,
-    });
-    this.messagingGateway.register({
-      id: 'discord',
-      label: 'Discord',
-      status: () => {
-        const st = this.discordBridge.gatewayState;
-        return {
-          id: 'discord',
-          label: 'Discord',
-          enabled: st !== 'off',
-          configured: st !== 'off',
-          connected: st === 'connected',
-          detail: this.discordBridge.gatewayError || st,
-        };
-      },
-      notify: async () => {
-        /* Discord receives rich session-tail notifications directly below */
-      },
-      stop: () => this.discordBridge.stop(),
-    });
-    this.messagingGateway.register({
-      id: 'telegram',
-      label: 'Telegram',
-      status: () => {
-        const s = this.telegramBridge.status();
-        return {
-          id: 'telegram',
-          label: 'Telegram',
-          enabled: s.enabled,
-          configured: s.configured,
-          connected: s.polling,
-          detail: s.lastError || (s.polling ? `polling (${s.allowedChatCount} chats)` : 'idle'),
-        };
-      },
-      notify: async (msg) => {
-        await this.telegramBridge.notify(msg);
-      },
-      stop: () => this.telegramBridge.stop(),
-    });
-    this.messagingGateway.register(this.slackBridge);
-    this.messagingGateway.register(this.whatsappBridge);
-    this.messagingGateway.register(this.matrixBridge);
-    if (!this.testMode) this.matrixBridge.start();
-    registerMessagingRoutes(this.app, {
-      gateway: this.messagingGateway,
-      telegram: this.telegramBridge,
-      slack: this.slackBridge,
-      whatsapp: this.whatsappBridge,
-      matrix: this.matrixBridge,
-      onEnterpriseInbound: async (msg) => {
-        if (!msg.workspaceId) return;
-        const label = msg.provider === 'google-chat' ? 'Google Chat' : 'Teams';
-        await this.app
-          .inject({
-            method: 'POST',
-            url: `/api/workspaces/${encodeURIComponent(msg.workspaceId)}/channels/${encodeURIComponent(msg.channel || 'general')}/messages`,
-            headers: { 'content-type': 'application/json', ...internalAuthHeaders() },
-            payload: { text: `[${label} · ${msg.sender}] ${msg.text}` },
-          })
-          .catch(() => {});
-      },
-    });
-    registerMcpHttpRoutes(this.app, {
-      getLoopbackUrl: () => `${this.https ? 'https' : 'http'}://127.0.0.1:${this.port}`,
-      version: APP_VERSION,
-    });
-    if (!this.testMode) {
-      // The gateway waits for restoreMuxSessions(): a reply during restore would be told the tab is gone.
-      this.discordBridge.hold();
-      void this.discordBridge.ensureLoaded().catch(() => undefined);
-      void this.telegramBridge.ensureLoaded().catch(() => undefined);
-      void this.slackBridge.ensureLoaded().catch(() => undefined);
-    }
-    registerDoctorRoutes(this.app);
-    registerSecurityRoutes(this.app);
-    registerCustomModelRoutes(this.app);
-    registerCliRegistryRoutes(this.app);
-    registerLocalModelRoutes(this.app, ctx);
+    registerSessionAndCaseRoutes(this, ctx);
+    registerAgentTeam(this, ctx, authState);
+    this.registerIntegrationRoutes(ctx);
 
     // Cron: build the service from the same context, recompute
     // due times for any persisted jobs, then expose it to its routes.
@@ -2431,533 +629,88 @@ export class WebServer extends EventEmitter {
     registerVoiceRoutes(this.app, ctx, () => this.getHostPolicy());
   }
 
-  /**
-   * Start a transcript watcher for a session.
-   * Creates a new watcher or updates an existing one with the new transcript path.
-   */
-  private startTranscriptWatcher(sessionId: string, transcriptPath: string): void {
-    let watcher = this.transcriptWatchers.get(sessionId);
-
-    if (!watcher) {
-      watcher = new TranscriptWatcher();
-
-      // Wire up transcript events to the respawn controller
-      watcher.on('transcript:complete', () => {
-        const controller = this.respawnControllers.get(sessionId);
-        if (controller) {
-          controller.signalTranscriptComplete();
-        }
-        this.broadcast(SseEvent.TranscriptComplete, { sessionId, timestamp: Date.now() });
-      });
-
-      watcher.on('transcript:plan_mode', () => {
-        const controller = this.respawnControllers.get(sessionId);
-        if (controller) {
-          controller.signalTranscriptPlanMode();
-        }
-        this.broadcast(SseEvent.TranscriptPlanMode, { sessionId, timestamp: Date.now() });
-      });
-
-      watcher.on('transcript:tool_start', (toolName: string) => {
-        this.broadcast(SseEvent.TranscriptToolStart, { sessionId, toolName, timestamp: Date.now() });
-      });
-
-      watcher.on('transcript:tool_end', (toolName: string, isError: boolean) => {
-        this.broadcast(SseEvent.TranscriptToolEnd, {
-          sessionId,
-          toolName,
-          isError,
-          timestamp: Date.now(),
-        });
-      });
-
-      watcher.on('transcript:error', (error: Error) => {
-        console.error(`[Transcript] Error for session ${sessionId}:`, error.message);
-      });
-
-      watcher.on('transcript:user_prompt', (text: string) => {
-        void this.captureIntentPrompt(sessionId, text);
-      });
-
-      this.transcriptWatchers.set(sessionId, watcher);
-    }
-
-    // Start or update the watcher with the transcript path
-    watcher.updatePath(transcriptPath);
+  /** Where a session's CLI writes its transcript, for the readers of live activity and token use. */
+  activitySource(s: Session) {
+    return activitySource(s);
   }
 
-  /**
-   * Read My Mind intent capture: fold one transcript user prompt into the
-   * case's intent profile (docs/readmymind-plan.md). Opt-in via
-   * `readMyMindEnabled` (default OFF) and claude-only; the mode gate is
-   * belt-and-braces since only hook-fed sessions have a transcript watcher.
-   */
-  private async captureIntentPrompt(sessionId: string, text: string): Promise<void> {
-    const session = this.sessions.get(sessionId);
-    // `mode === 'claude'` directly: the intent profile is fed from Claude's own
-    // transcript, so this is a claude question, not a hooks-available one (which
-    // `deepseek` now answers yes to).
-    if (!session || session.mode !== 'claude') return;
-    try {
-      const settings = await this.readSettings();
-      if (settings.readMyMindEnabled !== true) return;
-      intentStore.recordPrompt(session.owner, session.workingDir, sessionId, text);
-    } catch (err) {
-      console.warn(`[IntentStore] Capture failed for session ${sessionId}:`, err);
-    }
+  createChat(
+    threadBudgetReached: (origin: TaskOrigin) => boolean,
+    usage: ThreadTokenTracker,
+    rt: ConclaveHubRuntime,
+    injectJson: InjectJson
+  ) {
+    return createChat(this, threadBudgetReached, usage, rt, injectJson);
   }
 
-  /**
-   * Stop the transcript watcher for a session.
-   */
-  private stopTranscriptWatcher(sessionId: string): void {
-    const watcher = this.transcriptWatchers.get(sessionId);
-    if (watcher) {
-      watcher.removeAllListeners(); // Prevent memory leaks from attached listeners
-      watcher.stop();
-      this.transcriptWatchers.delete(sessionId);
-    }
+  startChatTimers(chat: ChatService): void {
+    return startChatTimers(this, chat);
   }
 
-  /** Debounced wrapper — coalesces rapid persistSessionState calls per session */
-  private persistSessionState(session: Session): void {
-    this.persistDeb.schedule(session.id, () => {
-      // Session may have been removed during debounce
-      if (this.sessions.has(session.id)) {
-        this._persistSessionStateNow(session);
-      }
-    });
+  registerIntegrationRoutes(ctx: RouteContext): void {
+    return registerIntegrationRoutes(this, ctx);
   }
 
-  /**
-   * Recovery half of Custom Model Endpoint Profiles: the env values a selection injects
-   * are never persisted (they carry the API key), so they are computed again from the
-   * endpoint store, through the SAME apply path the route uses. Undefined when the
-   * endpoint is gone or the CLI is unregistered: the bookkeeping is still restored so
-   * the selection can be cleared, and the pane keeps running on tmux's retained env.
-   */
-  private async _rebuildCustomModelEnv(
+  startTranscriptWatcher(sessionId: string, transcriptPath: string): void {
+    return startTranscriptWatcher(this, sessionId, transcriptPath);
+  }
+
+  captureIntentPrompt(sessionId: string, text: string): Promise<void> {
+    return captureIntentPrompt(this, sessionId, text);
+  }
+
+  stopTranscriptWatcher(sessionId: string): void {
+    return stopTranscriptWatcher(this, sessionId);
+  }
+
+  persistSessionState(session: Session): void {
+    return persistSessionState(this, session);
+  }
+
+  _rebuildCustomModelEnv(
     session: Session,
     saved: CustomModelBookkeeping,
     ownEnv: Record<string, string> = {}
   ): Promise<AppliedCustomModel | undefined> {
-    const entry = getCli(session.mode);
-    if (!entry) return undefined;
-    const endpoint = (await readCustomModelHosts(getDataDir())).find((h) => h.id === saved.endpointId);
-    if (!endpoint) {
-      console.warn(
-        `[WebServer] custom-model endpoint ${saved.endpointId} no longer exists; selection kept for clearing`
-      );
-      return undefined;
-    }
-    try {
-      // Boot recovery omits `workingDir` (no reason to re-answer a trust dialog that already
-      // fired once). The real-home lookup reads the record's own values, since the session's
-      // overrides hold what the previous run injected. `linkRealHomeEntry()` keeps what is
-      // there, so this only decides an entry that is missing, which an own home skips when it
-      // does not hold one. With no own home, or one that does not answer (probed under the
-      // bulk cap, this walks every saved session), a missing entry links from the SERVER's
-      // `DSH_HOME` or `CLAUDE_CONFIG_DIR`, or their defaults (~/.dsh, ~/.claude).
-      return applyCustomModelInjection(
-        entry,
-        endpoint,
-        saved.modelId,
-        session.id,
-        resolveCustomModelContextLength(endpoint, saved.modelId),
-        undefined,
-        await guardSessionConfigDirHome(entry, (envVar) => ownEnv[envVar], {})
-      );
-    } catch (err) {
-      console.warn('[WebServer] Failed to rebuild custom-model env on recovery:', err);
-      return undefined;
-    }
+    return rebuildCustomModelEnv(session, saved, ownEnv);
   }
 
-  /**
-   * Restore one persisted custom-model selection (both boot-recovery paths). The rebuilt
-   * bookkeeping must come from the CURRENT recipe, not from the saved record: this is the
-   * first feature where a shipped recipe changed KIND (deepseek: env redirect -> per-session
-   * patch home), so a selection saved by an old build restores with e.g. no `configDir`
-   * while the new recipe writes one, and clearing it later could then never delete the
-   * generated dir. `envKeys` is the UNION of saved and applied keys: the tmux session may
-   * still carry `setenv`s from both, and a clear has to unset every one.
-   *
-   * `ownEnv` is always passed, empty for a record saved before it existed: `_envOverrides`
-   * holds what the previous run injected, and only this record says what was the session's
-   * own. It meets the owner's grant again, like every other env override rebuilt from disk.
-   */
-  private async _restoreCustomModel(session: Session, saved: CustomModelBookkeeping): Promise<void> {
-    const ownEnv = (await clampEnvOverridesForOwner(session.owner, saved.ownEnv)) ?? {};
-    const applied = await this._rebuildCustomModelEnv(session, saved, ownEnv);
-    if (!applied) {
-      // Endpoint gone or CLI unregistered: restore the bookkeeping exactly as saved, which
-      // is what a later clear needs.
-      session.setCustomModel({ ...saved, ownEnv });
-      return;
-    }
-    session.setCustomModel(
-      {
-        ...saved,
-        ownEnv,
-        homeEnvVar: applied.homeEnvVar ?? saved.homeEnvVar,
-        // Prefer the current recipe's dir; keep the saved one when the recipe writes none,
-        // so a clear can still delete a directory an older recipe created.
-        configDir: applied.configDir ?? saved.configDir,
-        launchModel: applied.launchModel,
-        envKeys: [...new Set([...saved.envKeys, ...applied.envKeys])],
-      },
-      applied.envOverrides
-    );
+  _restoreCustomModel(session: Session, saved: CustomModelBookkeeping): Promise<void> {
+    return restoreCustomModel(this, session, saved);
   }
 
-  /** Persists full session state including respawn config to state.json */
-  private _persistSessionStateNow(session: Session): void {
-    // See session-manager.updateSessionState: __envOverrides is an internal disk-only
-    // field kept off SessionState to avoid leaking via API broadcasts.
-    const base = session.toState();
-    const envOverrides = session.getEnvOverridesForPersist();
-    // __attachmentHistory keeps the private (externalPath-bearing) history on disk,
-    // separate from the sanitized public attachmentHistory in toState().
-    const attachmentHistory = session.getAttachmentHistoryForPersist();
-    // __customModel keeps the selection's bookkeeping (injected env KEYS, config dir, launch
-    // model, the session's own home path; never an injected value or any other own value)
-    // so recovery can restore and later clear it.
-    const customModel = session.getCustomModelForPersist();
-    const state = {
-      ...base,
-      ...(envOverrides ? { __envOverrides: envOverrides } : {}),
-      ...(attachmentHistory ? { __attachmentHistory: attachmentHistory } : {}),
-      ...(customModel ? { __customModel: customModel } : {}),
-    } as SessionState;
-    const controller = this.respawnControllers.get(session.id);
-    if (controller) {
-      const config = controller.getConfig();
-      const timerInfo = this.respawnTimers.get(session.id);
-      const durationMinutes = timerInfo ? Math.round((timerInfo.endAt - timerInfo.startedAt) / 60000) : undefined;
-      state.respawnConfig = { ...config, durationMinutes };
-      // Use config.enabled instead of controller.state - this way the respawn
-      // will be restored on server restart even if it was temporarily stopped
-      // due to errors. Intentional stops via /respawn/stop call clearRespawnConfig().
-      state.respawnEnabled = config.enabled;
-    } else {
-      // Don't overwrite respawnConfig if it exists in state - preserve it for restart
-      const existingState = this.store.getSession(session.id);
-      if (existingState?.respawnConfig) {
-        state.respawnConfig = existingState.respawnConfig;
-        state.respawnEnabled = existingState.respawnConfig.enabled ?? false;
-      } else {
-        state.respawnEnabled = false;
-      }
-    }
-    this.store.setSession(session.id, state);
+  _persistSessionStateNow(session: Session): void {
+    return persistSessionStateNow(this, session);
   }
 
-  private saveRespawnConfig(sessionId: string, config: RespawnConfig, durationMinutes?: number): void {
+  saveRespawnConfig(sessionId: string, config: RespawnConfig, durationMinutes?: number): void {
     saveRespawnConfig(sessionId, config, this.mux, durationMinutes);
   }
 
   // Clean up all resources associated with a session
   // Track sessions currently being cleaned up to prevent concurrent cleanup races
-  private cleaningUp: Set<string> = new Set();
+  cleaningUp: Set<string> = new Set();
   /**
    * The subset of {@link cleaningUp} whose tmux session is being KILLED rather
    * than detached. The paste-image guard needs the difference: a detaching
    * session keeps running in tmux and still uses its working directory.
    */
-  private killingSessions: Set<string> = new Set();
+  killingSessions: Set<string> = new Set();
 
-  private async cleanupSession(sessionId: string, killMux: boolean = true, reason?: string): Promise<void> {
-    // Guard against concurrent cleanup of the same session
-    if (this.cleaningUp.has(sessionId)) return;
-    this.cleaningUp.add(sessionId);
-    if (killMux) this.killingSessions.add(sessionId);
-    // Refuse a start or attach from here on (Mentari-Studio/conclavehub#446): a start that
-    // raced this cleanup would launch a CLI in a tmux session whose record is
-    // about to be deleted, leaving an orphan the next boot rediscovers.
-    const session = this.sessions.get(sessionId);
-    session?.markClosing(true);
-
-    try {
-      if (killMux) await this.closeThreadTokenSession?.(sessionId).catch(() => {});
-      await this._doCleanupSession(sessionId, killMux, reason);
-    } finally {
-      this.cleaningUp.delete(sessionId);
-      this.killingSessions.delete(sessionId);
-      // A cleanup that failed leaves the session on the board, so it must be
-      // startable again.
-      if (this.sessions.get(sessionId) === session) session?.markClosing(false);
-    }
+  cleanupSession(sessionId: string, killMux: boolean = true, reason?: string): Promise<void> {
+    return cleanupSession(this, sessionId, killMux, reason);
   }
 
-  private async _doCleanupSession(
-    sessionId: string,
-    killMux: boolean,
-    reason?: string,
-    coordinateLayout = true
-  ): Promise<void> {
-    const session = this.sessions.get(sessionId);
-    this.keepWarmService.remove(sessionId);
-    // A closed session takes its place in the fetch schedule with it: otherwise a detached-and-forgotten id
-    // would still count as tracked, and its next run would land on a session that no longer exists.
-    this.gitFetchScheduler.remove(sessionId);
-    const pinned = session?.pinned === true || this.store.getSession(sessionId)?.pinned === true;
-    if (coordinateLayout && session && killMux && !pinned) {
-      return this.tabLayouts.runSessionDeletion([{ id: sessionId, owner: session.owner }], () =>
-        this._doCleanupSession(sessionId, killMux, reason, false)
-      );
-    }
-    const lifecycleLog = getLifecycleLog();
-    lifecycleLog.log({
-      event: killMux ? 'deleted' : 'detached',
-      sessionId,
-      name: session?.name,
-      mode: session?.mode,
-      reason: reason || 'unknown',
-    });
-
-    // Stop watching @fix_plan.md for this session
-    if (session) {
-      session.ralphTracker.stopWatchingFixPlan();
-    }
-
-    // Custom Model Endpoint Profiles: drop this session's swap-displacement notify flag
-    // (see _checkCustomModelSwapDisplacements below) so it can't linger in that Set forever.
-    this._customModelDisplacedNotified.delete(sessionId);
-
-    // Kill all subagents spawned by this session (scoped to sessionId to avoid cross-session kills)
-    if (session && killMux) {
-      try {
-        await subagentWatcher.killSubagentsForSession(session.workingDir, sessionId);
-      } catch (err) {
-        console.error(`[Server] Failed to kill subagents for session ${sessionId}:`, err);
-      }
-    }
-
-    // Stop and remove respawn controller - but save config first for restart recovery
-    const controller = this.respawnControllers.get(sessionId);
-    if (controller) {
-      // Save the config BEFORE removing controller, so it can be restored on restart
-      const config = controller.getConfig();
-      const timerInfo = this.respawnTimers.get(sessionId);
-      const durationMinutes = timerInfo ? Math.round((timerInfo.endAt - timerInfo.startedAt) / 60000) : undefined;
-      this.saveRespawnConfig(sessionId, config, durationMinutes);
-
-      controller.stop();
-      controller.removeAllListeners();
-      this.respawnControllers.delete(sessionId);
-      // Notify UI that respawn is stopped for this session
-      this.broadcast(SseEvent.RespawnStopped, { sessionId, reason: 'session_cleanup' });
-    }
-
-    // Clear respawn timer
-    const timerInfo = this.respawnTimers.get(sessionId);
-    if (timerInfo) {
-      clearTimeout(timerInfo.timer);
-      this.respawnTimers.delete(sessionId);
-    }
-
-    // Clear pending respawn start timer (from restoration grace period)
-    const pendingStart = this.pendingRespawnStarts.get(sessionId);
-    if (pendingStart) {
-      clearTimeout(pendingStart);
-      this.pendingRespawnStarts.delete(sessionId);
-    }
-
-    // Stop transcript watcher
-    this.stopTranscriptWatcher(sessionId);
-
-    // Stop and remove run summary tracker
-    const summaryTracker = this.runSummaryTrackers.get(sessionId);
-    if (summaryTracker) {
-      summaryTracker.recordSessionStopped();
-      summaryTracker.stop();
-      this.runSummaryTrackers.delete(sessionId);
-    }
-
-    // Clear pending persist-debounce timer (prevents stale closure holding session ref)
-    this.persistDeb.cancelKey(sessionId);
-
-    // Clear batches, per-session timers, and pending state updates
-    this.sse.cleanupSessionBatches(sessionId);
-
-    // Reset Ralph tracker on the session before cleanup
-    if (session) {
-      session.ralphTracker.fullReset();
-    }
-
-    // Clear Ralph state from store
-    this.store.removeRalphState(sessionId);
-
-    // Broadcast Ralph cleared to update UI
-    this.broadcast(SseEvent.SessionRalphLoopUpdate, {
-      sessionId,
-      state: {
-        enabled: false,
-        active: false,
-        completionPhrase: null,
-        startedAt: null,
-        cycleCount: 0,
-        maxIterations: null,
-        lastActivity: Date.now(),
-        elapsedHours: null,
-      },
-    });
-    this.broadcast(SseEvent.SessionRalphTodoUpdate, {
-      sessionId,
-      todos: [],
-      stats: { total: 0, pending: 0, inProgress: 0, completed: 0 },
-    });
-
-    // Stop session and remove listeners
-    if (session) {
-      // Accumulate tokens to global stats before removing session
-      // This preserves lifetime usage even after sessions are deleted
-      if (killMux && (session.inputTokens > 0 || session.outputTokens > 0 || session.totalCost > 0)) {
-        this.store.addToGlobalStats(session.inputTokens, session.outputTokens, session.totalCost);
-        // Record to daily stats (for what hasn't been recorded yet via periodic recording)
-        const lastRecorded = this.lastRecordedTokens.get(sessionId) || { input: 0, output: 0 };
-        const deltaInput = session.inputTokens - lastRecorded.input;
-        const deltaOutput = session.outputTokens - lastRecorded.output;
-        if (deltaInput > 0 || deltaOutput > 0) {
-          this.store.recordDailyUsage(deltaInput, deltaOutput, sessionId);
-        }
-        this.lastRecordedTokens.delete(sessionId);
-        console.log(
-          `[Server] Added to global stats: ${session.inputTokens + session.outputTokens} tokens, $${session.totalCost.toFixed(4)} from session ${sessionId}`
-        );
-      }
-
-      // Explicitly remove stored listeners to break closure references (prevents memory leak)
-      const listeners = this.sessionListenerRefs.get(sessionId);
-      if (listeners) {
-        detachSessionListeners(session, listeners);
-        this.sessionListenerRefs.delete(sessionId);
-      }
-
-      session.removeAllListeners();
-      // Close any active file streams for this session
-      fileStreamManager.closeSessionStreams(sessionId);
-      // Drop live external attachment registrations for this session
-      attachmentRegistry.clearSession(sessionId);
-      folderGrants.clearSession(sessionId);
-      // Stop watching for images in this session's directory
-      imageWatcher.unwatchSession(sessionId);
-      // Clean up pasted images directory for this session. The dir belongs to the
-      // working directory rather than the session, so it stays while another live
-      // session in the same case still uses it (Mentari-Studio/conclavehub#446).
-      if (
-        killMux &&
-        session.workingDir &&
-        !pasteImageDirInUseByOtherSession({
-          live: this.sessions.values(),
-          persisted: Object.entries(this.store.getSessions()).map(([id, record]) => ({
-            id,
-            workingDir: record.workingDir,
-            status: record.status,
-          })),
-          closingId: sessionId,
-          workingDir: session.workingDir,
-          killing: this.killingSessions,
-        })
-      ) {
-        // Both upload dirs, the pre-move one too; uploadDirs() lists only real
-        // directories that are not the data dir and do not contain it, none for a
-        // remote session, and nothing on a workspace whose bounded probe did not
-        // answer (pastCap: this acts on one path at the user's request).
-        for (const uploadDir of await uploadDirs(session, { pastCap: true })) {
-          try {
-            await fs.rm(uploadDir, { recursive: true, force: true });
-          } catch {
-            // Best-effort cleanup
-          }
-        }
-      }
-      // Drop the agent skill's preamble cache for this session (seeded at create).
-      // killMux only: a detach leaves the session recoverable, and its agent would
-      // come back to a loader whose file we deleted.
-      if (killMux) {
-        void removeAgentSessionPreamble(sessionId);
-        // The per-session custom-model config dir carries the endpoint's API key (pi and
-        // omp embed it literally); it must not outlive the session it was written for.
-        removeConfigDir(customModelConfigDir(sessionId));
-      }
-      if (killMux) {
-        // ConclaveHub insights: the session's record leaves state.json below, so keep its counters
-        // on the agent's session entry (a no-op for a session that is not an agent's).
-        void updateAgentSession(sessionId, {
-          usage: {
-            inputTokens: session.inputTokens,
-            outputTokens: session.outputTokens,
-            totalCost: session.totalCost,
-            endedAt: Date.now(),
-          },
-        }).catch(() => {});
-        void removeSnapshot(sessionId).catch(() => {});
-        forgetAgentSession(sessionId);
-      }
-      await session.stop(killMux);
-      this.sessions.delete(sessionId);
-      // Only remove from state.json if we're also killing the mux session.
-      // When killMux=false (server shutdown), preserve state for recovery.
-      if (killMux) {
-        // The edit history goes with the record; a pinned session's demoted record keeps it.
-        if (this.store.demoteOrRemoveSession(sessionId) !== 'preserved') this.forgetEditHistory(sessionId);
-      }
-    }
-
-    // Release anything blocked on this session, in the documented order: 'exit'
-    // first so an until=exit caller gets its signal, then cancelAll so everyone
-    // else resolves with ended:true instead of timing out.
-    //
-    // The 'exit' here is NOT redundant with the PTY-exit listener: listeners are
-    // detached a few lines above, before `session.stop()`, so on a delete the
-    // session's own exit event never reaches the registry.
-    // The agent inbox goes with a DELETED session only. killMux=false is shutdown or
-    // detach: mail posted before that is still there when the session is re-attached
-    // (while detached, the routes answer 404, so nothing new arrives). Before
-    // cancelAll, so a reader released by it reads an empty inbox.
-    if (killMux) {
-      agentInbox.drop(sessionId);
-      // A real delete only: a detach (killMux=false) leaves the session running and re-attachable.
-      void this.discordBridge.sessionDeleted(sessionId).catch(() => undefined);
-    }
-    sessionWaits.notifySignal(sessionId, 'exit');
-    sessionWaits.cancelAll(sessionId);
-    approvalInbox.resolveForSession(sessionId, 'session_ended');
-    // Wake state goes with the session on EVERY cleanup path (delete routes, the cron
-    // and admin paths, scheduled-run teardown, error paths) — that is why it lives here
-    // rather than in the two delete routes, where it left an entry behind, including up
-    // to 4 KB of the user's buffered keystrokes.
-    this.remoteWake?.drop(sessionId);
-
-    this.broadcast(SseEvent.SessionDeleted, { id: sessionId });
+  _doCleanupSession(sessionId: string, killMux: boolean, reason?: string, coordinateLayout = true): Promise<void> {
+    return doCleanupSession(this, sessionId, killMux, reason, coordinateLayout);
   }
 
-  private async sendConclaveHubShell(reply: FastifyReply): Promise<FastifyReply> {
-    // Read per request: the file is small and dev edits show without a restart.
-    // Matches `<base href="/">` and the `<base href="/" />` Prettier writes.
-    let html = (await fs.readFile(join(__dirname, 'public', 'conclavehub', 'index.html'), 'utf-8')).replace(
-      /<base href="\/"\s*\/?>/,
-      `<base href="${escapeHtmlText(this.basePath + '/')}">`
-    );
-    html = this.cacheBustAssets(html);
-    return reply.header('Cache-Control', 'no-cache').type('text/html; charset=utf-8').send(html);
+  sendConclaveHubShell(reply: FastifyReply): Promise<FastifyReply> {
+    return sendConclaveHubShell(this, reply);
   }
 
-  private async sendTerminalShell(reply: FastifyReply, sessionId: string): Promise<FastifyReply> {
-    const safeId = JSON.stringify(sessionId).replace(/</g, '\\u003c');
-    const baseScript = this.basePath ? `window.__CONCLAVEHUB_BASE__=${JSON.stringify(this.basePath)};` : '';
-    const mode = this.sessions.get(sessionId)?.mode;
-    const pages = !!mode && !!getCli(mode)?.capabilities.transcriptPageKeys;
-    let html = (await fs.readFile(join(__dirname, 'public', 'conclavehub', 'terminal.html'), 'utf-8'))
-      .replace(/<base href="\/"\s*\/?>/, `<base href="${escapeHtmlText(this.basePath + '/')}">`)
-      .replace(
-        '</head>',
-        () =>
-          `<script>${baseScript}window.__CONCLAVEHUB_SOLO__=${safeId};window.__CONCLAVEHUB_PAGE_KEYS__=${pages};</script>\n</head>`
-      );
-    html = this.cacheBustAssets(html);
-    return reply.header('Cache-Control', 'no-cache').type('text/html; charset=utf-8').send(html);
+  sendTerminalShell(reply: FastifyReply, sessionId: string): Promise<FastifyReply> {
+    return sendTerminalShell(this, reply, sessionId);
   }
 
   /** mtime memo for asset cache-busting (keyed by absolute path). A full index
@@ -2965,244 +718,34 @@ export class WebServer extends EventEmitter {
    *  `/index.html` and `/session/:id` hit would re-stat them all. A 1s TTL keeps
    *  a burst of renders cheap while still picking up an edited/redeployed file
    *  within a second (no server restart needed). */
-  private _assetVersionMemo = new Map<string, { v: number; ts: number }>();
-  private assetVersion(absPath: string): number | null {
-    const now = Date.now();
-    const hit = this._assetVersionMemo.get(absPath);
-    if (hit && now - hit.ts < 1000) return hit.v;
-    try {
-      const v = Math.floor(statSync(absPath).mtimeMs);
-      this._assetVersionMemo.set(absPath, { v, ts: now });
-      return v;
-    } catch {
-      return null;
-    }
+  _assetVersionMemo = new Map<string, { v: number; ts: number }>();
+
+  cacheBustAssets(html: string): string {
+    return cacheBustAssets(this, html);
   }
 
-  /** Append ?v=<mtime> to every same-origin .js/.css reference in the page so a
-   *  normal reload always serves the latest. */
-  private cacheBustAssets(html: string): string {
-    const publicDir = join(__dirname, 'public');
-    return html.replace(/(\s(?:src|href)=")([^"?:]+\.(?:js|css))(")/g, (full, pre, ref, post) => {
-      const v = this.assetVersion(join(publicDir, ref));
-      return v === null ? full : `${pre}${ref}?v=${v}${post}`;
-    });
+  setupSessionListeners(session: Session): Promise<void> {
+    return setupSessionListeners(this, session);
   }
 
-  private async setupSessionListeners(session: Session): Promise<void> {
-    // First keep-warm evaluation: publishes the effective opt-in for the Session Options
-    // readout even before any cache report arrives.
-    void this.keepWarmService.schedule(session.id);
-    // Before every start of a NEW agent process the session asks this (a fresh pane, the
-    // respawn of a dead one, a restart in place; never an attach to an agent that runs).
-    // The model ConclaveHub runs on this Mac is the one endpoint with something to say: no agent
-    // is started on it while its runtime is down or its model is not the one that was
-    // installed. Every other session, and every other endpoint, is answered `undefined`.
-    // Set on every call, above the idempotency return: it holds no state of its own.
-    session.setLaunchGuard(async () => {
-      const selection = session.customModel;
-      if (!selection) return undefined;
-      return getLocalModelService().launchRefusalMessage(selection.endpointId, selection.modelId);
-    });
-    // Idempotent: the wiring exit handler detaches ALL listeners on every PTY exit
-    // (removeSessionListenerRefs), so the re-attach routes (/interactive,
-    // /interactive-respawn, /shell) call this again to restore observability
-    // (terminal SSE, error/exit broadcasts, the COD-118 respawnBreakerTripped
-    // handler). Skip when the refs are still attached to avoid double-wiring.
-    if (this.sessionListenerRefs.has(session.id)) return;
-
-    // Create run summary tracker for this session
-    const summaryTracker = new RunSummaryTracker(session.id, session.name);
-    this.runSummaryTrackers.set(session.id, summaryTracker);
-    summaryTracker.recordSessionStarted(session.mode, session.workingDir);
-
-    // Set working directory for Ralph tracker to auto-load @fix_plan.md (not supported for external CLIs).
-    // A remote session's workingDir is a path on the remote host, and the watcher reads and
-    // fs.watch()es it on the LOCAL disk, so a remote session only records the path: the fix plan stays
-    // authoritative as for a local session (keeping the output-based completion guessers off), and its
-    // file is read over ssh only on an explicit import (fix-plan/read).
-    // ⚠️ An ADOPTED session is skipped outright: Ralph is refused for one anyway, and its
-    // `workingDir` is the neutral wrapper folder, not the foreign pane's work.
-    if (!isExternalCliMode(session.mode) && !session.isAdopted) {
-      if (session.remote) {
-        session.ralphTracker.setRemoteWorkingDir(session.workingDir);
-      } else {
-        session.ralphTracker.setWorkingDir(session.workingDir);
-      }
-    }
-
-    // Start watching for new images in this session's working directory (if enabled globally and per-session).
-    // A remote session's workingDir is a path on the remote host, and the watcher watches it on the LOCAL
-    // disk, so it is skipped there (the per-session and app-wide toggles skip it too). An ADOPTED session
-    // is skipped for the same reason as the Ralph watcher above: nothing in its wrapper folder is the
-    // foreign pane's work.
-    if ((await this.isImageWatcherEnabled()) && session.imageWatcherEnabled && !session.remote && !session.isAdopted) {
-      imageWatcher.watchSession(session.id, session.workingDir);
-    }
-
-    // Create and attach all listener handlers via dependency injection
-    const listeners = createSessionListeners(session, this.buildSessionListenerDeps());
-    this.sessionListenerRefs.set(session.id, listeners);
-    attachSessionListeners(session, listeners);
-  }
-
-  /** Build the deps object for session listener wiring. */
-  private buildSessionListenerDeps() {
-    return {
-      broadcast: this.broadcast.bind(this),
-      keepWarmSchedule: (id: string) => void this.keepWarmService.schedule(id),
-      batchTerminalData: this.batchTerminalData.bind(this),
-      batchTaskUpdate: this.batchTaskUpdate.bind(this),
-      broadcastSessionStateDebounced: this.broadcastSessionStateDebounced.bind(this),
-      sendPushNotifications: this.sendPushNotifications.bind(this),
-      persistSessionState: this.persistSessionState.bind(this),
-      getSessionStateWithRespawn: this.getSessionStateWithRespawn.bind(this),
-      getRunSummaryTracker: (id: string) => this.runSummaryTrackers.get(id),
-      stopTranscriptWatcher: this.stopTranscriptWatcher.bind(this),
-      cleanupSessionBatches: (id: string) => this.sse.cleanupSessionBatches(id),
-      cancelPersistDebounce: (id: string) => this.persistDeb.cancelKey(id),
-      removeRunSummaryTracker: (id: string) => {
-        const tracker = this.runSummaryTrackers.get(id);
-        if (tracker) {
-          tracker.recordSessionStopped();
-          tracker.stop();
-          this.runSummaryTrackers.delete(id);
-        }
-      },
-      removeSessionListenerRefs: (id: string) => {
-        const refs = this.sessionListenerRefs.get(id);
-        const sess = this.sessions.get(id);
-        if (refs && sess) {
-          detachSessionListeners(sess, refs);
-        }
-        this.sessionListenerRefs.delete(id);
-      },
-      cleanupRespawnOnExit: (id: string) => {
-        const controller = this.respawnControllers.get(id);
-        if (controller) {
-          controller.stop();
-          controller.removeAllListeners();
-          this.respawnControllers.delete(id);
-        }
-        const timerInfo = this.respawnTimers.get(id);
-        if (timerInfo) {
-          clearTimeout(timerInfo.timer);
-          this.respawnTimers.delete(id);
-        }
-      },
-      getStore: () => this.store,
-      registerAttachment: (id: string, filePath: string, source: 'external' | 'codex-generated') =>
-        this.registerAttachment(id, filePath, source),
-      updateSessionName: (id: string, name: string) => this.mux.updateSessionName(id, name),
-      // Opt-in: the first prompt lands in the tab name, mux-sessions.json, every
-      // session:updated broadcast and /api/search, so it is a choice, not a default.
-      isAutoNameEnabled: async () => (await this.readSettings()).autoNameSessions === true,
-    };
-  }
-
-  /**
-   * Register a terminal-requested external file as a live attachment and
-   * broadcast it. Triggered by the session's `attachmentRequested` event
-   * (conclavehub://attach magic links). Because terminal output is
-   * attacker-influenceable (a prompt-injected session can print an arbitrary
-   * `conclavehub://attach?path=` link), the scanned path is FORCE-confined to the
-   * session workspace — passive magic links can't expose arbitrary host files.
-   * Deliberate cross-workspace attachment goes through the explicit,
-   * Origin-guarded `POST /attachments` route (and `conclavehub attach`, which POSTs
-   * directly inside a managed session). Codex-mode `Saved to:` requests
-   * (`source: 'codex-generated'`) instead go through
-   * registerGeneratedArtifactAttachment, which stays force-confined unless the
-   * realpath-resolved target is inside the workspace or a home-anchored
-   * `~/.codex*` generated-artifact directory. Registration also enforces the
-   * COD-53 blocklist as defense-in-depth.
-   */
-  private async registerAttachment(
-    sessionId: string,
-    filePath: string,
-    source: 'external' | 'codex-generated'
-  ): Promise<void> {
-    const session = this.sessions.get(sessionId);
-    if (!session) return;
-    // ⚠️ A link scanned from an adopted pane was printed by a process on another host or in a
-    // container, while confinement here would be to this host's `/tmp`, the wrapper's folder.
-    if (session.isAdopted) return;
-    const event =
-      source === 'codex-generated'
-        ? await registerGeneratedArtifactAttachment({
-            sessionId,
-            filePath,
-            sessionWorkingDir: session.workingDir,
-            remote: session.remote,
-          })
-        : await registerExternalAttachment(sessionId, filePath, {
-            sessionWorkingDir: session.workingDir,
-            forceWorkspaceConfinement: true,
-            remote: session.remote,
-          });
-    const record = attachmentRegistry.get(sessionId, event.attachmentId);
-    if (record) {
-      session.upsertAttachmentHistory(
-        buildExternalAttachmentHistoryItem({
-          sessionId,
-          externalPath: record.filePath,
-          fileName: record.fileName,
-          extension: record.extension,
-          size: record.size,
-          mtimeMs: record.mtimeMs,
-          timestamp: event.timestamp,
-        })
-      );
-      this.persistSessionState(session);
-    }
-    this.broadcast(SseEvent.AttachmentDetected, event);
+  registerAttachment(sessionId: string, filePath: string, source: 'external' | 'codex-generated'): Promise<void> {
+    return registerAttachment(this, sessionId, filePath, source);
   }
 
   private setupRespawnListeners(sessionId: string, controller: RespawnController): void {
-    wireRespawnListeners(sessionId, controller, this.buildRespawnWiringDeps());
+    wireRespawnListeners(sessionId, controller, buildRespawnWiringDeps(this));
   }
 
   private setupTimedRespawn(sessionId: string, durationMinutes: number): void {
-    setupTimedRespawn(sessionId, durationMinutes, this.buildRespawnWiringDeps());
+    setupTimedRespawn(sessionId, durationMinutes, buildRespawnWiringDeps(this));
   }
 
-  private restoreRespawnController(session: Session, config: PersistedRespawnConfig, source: string): void {
-    restoreRespawnController(session, config, source, this.buildRespawnWiringDeps());
+  restoreRespawnController(session: Session, config: PersistedRespawnConfig, source: string): void {
+    restoreRespawnController(session, config, source, buildRespawnWiringDeps(this));
   }
 
-  private buildRespawnWiringDeps(): RespawnWiringDeps {
-    return {
-      broadcast: this.broadcast.bind(this),
-      sendPushNotifications: this.sendPushNotifications.bind(this),
-      persistSessionState: this.persistSessionState.bind(this),
-      getSession: (id) => this.sessions.get(id),
-      sessionExists: (id) => this.sessions.has(id),
-      getRunSummaryTracker: (id) => this.runSummaryTrackers.get(id),
-      getRespawnControllers: () => this.respawnControllers,
-      getRespawnTimers: () => this.respawnTimers,
-      getPendingRespawnStarts: () => this.pendingRespawnStarts,
-      teamWatcher: this.teamWatcher,
-      serverStartTime: this.serverStartTime,
-      respawnRestoreGracePeriodMs: 2 * 60 * 1000,
-      mux: this.mux,
-    };
-  }
-
-  // Helper to get custom CLAUDE.md template path from settings
-  private async getDefaultClaudeMdPath(): Promise<string | undefined> {
-    const settingsPath = dataPath('settings.json');
-
-    try {
-      const content = await fs.readFile(settingsPath, 'utf-8');
-      const settings = JSON.parse(content);
-      if (settings.defaultClaudeMdPath) {
-        return settings.defaultClaudeMdPath;
-      }
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-        console.error('Failed to read settings:', err);
-      }
-    }
-    return undefined;
+  getDefaultClaudeMdPath(): Promise<string | undefined> {
+    return getDefaultClaudeMdPath();
   }
 
   // Read ~/.conclavehub/settings.json once and return the parsed object.
@@ -3210,786 +753,128 @@ export class WebServer extends EventEmitter {
   // The settings PUT route writes the file without invalidating this cache, so
   // callers that must observe a just-saved value (e.g. renderIndexHtml on a
   // post-save reload) pass forceFresh=true to bypass the cache.
-  private _settingsCache: { data: Record<string, unknown>; ts: number } | null = null;
-  private async readSettings(forceFresh = false): Promise<Record<string, unknown>> {
-    const now = Date.now();
-    if (!forceFresh && this._settingsCache && now - this._settingsCache.ts < 2000) {
-      return this._settingsCache.data;
-    }
-    const settingsPath = dataPath('settings.json');
-    try {
-      const content = await fs.readFile(settingsPath, 'utf-8');
-      const data = JSON.parse(content) as Record<string, unknown>;
-      this._settingsCache = { data, ts: now };
-      return data;
-    } catch {
-      return {};
-    }
+  _settingsCache: { data: Record<string, unknown>; ts: number } | null = null;
+
+  readSettings(forceFresh = false): Promise<Record<string, unknown>> {
+    return readSettings(this, forceFresh);
   }
 
-  // Helper to get global Nice priority config from settings
-  private async getGlobalNiceConfig(): Promise<NiceConfig | undefined> {
-    const settings = await this.readSettings();
-    const nice = settings.nice as { enabled?: boolean; niceValue?: number } | undefined;
-    if (nice && nice.enabled) {
-      return {
-        enabled: nice.enabled ?? false,
-        niceValue: nice.niceValue ?? DEFAULT_NICE_CONFIG.niceValue,
-      };
-    }
-    return undefined;
+  getGlobalNiceConfig(): Promise<NiceConfig | undefined> {
+    return getGlobalNiceConfig(this);
   }
 
-  // Helper to get Claude CLI startup mode from settings
-  private async getClaudeModeConfig(): Promise<{ claudeMode?: ClaudeMode; allowedTools?: string }> {
-    const settings = await this.readSettings();
-    const claudeMode = settings.claudeMode as string | undefined;
-    const allowedTools = settings.allowedTools as string | undefined;
-    // Only return valid modes
-    if (
-      claudeMode === 'dangerously-skip-permissions' ||
-      claudeMode === 'auto' ||
-      claudeMode === 'normal' ||
-      claudeMode === 'allowedTools'
-    ) {
-      return { claudeMode, allowedTools };
-    }
-    return {};
+  getClaudeModeConfig(): Promise<{ claudeMode?: ClaudeMode; allowedTools?: string }> {
+    return getClaudeModeConfig(this);
   }
 
-  // Resolve the bounds-clamped terminal-history config from settings.json.
-  private async getTerminalHistoryConfig() {
-    const settings = await this.readSettings();
-    return resolveTerminalHistoryConfig(settings);
+  getTerminalHistoryConfig() {
+    return getTerminalHistoryConfig(this);
   }
 
-  // Whether the ConclaveHub agent skill is injected into a session's workspace on create
-  // (synced `agentSkillEnabled` setting; docs/agent-control-plan.md §2). Default ON
-  // since 1.50.0, like `workspaceHooksEnabled` below: an absent key means a user who
-  // has never touched the switch, and only an explicit false turns it off. The copy
-  // ignores itself in git (`.gitignore` of `*`, see installAgentSkillInto), so the
-  // default leaves a user's `git status` clean.
-  private async getAgentSkillEnabled(): Promise<boolean> {
-    const settings = await this.readSettings();
-    return settings.agentSkillEnabled !== false;
+  getAgentSkillEnabled(): Promise<boolean> {
+    return getAgentSkillEnabled(this);
   }
 
-  // Whether pending agent-inbox mail is snapshotted to disk (synced
-  // `agentInboxPersistEnabled` setting). Default OFF: an absent key writes nothing.
-  private async getAgentInboxPersistEnabled(): Promise<boolean> {
-    const settings = await this.readSettings();
-    return settings.agentInboxPersistEnabled === true;
+  getAgentInboxPersistEnabled(): Promise<boolean> {
+    return getAgentInboxPersistEnabled(this);
   }
 
-  // Whether a Claude session installs ConclaveHub's hooks block into its workspace
-  // (synced `workspaceHooksEnabled` setting). Default ON — an absent key means a
-  // user who has never seen this setting, and OFF for them would mean no tab
-  // alerts, no Approvals Inbox and no respawn idle signals in every workspace
-  // ConclaveHub did not scaffold itself.
-  /**
-   * Forward an interactive non-idle CLI prompt from a running delegated worker
-   * to the workspace Lead so the Lead can answer routine prompts or escalate to
-   * the human.
-   */
-  private async forwardWorkerPromptToLead(item: ApprovalItem): Promise<void> {
-    if (item.kind === 'idle' || !this.chatService) return;
-    const task = await taskForWorker(item.sessionId).catch(() => undefined);
-    if (!task) return;
-    const ws = task.origin
-      ? await getWorkspace(task.origin.workspace).catch(() => undefined)
-      : await workspaceForCase(task.caseName).catch(() => undefined);
-    if (!ws) return;
-    if (item.answerInTerminal) {
-      this.chatService.notifyWorkerTerminalPrompt(ws, item, task);
-      return;
-    }
-    if (!ws.lead || ws.lead === task.to) return;
-    this.chatService.notifyWorkerPrompt(ws, item, task);
+  getWorkspaceHooksEnabled(): Promise<boolean> {
+    return getWorkspaceHooksEnabled(this);
   }
 
-  private async getWorkspaceHooksEnabled(): Promise<boolean> {
-    const settings = await this.readSettings();
-    return settings.workspaceHooksEnabled !== false;
+  getClaudeVoiceEnabled(): Promise<boolean> {
+    return getClaudeVoiceEnabled(this);
   }
 
-  // Whether browser dictation may use this machine's Claude Code credentials
-  // (synced `claudeVoiceEnabled` setting, default OFF; docs/claude-voice-plan.md).
-  // OFF by default because turning it on spends the operator's Claude subscription
-  // on transcription for anyone who can reach the UI.
-  private async getClaudeVoiceEnabled(): Promise<boolean> {
-    const settings = await this.readSettings();
-    return settings.claudeVoiceEnabled === true;
-  }
-
-  private async getVoiceSttConfig(): Promise<{
+  getVoiceSttConfig(): Promise<{
     provider: 'claude' | 'custom';
     url: string;
     model: string;
     apiKey: string;
     language: string;
   }> {
-    const settings = await this.readSettings(true);
-    const envUrl = process.env.CONCLAVEHUB_STT_URL?.trim() || '';
-    const url = (typeof settings.voiceSttUrl === 'string' ? settings.voiceSttUrl.trim() : '') || envUrl;
-    const rawProvider = settings.voiceSttProvider;
-    const provider: 'claude' | 'custom' =
-      rawProvider === 'custom' || (rawProvider !== 'claude' && Boolean(envUrl)) ? 'custom' : 'claude';
-    const model =
-      (typeof settings.voiceSttModel === 'string' ? settings.voiceSttModel.trim() : '') ||
-      process.env.CONCLAVEHUB_STT_MODEL?.trim() ||
-      'Systran/faster-whisper-base';
-    const apiKey =
-      (typeof settings.voiceSttApiKey === 'string' ? settings.voiceSttApiKey.trim() : '') ||
-      process.env.CONCLAVEHUB_STT_API_KEY?.trim() ||
-      '';
-    const language =
-      (typeof settings.voiceSttLanguage === 'string' ? settings.voiceSttLanguage.trim() : '') ||
-      process.env.CONCLAVEHUB_STT_LANGUAGE?.trim() ||
-      '';
-    return { provider, url, model, apiKey, language };
+    return getVoiceSttConfig(this);
   }
 
-  /**
-   * Read My Mind predictor model (docs/readmymind-plan.md): `readMyMindModel`
-   * setting, defaulting to the AI-checker opus model. Prediction quality is
-   * the product and runs only on an explicit press, so the cost profile is
-   * nothing like the idle checker's.
-   */
-  private async getReadMyMindModel(): Promise<string> {
-    const settings = await this.readSettings();
-    const model = typeof settings.readMyMindModel === 'string' ? settings.readMyMindModel.trim() : '';
-    return model || AI_CHECK_MODEL;
+  getReadMyMindModel(): Promise<string> {
+    return getReadMyMindModel(this);
   }
 
-  // Helper to get model configuration from settings
-  private async getModelConfig(): Promise<{
+  getModelConfig(): Promise<{
     defaultModel?: string;
     agentTypeOverrides?: Record<string, string>;
   } | null> {
-    const settings = await this.readSettings();
-    return (
-      (settings.modelConfig as {
-        defaultModel?: string;
-        agentTypeOverrides?: Record<string, string>;
-      }) || null
-    );
+    return getModelConfig(this);
   }
 
-  private async startScheduledRun(
+  startScheduledRun(
     prompt: string,
     workingDir: string,
     durationMinutes: number,
     owner?: string
   ): Promise<ScheduledRun> {
-    const id = uuidv4();
-    const now = Date.now();
-
-    const run: ScheduledRun = {
-      id,
-      prompt,
-      workingDir,
-      durationMinutes,
-      startedAt: now,
-      endAt: now + durationMinutes * 60 * 1000,
-      status: 'running',
-      sessionId: null,
-      completedTasks: 0,
-      totalCost: 0,
-      logs: [`[${new Date().toISOString()}] Scheduled run started`],
-      // Multi-user: stamp the requesting user so the spawned Session is owned +
-      // permission-downgraded, and list/delete stay owner-scoped.
-      owner,
-    };
-
-    this.scheduledRuns.set(id, run);
-    this.broadcast(SseEvent.ScheduledCreated, run);
-
-    // Start the run loop (fire-and-forget with error handling)
-    this.runScheduledLoop(id).catch((err) => {
-      console.error(`[WebServer] Scheduled run ${id} failed:`, err);
-      const failedRun = this.scheduledRuns.get(id);
-      if (failedRun && failedRun.status === 'running') {
-        failedRun.status = 'stopped';
-        failedRun.logs.push(`[${new Date().toISOString()}] Error: ${getErrorMessage(err)}`);
-        this.broadcast(SseEvent.ScheduledStopped, { id, reason: 'error' });
-      }
-    });
-
-    return run;
+    return startScheduledRun(this, prompt, workingDir, durationMinutes, owner);
   }
 
-  private async runScheduledLoop(runId: string): Promise<void> {
-    const run = this.scheduledRuns.get(runId);
-    if (!run || run.status !== 'running') return;
-
-    const addLog = (msg: string) => {
-      run.logs.push(`[${new Date().toISOString()}] ${msg}`);
-      this.broadcast(SseEvent.ScheduledLog, { id: runId, log: run.logs[run.logs.length - 1] });
-    };
-
-    while (Date.now() < run.endAt && run.status === 'running') {
-      // Check session limit before creating new session
-      if (this.sessions.size >= MAX_CONCURRENT_SESSIONS) {
-        addLog(`Waiting: maximum concurrent sessions (${MAX_CONCURRENT_SESSIONS}) reached`);
-        await new Promise((r) => setTimeout(r, SESSION_LIMIT_WAIT_MS));
-        continue;
-      }
-
-      let session: Session | null = null;
-      try {
-        // Workspace hooks for this iteration's session — legacy scheduled runs are
-        // always claude-mode and always local, and used to bypass the shared decision
-        // entirely: a scheduled run firing in a linked case that never had an
-        // interactive session ran hook-blind (see applyWorkspaceHooks in hooks-config;
-        // it reads the `workspaceHooksEnabled` setting itself, skips a vanished
-        // workingDir, and swallows failures — a run must never fail on hooks).
-        await applyWorkspaceHooks(run.workingDir);
-
-        // Create a session for this iteration.
-        if (isMultiUserMode()) {
-          // §6.3: resolve the permission mode with the RUN OWNER (a non-granted user
-          // must not regain --dangerously-skip-permissions here) and stamp the owner so
-          // list/delete stay scoped. owner + mode + allowedTools mirror quick-start.
-          const scheduledClaudeCfg = await this.getClaudeModeConfig();
-          session = new Session({
-            workingDir: run.workingDir,
-            owner: run.owner,
-            claudeMode: await resolveClaudeModeForUsername(scheduledClaudeCfg.claudeMode, run.owner),
-            allowedTools: scheduledClaudeCfg.allowedTools,
-          });
-        } else {
-          // Single-user: build EXACTLY as master (bare workingDir → Session's default
-          // mode) so the flag-off path stays byte-identical.
-          session = new Session({ workingDir: run.workingDir });
-        }
-        await this.registerSessionWithLayout(session);
-        this.store.incrementSessionsCreated();
-        this.persistSessionState(session);
-        await this.setupSessionListeners(session);
-        run.sessionId = session.id;
-
-        addLog(`Starting task iteration with session ${session.id.slice(0, 8)}`);
-        this.broadcast(SseEvent.ScheduledUpdated, run);
-
-        // Run the prompt
-        const timeRemaining = Math.round((run.endAt - Date.now()) / 60000);
-        const enhancedPrompt = `${run.prompt}\n\nNote: You have approximately ${timeRemaining} minutes remaining in this scheduled run. Work efficiently.`;
-
-        const result = await session.runPrompt(enhancedPrompt);
-        run.completedTasks++;
-        run.totalCost += result.cost;
-
-        addLog(`Task completed. Cost: $${result.cost.toFixed(4)}. Total tasks: ${run.completedTasks}`);
-        this.broadcast(SseEvent.ScheduledUpdated, run);
-
-        // Clean up the session after iteration to prevent memory leaks
-        await this.cleanupSession(session.id, true, 'scheduled_run');
-        run.sessionId = null;
-
-        // Small pause between iterations
-        await new Promise((r) => setTimeout(r, ITERATION_PAUSE_MS));
-      } catch (err) {
-        addLog(`Error: ${getErrorMessage(err)}`);
-        this.broadcast(SseEvent.ScheduledUpdated, run);
-
-        // Clean up the session on error too
-        if (session) {
-          try {
-            await this.cleanupSession(session.id, true, 'scheduled_run_error');
-          } catch {
-            // Ignore cleanup errors
-          }
-          run.sessionId = null;
-        }
-
-        // Continue despite errors
-        await new Promise((r) => setTimeout(r, SESSION_LIMIT_WAIT_MS));
-      }
-    }
-
-    if (run.status === 'running') {
-      run.status = 'completed';
-      addLog(`Scheduled run completed. Total tasks: ${run.completedTasks}, Total cost: $${run.totalCost.toFixed(4)}`);
-    }
-
-    this.broadcast(SseEvent.ScheduledCompleted, run);
+  runScheduledLoop(runId: string): Promise<void> {
+    return runScheduledLoop(this, runId);
   }
 
-  private async stopScheduledRun(id: string): Promise<void> {
-    const run = this.scheduledRuns.get(id);
-    if (!run) return;
-
-    run.status = 'stopped';
-    run.logs.push(`[${new Date().toISOString()}] Run stopped by user`);
-
-    // Use cleanupSession for proper resource cleanup (listeners, respawn, etc.)
-    if (run.sessionId && this.sessions.has(run.sessionId)) {
-      await this.cleanupSession(run.sessionId, true, 'scheduled_run_stopped');
-      run.sessionId = null;
-    }
-
-    this.broadcast(SseEvent.ScheduledStopped, run);
+  stopScheduledRun(id: string): Promise<void> {
+    return stopScheduledRun(this, id);
   }
 
-  /**
-   * Get session state with respawn controller info included.
-   * Use this for session:updated broadcasts to preserve respawn state on the frontend.
-   */
-  private getSessionStateWithRespawn(session: Session) {
-    const controller = this.respawnControllers.get(session.id);
-    return {
-      ...session.toLightDetailedState(),
-      respawnEnabled: controller?.getConfig()?.enabled ?? false,
-      respawnConfig: controller?.getConfig() ?? null,
-      respawn: controller?.getStatus() ?? null,
-    };
+  getSessionStateWithRespawn(session: Session) {
+    return getSessionStateWithRespawn(this, session);
   }
 
-  /**
-   * Get lightweight session state for SSE init - excludes full terminal buffers
-   * to prevent browser freezes on SSE reconnect. Full buffers are fetched
-   * on-demand when switching tabs via /api/sessions/:id/buffer
-   */
-  private getLightSessionsState() {
-    const now = Date.now();
-    if (this.cachedSessionsList && now - this.cachedSessionsList.timestamp < SESSIONS_LIST_CACHE_TTL) {
-      return this.cachedSessionsList.data;
-    }
-    // getSessionStateWithRespawn already uses toLightDetailedState() which
-    // excludes terminalBuffer and textOutput — no extra stripping needed
-    const data = Array.from(this.sessions.values()).map((s) => this.getSessionStateWithRespawn(s));
-    this.cachedSessionsList = { data, timestamp: now };
-    return data;
+  getLightSessionsState() {
+    return getLightSessionsState(this);
   }
 
-  // Clean up old completed scheduled runs
-  private cleanupScheduledRuns(): void {
-    const now = Date.now();
-    const toDelete: string[] = [];
-
-    for (const [id, run] of this.scheduledRuns) {
-      // Only clean up completed, failed, or stopped runs
-      if (run.status !== 'running') {
-        const age = now - (run.endAt || run.startedAt);
-        if (age > SCHEDULED_RUN_MAX_AGE) {
-          toDelete.push(id);
-        }
-      }
-    }
-
-    for (const id of toDelete) {
-      this.scheduledRuns.delete(id);
-      this.broadcast(SseEvent.ScheduledDeleted, { id });
-    }
-
-    if (toDelete.length > 0) {
-      console.log(`[Server] Cleaned up ${toDelete.length} old scheduled run(s)`);
-    }
+  cleanupScheduledRuns(): void {
+    return cleanupScheduledRuns(this);
   }
 
-  /**
-   * Cleans up stale sessions from state file that don't have active sessions.
-   * Called on startup and can be called via API endpoint.
-   * @returns Number of sessions cleaned up
-   */
-  private async cleanupStaleSessions(): Promise<number> {
-    const activeSessionIds = new Set(this.sessions.keys());
-    const result = await this.tabLayouts.runStaleSessionCleanup(activeSessionIds, (ids) =>
-      this.store.cleanupSessionsByIds(ids)
-    );
-    const lifecycleLog = getLifecycleLog();
-    for (const s of result.cleaned) {
-      lifecycleLog.log({ event: 'stale_cleaned', sessionId: s.id, name: s.name });
-      this.forgetEditHistory(s.id);
-    }
-    // History files no session owns (a crash between removing a record and deleting its file).
-    const exists = (id: string) => this.sessions.has(id) || !!this.store.getSession(id);
-    await this.editHistorySync.sweep(exists).catch((err) => {
-      console.warn('[EditHistory] Sweeping orphaned histories failed:', getErrorMessage(err));
-    });
-    return result.count;
+  cleanupStaleSessions(): Promise<number> {
+    return cleanupStaleSessions(this);
   }
 
-  /**
-   * Delete a session's edit history (diffs can hold secrets) once its record is gone: deleted
-   * live (`cleanupSession`), deleted as a record only (DELETE route), or cleaned as stale
-   * (startup, `POST /api/cleanup-state`).
-   */
-  private forgetEditHistory(sessionId: string): void {
-    void this.editHistorySync.remove(sessionId).catch((err) => {
-      console.warn(`[EditHistory] Removing history of ${sessionId} failed:`, getErrorMessage(err));
-    });
+  forgetEditHistory(sessionId: string): void {
+    return forgetEditHistory(this, sessionId);
   }
 
-  /**
-   * Get lightweight state for SSE init - excludes full terminal buffers
-   * to prevent browser freezes. Terminal buffers are fetched on-demand.
-   */
-  private getLightState(identity?: import('../types/user.js').AuthUser) {
-    const base = this.computeLightState();
-    // Multi-user: filter the shared cached blob per connection identity (the plan's
-    // "filter AFTER the cache" approach). No-op for admins / single-user.
-    if (isMultiUserMode() && identity && identity.role !== 'admin') {
-      return this.filterLightStateForUser(base, identity.username);
-    }
-    return base;
+  getLightState(identity?: import('../types/user.js').AuthUser) {
+    return getLightState(this, identity);
   }
 
-  /** Shallow-filter the light-state blob to what a non-admin user may see. */
-  private filterLightStateForUser(base: Record<string, unknown>, username: string): Record<string, unknown> {
-    const authoritativeOwners = new Map<string, string | undefined>();
-    for (const [id, session] of Object.entries(this.store.getSessions())) authoritativeOwners.set(id, session.owner);
-    for (const [id, session] of this.sessions) authoritativeOwners.set(id, session.owner);
-    const ownedIds = new Set([...authoritativeOwners].filter(([, owner]) => owner === username).map(([id]) => id));
-    const ownedClaudeIds = new Set<string>();
-    for (const s of this.sessions.values()) {
-      if (s.owner === username) {
-        if (s.claudeSessionId) ownedClaudeIds.add(s.claudeSessionId);
-      }
-    }
-    const sessions = Array.isArray(base.sessions)
-      ? (base.sessions as Array<{ owner?: string }>).filter((s) => s.owner === username)
-      : base.sessions;
-    const respawnStatus: Record<string, unknown> = {};
-    for (const [id, v] of Object.entries((base.respawnStatus as Record<string, unknown>) ?? {})) {
-      if (ownedIds.has(id)) respawnStatus[id] = v;
-    }
-    const bySession = (arr: unknown, key: 'sessionId' | 'sessionUuid') =>
-      Array.isArray(arr)
-        ? (arr as Array<Record<string, unknown>>).filter((x) => ownedClaudeIds.has(String(x[key])))
-        : arr;
-    const filtered: Record<string, unknown> = {
-      ...base,
-      sessions,
-      sessionOrder: Array.isArray(base.sessionOrder)
-        ? (base.sessionOrder as string[]).filter((id) => ownedIds.has(id))
-        : [],
-      respawnStatus,
-      scheduledRuns: [], // legacy ScheduledRun has no owner yet → admin-only
-      subagents: bySession(base.subagents, 'sessionId'),
-      workflowRuns: bySession(base.workflowRuns, 'sessionUuid'),
-      planUsage: null, // host-plan telemetry is admin-only
-    };
-    // #29: globalStats is a machine-wide aggregate (all users' tokens/cost + active
-    // count) with no per-user attribution — never expose it to a non-admin. The
-    // header falls back to per-active-session totals when it is absent.
-    delete filtered.globalStats;
-    return filtered;
+  broadcast(event: string, data: unknown): void {
+    return broadcast(this, event, data);
   }
 
-  private computeLightState() {
-    const now = Date.now();
-    if (this.cachedLightState && now - this.cachedLightState.timestamp < WebServer.LIGHT_STATE_CACHE_TTL_MS) {
-      return this.cachedLightState.data;
-    }
-
-    const respawnStatus: Record<string, ReturnType<RespawnController['getStatus']>> = {};
-    for (const [sessionId, controller] of this.respawnControllers) {
-      respawnStatus[sessionId] = controller.getStatus();
-    }
-
-    const activeSessionTokens: Record<string, { inputTokens?: number; outputTokens?: number; totalCost?: number }> = {};
-    for (const [sessionId, session] of this.sessions) {
-      activeSessionTokens[sessionId] = {
-        inputTokens: session.inputTokens,
-        outputTokens: session.outputTokens,
-        totalCost: session.totalCost,
-      };
-    }
-
-    const result = {
-      version: APP_VERSION,
-      sessions: this.getLightSessionsState(),
-      sessionOrder: this.store.getSessionOrder(),
-      scheduledRuns: Array.from(this.scheduledRuns.values()),
-      respawnStatus,
-      globalStats: this.store.getAggregateStats(activeSessionTokens),
-      subagents: subagentWatcher.getRecentSubagents(15), // 15 min to avoid stale agents
-      workflowRuns: workflowRunWatcher.getAllRunSummaries(), // ultracode run summaries (no agents[]) for the LEFT list
-      timestamp: now,
-      inputCjkForm: process.env.INPUT_CJK_FORM?.toUpperCase() === 'ON',
-      planUsage: getLatestPlanUsage(), // last-known plan-usage telemetry, for the header chip on fresh load
-    };
-
-    this.cachedLightState = { data: result, timestamp: now };
-    return result;
+  bridgeSessionEvent(event: string, data: unknown): void {
+    return bridgeSessionEvent(this, event, data);
   }
 
-  // ========== SSE Delegates (SseStreamManager) ==========
-
-  private broadcast(event: string, data: unknown): void {
-    // Invalidate caches on structural changes (creation/deletion)
-    if (event === SseEvent.SessionCreated || event === SseEvent.SessionDeleted) {
-      this.cachedLightState = null;
-      this.cachedSessionsList = null;
-    }
-    // Multi-user: derive an ownership routing hint so an event only reaches the
-    // clients entitled to it (no-op in single-user — hint stays undefined).
-    const hint = isMultiUserMode() ? this.deriveSseHint(event, data) : undefined;
-    this.sse.broadcast(event, data, hint);
-    if (hint?.only) return; // a people DM goes to no push channel, bridge or hook
-    if (
-      event === SseEvent.SessionIdle &&
-      data !== null &&
-      typeof data === 'object' &&
-      typeof (data as { id?: unknown }).id === 'string'
-    ) {
-      this.chatIdleListener?.((data as { id: string }).id);
-    }
-    this.bridgeSessionEvent(event, data);
-    if (
-      data !== null &&
-      typeof data === 'object' &&
-      (event === SseEvent.ChatMessage ||
-        event === SseEvent.AgentTask ||
-        (event === SseEvent.ApprovalPending && Boolean((data as { item?: unknown }).item)))
-    ) {
-      void this.sendPushNotifications(event, data as Record<string, unknown>);
-    }
-    if (data !== null && typeof data === 'object') {
-      const rec = data as Record<string, unknown>;
-      if (event === SseEvent.AgentTask) {
-        const ch = rec.change;
-        if (ch === 'done' || ch === 'failed' || ch === 'review') {
-          emitLifecycleHook(`task:${ch}`, rec);
-          const task = rec.task as { id?: string; title?: string; result?: { summary?: string } } | undefined;
-          void runTaskEventPlugins({
-            event: `task:${ch}`,
-            taskId: String(task?.id ?? rec.taskId ?? ''),
-            summary: task?.result?.summary ?? task?.title,
-          });
-        }
-      } else if (event === SseEvent.ApprovalPending && Boolean(rec.item)) {
-        emitLifecycleHook('decision:created', rec);
-      } else if (event === SseEvent.SessionDeleted) {
-        emitLifecycleHook('session:ended', rec);
-      }
-    }
+  deriveSseHint(event: string, data: unknown): import('./sse-stream-manager.js').SseRoutingHint | undefined {
+    return deriveSseHint(this, event, data);
   }
 
-  /** Keep the Discord thread in step with the tab: created, renamed, deleted. Never throws. */
-  private bridgeSessionEvent(event: string, data: unknown): void {
-    // Deletion is NOT handled here: `session:deleted` also fires for a detach (killMux=false), where the
-    // session keeps running and can be re-attached. The real delete calls the bridge from the cleanup path.
-    if (event !== SseEvent.SessionCreated && event !== SseEvent.SessionUpdated) return;
-    const d = (data ?? {}) as { id?: string; name?: string; session?: { id?: string; name?: string } };
-    const s = d.session ?? d;
-    if (!s.id) return;
-    const id = s.id;
-    const run =
-      event === SseEvent.SessionCreated
-        ? this.discordBridge.sessionCreated(id, s.name).then(() => this.discordBridge.sessionRenamed(id, s.name))
-        : this.discordBridge.sessionRenamed(id, s.name);
-    void run.catch(() => undefined);
-  }
-
-  /**
-   * Map an SSE event + payload to a routing hint (multi-user). Session-scoped
-   * families resolve the owner from a sessionId in the payload (fail closed if it
-   * can't be resolved); machine-level families are admin-only; host-plan telemetry
-   * is admin-only; everything else stays global. Default is fail-closed for the
-   * session-scoped prefixes so a missed field starves rather than leaks.
-   */
-  private deriveSseHint(event: string, data: unknown): import('./sse-stream-manager.js').SseRoutingHint | undefined {
-    // Machine-level / host-wide: admins only.
-    if (
-      event.startsWith('docker:') ||
-      event.startsWith('tunnel:') ||
-      event.startsWith('update:') ||
-      event.startsWith('system:') ||
-      event.startsWith('cron:') ||
-      // ConclaveHub: agents and tasks are admin-only routes, so their events are too.
-      event.startsWith('agent:') ||
-      event === SseEvent.SessionStatusTelemetry
-    ) {
-      return { adminOnly: true };
-    }
-    // Chat: a read mark goes to its own user; a message/typing event to the workspace's members (Pro, `chat-access.ts`).
-    if (event.startsWith('chat:')) {
-      const d = (data ?? {}) as {
-        user?: unknown;
-        workspace?: unknown;
-        channel?: unknown;
-        message?: { channel?: unknown };
-      };
-      if (event === SseEvent.ChatRead && typeof d.user === 'string')
-        return typeof d.channel === 'string' && isPeopleDm(d.channel) ? { only: [d.user] } : { username: d.user };
-      const ch =
-        typeof d.message?.channel === 'string'
-          ? d.message.channel
-          : typeof d.channel === 'string'
-            ? d.channel
-            : undefined;
-      if (ch && isPeopleDm(ch))
-        return { only: typeof d.workspace === 'string' ? channelAudience(d.workspace, ch) : [] };
-      // An agent DM is the admin's own conversation, never a member's.
-      if (ch?.startsWith('dm-')) return { adminOnly: true };
-      if (typeof d.workspace === 'string')
-        return {
-          users: ch ? channelAudience(d.workspace, ch) : workspaceAudience(d.workspace),
-        };
-      return { adminOnly: true };
-    }
-    // Layout payloads contain only trusted routing metadata. Route them to that
-    // exact owner plus admins, never by resolving a client-supplied ref.
-    if (event.startsWith('tab:')) {
-      return deriveTabLayoutSseHint(data);
-    }
-    // Saved-webview invalidations carry the trusted resource owner. Route them to
-    // that owner (plus admins), so an admin editing a user's web tab notifies the
-    // user, and no other user learns the ids of someone else's web tabs.
-    if (event.startsWith('webview:')) {
-      return deriveWebviewSseHint(data);
-    }
-    // Session-scoped families: resolve the owner from the payload's session id.
-    const SESSION_PREFIXES = [
-      'session:',
-      'ralph:',
-      'respawn:',
-      'subagent:',
-      'workflow:',
-      'attachment:',
-      'task:',
-      'mux:',
-      'transcript:',
-      'plan:',
-      'orchestrator:',
-      'hook:',
-      'approval:',
-      'image:',
-      'scheduled:',
-      'team:',
-      'case:',
-      'remote:',
-      'custom-model:',
-    ];
-    if (SESSION_PREFIXES.some((p) => event.startsWith(p))) {
-      const d = (data ?? {}) as { sessionId?: string; id?: string; session?: { id?: string }; username?: string };
-      const sessionId = d.sessionId ?? d.id ?? d.session?.id;
-      const owner = sessionId ? this.sessions.get(sessionId)?.owner : undefined;
-      // `remote:hostWaking` / `remote:hostWakeFailed` for a create/attach wake have no
-      // session yet (nothing exists until the host is up), so the registry names the
-      // requesting user instead; the payload carries `hostId`/`label`, which non-admins
-      // are not shown elsewhere. No session and no requester: admins only (fail closed).
-      if (!sessionId && event.startsWith('remote:') && d.username) {
-        return { username: d.username, sessionScoped: true };
-      }
-      return { owner, sessionScoped: true };
-    }
-    // #20/#38: clipboard:write writes into the receiver's OS clipboard — route it to
-    // the POSTING user's own tabs only (never other users). The route stamps the
-    // trusted caller identity as `callerUsername`. sessionScoped:true fails closed
-    // (withhold from non-admins) if the caller identity is somehow unresolved, rather
-    // than falling through to global delivery.
-    if (event.startsWith('clipboard:')) {
-      return { username: (data as { callerUsername?: string }).callerUsername, sessionScoped: true };
-    }
-    // Unrecognized / genuinely global events (connection status, needsRefresh): all.
-    return undefined;
-  }
-
-  private batchTerminalData(sessionId: string, data: string): void {
+  batchTerminalData(sessionId: string, data: string): void {
     this.sse.batchTerminalData(sessionId, data);
   }
 
-  private batchTaskUpdate(sessionId: string, task: BackgroundTask): void {
+  batchTaskUpdate(sessionId: string, task: BackgroundTask): void {
     this.sse.batchTaskUpdate(sessionId, task);
   }
 
-  private broadcastSessionStateDebounced(sessionId: string): void {
+  broadcastSessionStateDebounced(sessionId: string): void {
     this.sse.broadcastSessionStateDebounced(sessionId);
   }
 
-  /**
-   * Fold the latest pane readings into the sessions they belong to
-   * (Mentari-Studio/conclavehub#446). A reading that changes a session's answer persists the
-   * record and pushes a `session:updated`, which is how the tab learns; a read
-   * that repeats what the last one said costs nothing.
-   *
-   * The answer is pulled per session from the mux rather than taken off a
-   * broadcast payload. The mux reports the RAW pane reading, which for a remote
-   * or docker session is the death of an ssh client or a `docker exec` rather
-   * than of the agent, so it must not travel to a browser at all;
-   * `Session.setPaneExit()` is where that scoping is applied.
-   *
-   * Nothing here touches `status` or `pid`. `status: 'error'` belongs to the
-   * PTY-exit breaker and makes the browser offer a restart, and a null `pid` is
-   * what makes the browser re-attach and launch a fresh CLI.
-   *
-   * Once the records are current, {@link closeCleanlyExitedSessions} closes the
-   * sessions whose agent the user ended.
-   */
-  private applyPaneExits(): void {
-    const getPaneExit = this.mux.getPaneExit?.bind(this.mux);
-    if (!getPaneExit) return;
-    const getPaneCurrentPath = this.mux.getPaneCurrentPath?.bind(this.mux);
-    for (const session of this.sessions.values()) {
-      const muxName = session.muxName;
-      // No pane, so nothing to report — and `setPaneExit()` would force UNKNOWN
-      // for such a session anyway.
-      if (!muxName) continue;
-      // The pane's live directory rides the same read: it is the base a relative
-      // path printed in the terminal resolves against. The manager's answer is
-      // applied as given, `undefined` included: it keeps its map across a failed
-      // or empty read and carries a blank `#{pane_current_path}` forward, so an
-      // `undefined` here means an authoritative read listed no single directory
-      // for the session (split into several panes, or gone from the socket).
-      const paneCwdChanged = getPaneCurrentPath ? session.setPaneCwd(getPaneCurrentPath(muxName)) : false;
-      if (paneCwdChanged) void this.refreshLiveWorktree(session);
-      if (session.setPaneExit(getPaneExit(muxName))) {
-        this.persistSessionState(session);
-      } else if (!paneCwdChanged) {
-        continue;
-      }
-      this.broadcastSessionStateDebounced(session.id);
-    }
-    this.closeCleanlyExitedSessions();
-  }
-
-  /**
-   * Work out which linked worktree a session's pane moved into (#765). In the background, since
-   * it reads the folder, and only after the directory changed, so an idle pane costs nothing.
-   * A reading newer than the one this lookup started from owns the answer.
-   */
-  private async refreshLiveWorktree(session: Session): Promise<void> {
-    const cwd = session.paneCwd;
-    const worktree = await findLiveWorktree(session.workingDir, cwd, this.outsideWorktreeOptions(session));
-    if (session.paneCwd !== cwd) return;
-    if (session.setLiveWorktree(worktree)) this.broadcastSessionStateDebounced(session.id);
-  }
-
-  /**
-   * The rules a worktree OUTSIDE the session's folder must pass to be followed (#765 follow-up):
-   *
-   * - none in a Docker case workspace (the list is read only when a candidate needs it, and an
-   *   unreadable list follows nothing);
-   * - none while attachment workspace confinement is on (`attachmentConfineToWorkspace` /
-   *   `CONCLAVEHUB_ATTACHMENT_CONFINE`), since an outside worktree is a second served root;
-   * - none at, inside or around an attachment blocked tree (`attachmentBlockedPaths` /
-   *   `CONCLAVEHUB_ATTACHMENT_BLOCKED_PATHS`, plus the defaults), or at a sensitive path;
-   * - in multi-user mode, only inside the owner's space or `workingDir`.
-   *
-   * ConclaveHub judges these rules when the pane moves. The file routes judge the two guard rules
-   * again on every request (`isOutsideWorktreeRootRefused()`), so a setting changed later applies
-   * at once. The Docker and multi-user rules are judged only when the pane moves. Undefined for a remote, Docker or
-   * adopted session, whose pane directory is not a path the agent works in on this host (an
-   * adopted session's pane runs our tmux attach client). None of the three gets a `paneCwd`
-   * either (`paneExitApplies`), so this is belt and braces; an adopted session needs its own
-   * test because `session.remote` and `session.docker` are undefined on one.
-   */
-  private outsideWorktreeOptions(session: Session): OutsideWorktreeOptions | undefined {
-    if (session.remote || session.docker || session.isAdopted) return undefined;
-    return {
-      dockerWorkspaces: defaultDockerWorkspaces,
-      allowRoot: async (root: string): Promise<boolean> => {
-        if (isOutsideWorktreeRootRefused(root, await loadAttachmentGuardConfig())) return false;
-        if (!isMultiUserMode()) return true;
-        const owner = session.owner ? await findUser(session.owner) : undefined;
-        return folderAllowedForUser(root, owner ? { username: owner.username, role: owner.role } : undefined, {
-          workingDir: session.workingDir,
-        });
-      },
-    };
+  applyPaneExits(): void {
+    return applyPaneExits(this);
   }
 
   /**
@@ -4018,381 +903,26 @@ export class WebServer extends EventEmitter {
    * new `at` and gets its own attempt.
    */
   /** Exits the clean-exit sweep has already tried to close, as `<sessionId>:<exit.at>`. */
-  private cleanExitCloseAttempts: Set<string> = new Set();
+  cleanExitCloseAttempts: Set<string> = new Set();
 
-  private closeCleanlyExitedSessions(): void {
-    const readCount = this.mux.getPaneExitReadCount?.bind(this.mux);
-    if (!readCount) return;
-    // Forget attempts for sessions that are gone, so the set stays bounded.
-    for (const key of this.cleanExitCloseAttempts) {
-      if (!this.sessions.has(key.slice(0, key.lastIndexOf(':')))) this.cleanExitCloseAttempts.delete(key);
-    }
-    for (const session of [...this.sessions.values()]) {
-      const muxName = session.muxName;
-      if (!muxName) continue;
-      const close = shouldCloseCleanlyExitedSession({
-        paneExit: session.paneExit,
-        confirmingReads: readCount(muxName),
-        paneLifecycleInFlight: session.paneLifecycleInFlight,
-        closing: this.cleaningUp.has(session.id),
-        paneStartedAt: session.paneStartedAt,
-      });
-      if (!close) continue;
-      const attempt = `${session.id}:${session.paneExit?.at ?? 0}`;
-      if (this.cleanExitCloseAttempts.has(attempt)) continue;
-      this.cleanExitCloseAttempts.add(attempt);
-      console.log(`[Server] Closing session ${session.id} (${session.name}): ${CLEAN_EXIT_CLOSE_REASON}`);
-      void this.cleanupSession(session.id, true, CLEAN_EXIT_CLOSE_REASON).catch((err) => {
-        console.error(`[Server] Failed to close cleanly exited session ${session.id}:`, err);
-      });
-    }
+  sendPushNotifications(event: string, data: Record<string, unknown>): Promise<void> {
+    return sendPushNotifications(this, event, data);
   }
 
-  // ========== Web Push ==========
-
-  /** Map SSE event names to push notification payloads */
-  private static readonly PUSH_EVENT_MAP: Record<
-    string,
-    { title: string; urgency: string; actions?: Array<{ action: string; title: string }> }
-  > = {
-    [SseEvent.HookPermissionPrompt]: {
-      title: 'Permission Required',
-      urgency: 'critical',
-      actions: [
-        { action: 'approve', title: 'Approve' },
-        { action: 'deny', title: 'Deny' },
-      ],
-    },
-    [SseEvent.HookElicitationDialog]: { title: 'Question Asked', urgency: 'critical' },
-    [SseEvent.HookIdlePrompt]: { title: 'Waiting for Input', urgency: 'warning' },
-    [SseEvent.HookStop]: { title: 'Response Complete', urgency: 'info' },
-    [SseEvent.SessionError]: { title: 'Session Error', urgency: 'critical' },
-    [SseEvent.RespawnBlocked]: { title: 'Respawn Blocked', urgency: 'critical' },
-    [SseEvent.SessionRespawnBreakerTripped]: { title: 'Session crash loop stopped', urgency: 'critical' },
-    [SseEvent.SessionRalphCompletionDetected]: { title: 'Task Complete', urgency: 'warning' },
-    [SseEvent.AgentSkillLearned]: { title: 'Agent learned a skill', urgency: 'info' },
-    [SseEvent.ChatMessage]: { title: 'New Workspace Message', urgency: 'info' },
-    [SseEvent.AgentTask]: { title: 'Agent Task Update', urgency: 'warning' },
-    [SseEvent.ApprovalPending]: { title: 'Approval Required', urgency: 'critical' },
-  };
-
-  /**
-   * Send push notifications for a given event to all subscribed devices.
-   * Only events in PUSH_EVENT_MAP trigger push. Per-subscription preferences are checked.
-   * Expired subscriptions (410/404) are auto-removed.
-   */
-  // Async only for the Approvals Inbox settings read below; every call site is
-  // fire-and-forget (the EventPort signature stays `void`).
-  private async sendPushNotifications(event: string, data: Record<string, unknown>): Promise<void> {
-    const template = WebServer.PUSH_EVENT_MAP[event];
-    if (!template) return;
-
-    // Filter noisy workspace events: only push high-signal chat replies (DMs / agent replies / broadcasts)
-    // and terminal or review-needed agent tasks.
-    if (event === SseEvent.ChatMessage) {
-      const msg = data.message as
-        | { author?: { kind?: string }; channel?: string; text?: string; deleted?: boolean; editedAt?: number }
-        | undefined;
-      if (!msg || msg.deleted || msg.editedAt) return;
-      const isDm = typeof msg.channel === 'string' && msg.channel.startsWith('dm-');
-      const isBroadcast = typeof msg.text === 'string' && /@(channel|here|all)\b/i.test(msg.text);
-      if (msg.author?.kind === 'human' && !isBroadcast) return;
-      if (!isDm && !isBroadcast && msg.author?.kind !== 'agent') return;
-    } else if (event === SseEvent.AgentTask) {
-      const task = data.task as { state?: string } | undefined;
-      if (!task || !['failed', 'review', 'done'].includes(task.state ?? '')) return;
-    } else if (event === SseEvent.ApprovalPending) {
-      const item = data.item as { kind?: string } | undefined;
-      if (item?.kind === 'idle') return;
-    }
-
-    const sessionName = (data.sessionName as string) || '';
-    const sessionId = (data.sessionId as string) || '';
-    const body = WebServer.pushBodyText(event, data, sessionName);
-
-    // Webhook channel (ntfy / Slack / Discord / generic): independent of Web Push, so it runs BEFORE
-    // the "no subscriptions" return below, which is exactly the headless-server case it exists for.
-    // Fire-and-forget; WebhookNotifier dedupes, caps what is in flight and never throws.
-    void this.webhookNotifier
-      .notify({
-        event,
-        title: template.title,
-        body,
-        urgency: template.urgency as WebhookUrgency,
-        sessionId: sessionId || undefined,
-        sessionName: sessionName || undefined,
-        host: this.windowTitle,
-      })
-      .catch(() => undefined);
-
-    // Discord: same event, same independence from Web Push. It adds the tail of what the CLI printed,
-    // so the person reading the thread can see what is being asked without opening the tab.
-    const dcSession = sessionId ? this.sessions.get(sessionId) : undefined;
-    // A question or permission dialog lives on the screen, so it keeps the screen tail (its options are
-    // there); a finished turn posts the CLI's whole last message instead, from its transcript.
-    const dialogEvent = event === SseEvent.HookPermissionPrompt || event === SseEvent.HookElicitationDialog;
-    void this.discordBridge
-      .notify({
-        event,
-        title: template.title,
-        body,
-        urgency: template.urgency as WebhookUrgency,
-        sessionId: sessionId || undefined,
-        sessionName: sessionName || undefined,
-        // A function, so the screen is only read (a synchronous tmux exec) once the bridge has decided to post.
-        tail: dcSession ? () => this.discordTail(dcSession, !dialogEvent) : undefined,
-        fullText: dcSession && !dialogEvent ? () => this.discordFullText(dcSession) : undefined,
-        host: this.windowTitle,
-      })
-      .catch(() => undefined);
-
-    void this.messagingGateway
-      .notifyAll({
-        event,
-        title: template.title,
-        body,
-        urgency: template.urgency as WebhookUrgency,
-        sessionId: sessionId || undefined,
-        sessionName: sessionName || undefined,
-      })
-      .catch(() => undefined);
-
-    void sendEnterpriseAlert({
-      title: template.title,
-      body,
-      urgency: template.urgency,
-    }).catch(() => undefined);
-
-    void sendMobilePushRelay(dcSession?.owner, {
-      title: template.title,
-      body,
-      data: { event, ...(sessionId ? { sessionId } : {}) },
-    }).catch(() => undefined);
-
-    const subscriptions = this.pushStore.getAll();
-    if (subscriptions.length === 0) return;
-
-    // Approvals Inbox gating: the Approve/Deny action buttons answer through
-    // the inbox, so both the buttons and the approvalId they act on ship only
-    // when the OPT-IN `approvalsInboxEnabled` setting is on (default OFF).
-    // Pre-inbox these buttons rendered and did nothing; stripping them when
-    // the feature is off is the honest shape. Cheap: the settings read is
-    // cached (~2s TTL) and only taken for events that carry approval parts.
-    let approvalsEnabled = false;
-    if (template.actions || typeof data.approvalId === 'string') {
-      const settings = await this.readSettings();
-      approvalsEnabled = settings.approvalsInboxEnabled === true;
-    }
-
-    const vapidKeys = this.pushStore.getVapidKeys();
-    webpush.setVapidDetails('mailto:conclavehub@localhost', vapidKeys.publicKey, vapidKeys.privateKey);
-
-    // Multi-user: a session-scoped push (all PUSH_EVENT_MAP events carry a sessionId)
-    // must reach only the owner's devices (+ admins) — the body embeds the session
-    // name + activity, so cross-user delivery would leak it. Resolved once here; the
-    // per-subscription gate below is a no-op in single-user (send to all).
-    const multiUserPush = isMultiUserMode();
-    const pushSessionOwner = sessionId ? this.sessions.get(sessionId)?.owner : undefined;
-
-    const payload = JSON.stringify({
-      title: template.title,
-      // Hostname-aware prefix so OS-level notifications from multiple ConclaveHub
-      // instances (laptop / dev box / NAS) are unambiguous in the system tray.
-      // Mirrors the in-page Notification format in notification-manager.js.
-      hostTitle: this.windowTitle,
-      body,
-      tag: `conclavehub-${event}-${sessionId}`,
-      sessionId,
-      // Approvals Inbox item id: lets sw.js answer an Approve/Deny action
-      // click directly (POST /api/approvals/:id/answer) with no tab open.
-      // Gated on the opt-in setting together with the action buttons.
-      // Approve/Deny only when we also have an approvalId to answer with.
-      // Supervised-hook CLIs (DeepSeek) omit approvalId upstream so this also
-      // strips their action buttons — buttons without an id can never answer.
-      approvalId: approvalsEnabled && typeof data.approvalId === 'string' ? data.approvalId : undefined,
-      urgency: template.urgency,
-      actions: approvalsEnabled && typeof data.approvalId === 'string' ? template.actions : undefined,
-    });
-
-    for (const sub of subscriptions) {
-      // Check per-subscription preferences
-      if (sub.pushPreferences[event] === false) continue;
-
-      // Multi-user recipient scoping: admins receive all; a session-scoped event
-      // reaches only subscriptions owned by the session owner (fail closed if the
-      // owner is unresolved — legacy subs with no stamped username are excluded);
-      // a genuinely session-less event reaches everyone.
-      if (multiUserPush && sub.role !== 'admin') {
-        if (sessionId) {
-          if (sub.username === undefined || sub.username !== pushSessionOwner) continue;
-        }
-      }
-
-      // Re-validate the stored endpoint before fetching it server-side (SSRF, M7).
-      // Defense-in-depth: subscribe-time validation already rejects unsafe URLs.
-      if (!isSafePushEndpoint(sub.endpoint)) {
-        console.warn('[push] skipping notification to unsafe endpoint:', sub.endpoint);
-        this.pushStore.removeByEndpoint(sub.endpoint);
-        continue;
-      }
-
-      const pushSub = {
-        endpoint: sub.endpoint,
-        keys: sub.keys,
-      };
-
-      webpush.sendNotification(pushSub, payload).catch((err: { statusCode?: number }) => {
-        // Auto-remove expired/invalid subscriptions
-        if (err.statusCode === 410 || err.statusCode === 404) {
-          this.pushStore.removeByEndpoint(sub.endpoint);
-        }
-      });
-    }
-  }
-
-  /**
-   * What the person would see on the tab right now, for a Discord alert: the rendered tmux screen
-   * (`capture-pane -p`), never the raw output stream, which a full-screen UI repaints in place and
-   * reads as garbage. A session with no pane falls back to its plain text output, else nothing.
-   */
-  private discordTail(session: Session, cutComposer: boolean): string {
-    const pane = session.muxName ? (this.mux.capturePaneText?.(session.muxName) ?? null) : null;
-    // The composer row and the status lines under it are screen chrome, not what the CLI said.
-    const glyph = cutComposer ? getCli(session.mode)?.capabilities.workDetect?.promptGlyph : undefined;
-    return screenTail(pane ?? session.textOutput ?? '', 14, 900, glyph);
-  }
-
-  /**
-   * The CLI's whole last message from the response viewer's reader (the CLI's own transcript, or the pane
-   * segmented into turns for the CLIs that keep none); undefined for a shell, which has no turns, and the
-   * screen tail stands in whenever the reader finds nothing.
-   */
-  private async discordFullText(session: Session): Promise<{ text: string; version?: string } | undefined> {
-    if (!this.lastResponseFor) return undefined;
-    // A CLI with a transcript reader, or whose pane the viewer segments into turns; a shell has neither.
-    const format = getCli(session.mode)?.capabilities.transcript;
-    if (
-      (!format ||
-        format === 'none' ||
-        (isActivityFormat(format) && format !== 'claude-jsonl' && format !== 'codex-rollout')) &&
-      !isExternalCliTranscriptMode(session.mode)
-    ) {
-      return undefined;
-    }
-    const r = await this.lastResponseFor(session);
-    // The turn it came from: the transcript's stamp, else when the person last submitted (a pane has no stamp).
-    return { text: r.text, version: r.timestamp || String(session.lastSubmitAt ?? '') };
-  }
-
-  /** The notification body for an event (shared by Web Push and the webhook channel). */
-  private static pushBodyText(event: string, data: Record<string, unknown>, sessionName: string): string {
-    let body = sessionName ? `[${sessionName}]` : '';
-    if (event === SseEvent.SessionError && data.error) {
-      body += body ? ' ' : '';
-      body += String(data.error).slice(0, 200);
-    } else if (event === SseEvent.RespawnBlocked && data.reason) {
-      body += body ? ' ' : '';
-      body += String(data.reason);
-    } else if (event === SseEvent.SessionRalphCompletionDetected && data.phrase) {
-      body += body ? ' ' : '';
-      body += String(data.phrase);
-    } else if (event === SseEvent.AgentSkillLearned && data.message) {
-      body += String(data.message).slice(0, 200);
-    } else if (event === SseEvent.ChatMessage) {
-      const msg = data.message as { author?: { name?: string }; channel?: string; text?: string } | undefined;
-      const where = msg?.channel?.startsWith('dm-') ? 'DM' : `#${msg?.channel ?? 'chat'}`;
-      body = `${msg?.author?.name ?? 'Agent'} (${where}): ${String(msg?.text ?? '').slice(0, 200)}`;
-    } else if (event === SseEvent.AgentTask) {
-      const task = data.task as { title?: string; state?: string; to?: string; reason?: string } | undefined;
-      body = `[${task?.state ?? 'update'}] ${task?.to ?? 'agent'}: ${task?.title ?? 'task'}${task?.reason ? ` — ${task.reason.slice(0, 120)}` : ''}`;
-    } else if (event === SseEvent.ApprovalPending) {
-      const item = data.item as { sessionName?: string; message?: string; toolSummary?: string } | undefined;
-      body = `${item?.sessionName ?? sessionName}: ${String(item?.toolSummary ?? item?.message ?? 'Waiting for decision').slice(0, 200)}`;
-    } else if (event === SseEvent.SessionRespawnBreakerTripped && data.count) {
-      body += body ? ' ' : '';
-      body += `Stopped after ${Number(data.count)} rapid crashes — restart the session to retry`;
-    } else if (event === SseEvent.HookPermissionPrompt && data.tool_name) {
-      body += body ? ' ' : '';
-      body += `Tool: ${String(data.tool_name)}`;
-    } else if (event === SseEvent.HookPermissionPrompt && data.source === SCREEN_BLOCKED_SOURCE && data.message) {
-      // A dialog read off a hook-less CLI's screen (web/screen-blocked.ts), whose message
-      // is built from the CLI's label, never from the screen. Keyed on the source so a
-      // Claude hook's own `message` keeps the body it always had; capped like the error
-      // text, since a hook poster holding the secret can claim the source too (as it can
-      // already claim any `tool_name` above).
-      body += body ? ' ' : '';
-      body += String(data.message).slice(0, 200);
-    }
-    return body;
-  }
-
-  private cleanupDeadSSEClients(): void {
+  cleanupDeadSSEClients(): void {
     this.sse.cleanupDeadClients();
   }
 
-  /**
-   * Records token usage for long-running sessions periodically.
-   * Called every 5 minutes to capture usage in daily stats without waiting for session deletion.
-   */
-  private recordPeriodicTokenUsage(): void {
-    for (const [sessionId, session] of this.sessions) {
-      const last = this.lastRecordedTokens.get(sessionId) || { input: 0, output: 0 };
-      const deltaInput = session.inputTokens - last.input;
-      const deltaOutput = session.outputTokens - last.output;
-
-      if (deltaInput > 0 || deltaOutput > 0) {
-        this.store.recordDailyUsage(deltaInput, deltaOutput, sessionId);
-        this.lastRecordedTokens.set(sessionId, {
-          input: session.inputTokens,
-          output: session.outputTokens,
-        });
-      }
-    }
+  recordPeriodicTokenUsage(): void {
+    return recordPeriodicTokenUsage(this);
   }
 
-  private async refreshCodexPlanUsage(): Promise<void> {
-    if (this.codexUsageRefreshInFlight) return;
-    this.codexUsageRefreshInFlight = true;
-    try {
-      const binaryPath = resolveCodexBinaryPath();
-      const usage = binaryPath ? await readCodexPlanUsage(binaryPath, APP_VERSION) : null;
-      const signature = usage ? telemetrySignature(usage) : '';
-      const snapshot = setLatestCodexPlanUsage(usage);
-      if (signature === this.lastCodexUsageSignature) return;
-      this.lastCodexUsageSignature = signature;
-      this.cachedLightState = null;
-      this.broadcast(SseEvent.SessionStatusTelemetry, snapshot);
-    } finally {
-      this.codexUsageRefreshInFlight = false;
-    }
+  refreshCodexPlanUsage(): Promise<void> {
+    return refreshCodexPlanUsage(this);
   }
 
-  /**
-   * Copilot's monthly premium-request quota for the shared plan-usage chip. Host-scoped and read-only
-   * like the Codex poll, and additionally gated by `readCopilotPlanUsageIfEnabled()`: only while
-   * plan-usage display is on (so turning the chip off also stops the outbound request), only with a
-   * sign-in token and only with the Copilot CLI installed; nothing is sent to GitHub otherwise.
-   */
-  private async refreshCopilotPlanUsage(): Promise<void> {
-    if (this.copilotUsageRefreshInFlight) return;
-    this.copilotUsageRefreshInFlight = true;
-    try {
-      // A null clears the row, so switching the chip off also takes the last quota off the page.
-      const usage = await readCopilotPlanUsageIfEnabled({
-        planUsageEnabled: readPlanUsageTelemetryEnabled,
-        resolveToken: () => resolveCopilotToken(),
-        copilotInstalled: isCopilotAvailable,
-        read: (token) => readCopilotPlanUsage({ token }),
-      });
-      const signature = usage ? telemetrySignature(usage) : '';
-      if (signature === this.lastCopilotUsageSignature) return;
-      this.lastCopilotUsageSignature = signature;
-      const snapshot = setLatestCopilotPlanUsage(usage);
-      this.cachedLightState = null;
-      this.broadcast(SseEvent.SessionStatusTelemetry, snapshot);
-    } finally {
-      this.copilotUsageRefreshInFlight = false;
-    }
+  refreshCopilotPlanUsage(): Promise<void> {
+    return refreshCopilotPlanUsage(this);
   }
 
   /** Bound beyond this machine with no password and no accounts. */
@@ -4412,40 +942,7 @@ export class WebServer extends EventEmitter {
           '  See docs/security-architecture.md.'
       );
     }
-    if (!this.testMode) {
-      startCuratorScheduler();
-      startPaBriefScheduler();
-      startHeartbeatScheduler(async (report) => {
-        const summary = report.findings.map((f) => `• ${f.summary}`).join('\n');
-        await this.messagingGateway.notifyAll({
-          event: 'heartbeat:action',
-          title: `Heartbeat: ${report.findings.length} item(s) need attention`,
-          body: summary,
-          urgency: 'warning',
-        });
-        await sendEnterpriseAlert({
-          title: `Heartbeat: ${report.findings.length} item(s) need attention`,
-          body: summary,
-          urgency: 'warning',
-        });
-      });
-      void pruneSnapshots().catch(() => {});
-    }
-    // Multi-user first boot: create the initial admin from CONCLAVEHUB_USERNAME/PASSWORD
-    // if there are no users yet, else refuse to start (there would be no way in).
-    if (isMultiUserMode() && !this.testMode) {
-      const boot = await bootstrapInitialAdmin();
-      // No admin yet: the ConclaveHub first-run page creates one, gated by a code printed here.
-      if (boot.status === 'missing-env') await prepareFirstRun();
-      if (boot.status === 'created') {
-        console.log(
-          `✓ Multi-user: bootstrapped initial admin "${boot.username}" from CONCLAVEHUB_USERNAME/CONCLAVEHUB_PASSWORD`
-        );
-      }
-      console.log(
-        '✓ Multi-user mode active (per-user accounts in users.json; CONCLAVEHUB_PASSWORD is ignored for login)'
-      );
-    }
+    await startSchedulersAndFirstRun(this);
 
     await this.setupRoutes();
     if (!this.testMode) {
@@ -4453,104 +950,7 @@ export class WebServer extends EventEmitter {
       this.relayTunnel.start();
     }
 
-    const lifecycleLog = getLifecycleLog();
-    lifecycleLog.log({ event: 'server_started', sessionId: '*' });
-    await lifecycleLog.trimIfNeeded();
-
-    // If a self-update restarted us into this process, finalize its status file
-    // (flip the persisted "restarting" marker → completed/failed based on the
-    // version we actually booted). No-op on a normal boot. See web/self-update.ts.
-    if (!this.testMode) {
-      reconcileUpdateOnBoot();
-    }
-
-    // One-time, once per data dir: a stored `agentSkillEnabled: false` written by the switch's
-    // old default (up to 1.49.0) becomes true, so the 1.50.0 default reaches installs that ever
-    // saved App Settings (agent-skill-default-migration.ts). Before the restore below reads
-    // settings (2 s cache) and before listen, so no session create can see the old value.
-    if (!this.testMode && (await migrateAgentSkillDefault()) === 'switched-on') {
-      this._settingsCache = null;
-    }
-    // Model endpoint API keys written before they were encrypted are sealed once (src/secret-box.ts).
-    if (!this.testMode) {
-      await sealStoredHostKeys()
-        .then((n) => n && console.log(`[custom-model] encrypted ${n} stored API key(s)`))
-        .catch((err) => console.warn(`[custom-model] could not encrypt stored API keys: ${getErrorMessage(err)}`));
-    }
-
-    // Restore mux sessions BEFORE accepting connections
-    // This prevents race conditions where clients connect before state is ready
-    // CRITICAL: Skip in test mode to prevent tests from picking up user sessions
-    if (!this.testMode) {
-      // Pending agent mail first (opt-in snapshot), so it is in place before any
-      // route can answer. Pruned against the restored sessions in finalizeRestoredState.
-      const restoredMail = agentInboxPersistence.load(await this.getAgentInboxPersistEnabled());
-      if (restoredMail > 0) console.log(`[AgentInbox] restored ${restoredMail} pending message(s)`);
-      const restored = await this.restoreMuxSessions();
-      await this.finalizeRestoredState(restored);
-      void this.chatService?.resumeWorkflows().catch((e) => console.warn('[chat] resume workflows:', e));
-      void this.discordBridge
-        .release()
-        .then(async () => {
-          // Only after a successful restore, like the agent inbox prune and the tab layout reconciliation, and
-          // with the same keep set: a reboot-restore rebuild reuses the old id.
-          if (!restored) return;
-          await this.discordBridge.prune([
-            ...this.sessions.keys(),
-            ...Object.keys(this.store.getSessions()),
-            ...rebootRestoreRegistry.list(() => true).map((entry) => entry.sessionId),
-          ]);
-        })
-        .then(() => this.discordBridge.startStaleSweep())
-        .catch(() => undefined);
-
-      // Instance-scoped reaper: after restore, `docker rm -f` managed containers of
-      // THIS instance whose case is gone from docker-cases.json (best-effort, never
-      // touches another instance's containers). Runs after restore so containers
-      // still referenced by a restored session are preserved.
-      if (restored) {
-        void import('../docker-hosts.js')
-          .then(({ reapOrphanedDockerContainers }) => reapOrphanedDockerContainers(getDataDir(), CONCLAVEHUB_INSTANCE))
-          .then((reaped) => {
-            if (reaped.length > 0)
-              console.log(`[Docker] reaped ${reaped.length} orphaned container(s): ${reaped.join(', ')}`);
-          })
-          .catch(() => {
-            /* best-effort — daemon may be absent */
-          });
-      }
-    }
-
-    // The model ConclaveHub runs on this Mac (src/local-model/): a job a restart interrupted comes
-    // back paused and waits for a click, and an installed runtime that was not stopped is
-    // started again (an own orphan on its port is adopted or replaced). Off the startup path:
-    // boot() never throws, and nothing waits for a runtime to answer. Not in tests.
-    if (!this.testMode) {
-      void getLocalModelService().boot();
-    }
-
-    // Sweep agent preamble caches whose sessions are gone (see
-    // pruneAgentSessionPreambles). Once per boot, after restore, so every session this
-    // instance owns is in the keep set. Best-effort and off the startup critical path.
-    if (!this.testMode) {
-      void pruneAgentSessionPreambles(this.sessions.keys())
-        .then((removed) => {
-          if (removed > 0) console.log(`[agent-skill] pruned ${removed} stale preamble cache file(s)`);
-        })
-        .catch(() => {
-          /* best-effort */
-        });
-    }
-
-    // Bound disk use under heavy paste-image traffic: delete `paste-*` files
-    // older than 7 days from each live session's upload dirs hourly.
-    if (!this.testMode) {
-      this._pasteImageGcStop = startPasteImageGc({ sessions: this.sessions });
-      // Surface event-loop stalls (e.g. a slow synchronous tmux/ps call) so the
-      // intermittent ":3000 briefly unreachable, process never restarts" class of
-      // incident leaves a quantified log line instead of vanishing silently.
-      this._eventLoopMonitor = startEventLoopMonitor();
-    }
+    await prepareBeforeListen(this);
 
     await this.app.listen({ port: this.port, host: this.host });
     // A `port: 0` bind gets its number from the OS. Everything below and every later
@@ -4580,7 +980,7 @@ export class WebServer extends EventEmitter {
     // in-container hooks (permission/idle/stop callbacks) can reach a loopback-bound
     // server. Hooks-only + secret-gated, and the bridge is host-internal (not the LAN).
     if (!this.testMode) {
-      await this._startDockerBridgeHooksListener().catch((err) =>
+      await startDockerBridgeHooksListener(this).catch((err) =>
         console.error(`[Docker] bridge-hooks listener error: ${err?.message || err}`)
       );
     }
@@ -4612,283 +1012,25 @@ export class WebServer extends EventEmitter {
     // $CONCLAVEHUB_HOOK_SECRET_FILE — hook curls cat that path at execution time.
     getHookSecret();
 
-    // Config backups: a snapshot at start (the state the process found) and then on change.
-    if (!this.testMode) {
-      const backup = (reason: string) =>
-        void runConfigBackup(reason).catch((err) =>
-          console.warn('[config-backup] snapshot failed:', err instanceof Error ? err.message : err)
-        );
-      backup('startup');
-      this.cleanup.setInterval(() => backup('auto'), CONFIG_BACKUP_INTERVAL_MS, {
-        description: 'Config backup',
-      });
-    }
+    startPeriodicWork(this);
 
-    // Main Codex subscription limits come from the signed-in local CLI. Keep
-    // this read-only and host-scoped; multi-user SSE routing makes it admin-only.
-    if (!this.testMode) {
-      void this.refreshCodexPlanUsage();
-      this.cleanup.setInterval(() => void this.refreshCodexPlanUsage(), CODEX_USAGE_POLL_INTERVAL_MS, {
-        description: 'Codex plan-usage refresh',
-      });
-      void this.refreshCopilotPlanUsage();
-      this.cleanup.setInterval(() => void this.refreshCopilotPlanUsage(), COPILOT_USAGE_POLL_INTERVAL_MS, {
-        description: 'Copilot plan-usage refresh',
-      });
-    }
-
-    // Custom Model Endpoint Profiles (docs/custom-model-endpoints-plan.md): keeps
-    // each saved endpoint's discovered model list current with no manual
-    // "Discover" click, so a model added on the server side (or one that drops
-    // off) shows up in the Run-menu picker within one cycle. Best-effort per
-    // endpoint (refreshAllCustomModelHosts skips one that's unreachable rather
-    // than failing the sweep) and off in tests for the same reason the Codex
-    // poll above is — no real network to hit, no server instance to keep alive.
-    if (!this.testMode) {
-      this.cleanup.setInterval(
-        () => {
-          // Reads the setting fresh on every tick, same reasoning as
-          // readPlanUsageTelemetryEnabled() beside it: a live toggle takes effect
-          // on the very next cycle, not just at server boot, and turning the
-          // feature off actually stops the polling instead of only hiding the UI.
-          void readCustomModelEndpointsEnabled()
-            .then((enabled) => {
-              if (!enabled) return;
-              return refreshAllCustomModelHosts();
-            })
-            .catch((err) => {
-              console.error('[custom-model] periodic re-discovery failed:', getErrorMessage(err));
-            });
-        },
-        CUSTOM_MODEL_REDISCOVER_INTERVAL_MS,
-        { description: 'custom model endpoint re-discovery' }
-      );
-    }
-
-    // Custom Model Endpoint Profiles: the swap-conflict check on the apply/create routes
-    // only ever runs at THAT session's own launch/apply moment — it cannot catch a LATER
-    // eviction triggered by a different session's normal use, since llama-swap has no push
-    // notification of its own and only swaps in response to a real inference request
-    // (confirmed live: a session created while nothing else conflicted at that instant can
-    // still get silently displaced afterward). This periodic sweep is what catches that
-    // case after the fact and tells the displaced session's user, rather than leaving them
-    // to discover it only when their next prompt behaves unexpectedly.
-    if (!this.testMode) {
-      this.cleanup.setInterval(
-        () => {
-          detectCustomModelSwapDisplacements(this.sessions.values(), this._customModelDisplacedNotified)
-            .then((displacements) => {
-              for (const displacement of displacements) {
-                this.broadcast(SseEvent.CustomModelSwappedOut, displacement);
-              }
-            })
-            .catch((err) => {
-              console.error('[custom-model] swap-displacement check failed:', getErrorMessage(err));
-            });
-          // Same cadence, unrelated concern: close any /api/events tail (see
-          // getLatestLlamaSwapLogLine) nothing has polled in a while, so a loading banner
-          // that finished (or was abandoned) doesn't leave a connection open forever.
-          pruneIdleLlamaSwapLogTails();
-        },
-        CUSTOM_MODEL_SWAP_CHECK_INTERVAL_MS,
-        { description: 'custom model swap-displacement check' }
-      );
-    }
-
-    // Start scheduled runs cleanup timer
-    this.cleanup.setInterval(
-      () => {
-        this.cleanupScheduledRuns();
-      },
-      SCHEDULED_CLEANUP_INTERVAL,
-      { description: 'scheduled runs cleanup' }
-    );
-
-    // Start the cron loop (fires due CronJobs).
-    this.cleanup.setInterval(
-      () => {
-        this.cronService.tickDueJobs().catch((err) => {
-          console.error('[cron] tick failed:', getErrorMessage(err));
-        });
-      },
-      CRON_TICK_INTERVAL,
-      { description: 'scheduled jobs due-checker' }
-    );
-
-    // Start SSE client health check timer (prevents memory leaks from dead connections)
-    this.cleanup.setInterval(
-      () => {
-        this.cleanupDeadSSEClients();
-      },
-      SSE_HEARTBEAT_INTERVAL,
-      { description: 'SSE heartbeat + dead client cleanup' }
-    );
-
-    // Start token recording timer (every 5 minutes for long-running sessions)
-    this.cleanup.setInterval(
-      () => {
-        this.recordPeriodicTokenUsage();
-      },
-      INACTIVITY_TIMEOUT_MS,
-      { description: 'periodic token recording' }
-    );
-
-    // Start subagent watcher for Claude Code background agent visibility (if enabled)
-    if (await this.isSubagentTrackingEnabled()) {
-      subagentWatcher.start();
-      console.log('Subagent watcher started - monitoring ~/.claude/projects for background agent activity');
-    } else {
-      console.log('Subagent watcher disabled by user settings');
-    }
-
-    // Start workflow run watcher for ultracode / Workflow run visualization (if enabled)
-    if (await this.isWorkflowAgentTrackingEnabled()) {
-      workflowRunWatcher.start();
-      console.log('Workflow run watcher started - monitoring ~/.claude/projects for ultracode run activity');
-    } else {
-      console.log('Workflow run watcher disabled by user settings (showUltracodeAgents off)');
-    }
-
-    // Start image watcher for auto-popup of screenshots (if enabled)
-    if (await this.isImageWatcherEnabled()) {
-      imageWatcher.start();
-      console.log('Image watcher started - monitoring session directories for new images');
-    } else {
-      console.log('Image watcher disabled by user settings');
-    }
-
-    // Tunnel only starts when user clicks the toggle in the UI — never on boot.
-    // Reset persisted tunnelEnabled so the UI toggle reflects actual state.
-    if (await this.isTunnelEnabled()) {
-      try {
-        await mutateSettingsFile((settings) => ({ ...settings, tunnelEnabled: false }));
-        console.log('Cloudflare tunnel setting reset (tunnel only starts on explicit UI toggle)');
-      } catch (err) {
-        console.warn('Could not reset the Cloudflare tunnel setting:', getErrorMessage(err));
-      }
-    }
-
-    // Start team watcher for agent team awareness (always on — lightweight polling)
-    this.teamWatcher.start();
-    console.log('Team watcher started - monitoring ~/.claude/teams/ for agent team activity');
+    await startWatchers(this);
   }
 
-  /**
-   * Check if subagent tracking is enabled in settings (default: true)
-   */
-  private async isSubagentTrackingEnabled(): Promise<boolean> {
-    const settingsPath = dataPath('settings.json');
-    try {
-      const content = await fs.readFile(settingsPath, 'utf-8');
-      const settings = JSON.parse(content);
-      // Default to true if not explicitly set
-      return settings.subagentTrackingEnabled ?? true;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-        console.error('Failed to read subagent tracking setting:', err);
-      }
-    }
-    return true; // Default enabled
+  isSubagentTrackingEnabled(): Promise<boolean> {
+    return isSubagentTrackingEnabled();
   }
 
-  /**
-   * Check if ultracode/workflow run tracking is enabled in settings (default: FALSE — opt-in).
-   * The watcher feeds BOTH the docked Ultracode Agents panel (`showUltracodeAgents`) and the
-   * floating run windows (`ultracodeFloatingWindows`), so either toggle starts it.
-   */
-  private async isWorkflowAgentTrackingEnabled(): Promise<boolean> {
-    const settingsPath = dataPath('settings.json');
-    try {
-      const content = await fs.readFile(settingsPath, 'utf-8');
-      const settings = JSON.parse(content);
-      return (settings.showUltracodeAgents ?? false) || (settings.ultracodeFloatingWindows ?? false);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-        console.error('Failed to read showUltracodeAgents setting:', err);
-      }
-    }
-    return false; // Default disabled (opt-in)
+  isWorkflowAgentTrackingEnabled(): Promise<boolean> {
+    return isWorkflowAgentTrackingEnabled();
   }
 
-  /**
-   * Check if image watcher is enabled in settings (default: false)
-   */
-  private async isImageWatcherEnabled(): Promise<boolean> {
-    const settingsPath = dataPath('settings.json');
-    try {
-      const content = await fs.readFile(settingsPath, 'utf-8');
-      const settings = JSON.parse(content);
-      // Default to false if not explicitly set (matches UI default)
-      return settings.imageWatcherEnabled ?? false;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-        console.error('Failed to read image watcher setting:', err);
-      }
-    }
-    return false; // Default disabled (matches UI default)
+  isImageWatcherEnabled(): Promise<boolean> {
+    return isImageWatcherEnabled();
   }
 
-  /**
-   * Check if Cloudflare tunnel is enabled in settings (default: false)
-   */
-  private async isTunnelEnabled(): Promise<boolean> {
-    const settingsPath = dataPath('settings.json');
-    try {
-      const content = await fs.readFile(settingsPath, 'utf-8');
-      const settings = JSON.parse(content);
-      return settings.tunnelEnabled ?? false;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-        console.error('Failed to read tunnel setting:', err);
-      }
-    }
-    return false;
-  }
-
-  /**
-   * Work out what a host reboot destroyed, and leave it on offer for the board.
-   *
-   * Runs inside `restoreMuxSessions()`, in the window after `reconcileSessions()`
-   * has reported the dead sessions and before `finalizeRestoredState()` prunes
-   * their records, so `state.json` is still the full picture here. That window is
-   * the only place the plan can be built, which is why the boot pass builds it
-   * even though nothing is rebuilt until a user clicks.
-   *
-   * Nothing is created here. The plan goes to `rebootRestoreRegistry`, the board
-   * offers it as a banner, and `web/routes/reboot-restore-routes` rebuilds what
-   * the user asks for. A wrong reboot guess therefore costs a line of text the
-   * user dismisses, not N CLI processes nobody asked for.
-   *
-   * @returns how many sessions are on offer.
-   */
-  private planRebootRestoreOffer(dead: string[], livePaneCount: number): number {
-    if (dead.length === 0) return 0;
-
-    const persisted = this.store.getSessions();
-    if (
-      !looksLikeHostReboot({
-        livePaneCount,
-        deadSessionCount: dead.length,
-        uptimeSeconds: osUptime(),
-        newestPersistedActivityAt: newestPersistedActivity(persisted),
-        now: Date.now(),
-      })
-    ) {
-      return 0;
-    }
-
-    const { restore, skipped } = planRebootRestore(dead, persisted, (workingDir) => existsSync(workingDir));
-    if (skipped.length > 0) {
-      console.log(`[Server] Reboot restore is passing over ${skipped.length} dead session(s):`);
-      for (const rejection of skipped) {
-        console.log(`[Server]   ${rejection.sessionId}: ${rejection.reason}`);
-      }
-    }
-    rebootRestoreRegistry.set(restore);
-    if (restore.length > 0) {
-      console.log(`[Server] Host reboot detected; offering ${restore.length} session(s) for restore`);
-    }
-    return restore.length;
+  isTunnelEnabled(): Promise<boolean> {
+    return isTunnelEnabled();
   }
 
   /**
@@ -4919,60 +1061,13 @@ export class WebServer extends EventEmitter {
    * `toState()` reads `ralphEnabled` and the completion phrase off a live
    * tracker, and there is no way to hold them without arming the loop.
    */
-  async reapplyPersistedSessionState(
+  reapplyPersistedSessionState(
     session: Session,
     saved: SessionState,
     phase: 'before-spawn' | 'after-spawn',
     options?: { rearmAutoResumeSchedule?: boolean }
   ): Promise<void> {
-    if (phase === 'before-spawn') {
-      // The custom-model env has to be rebuilt from the endpoint store: the persist
-      // deliberately keeps the injected VALUES out of state.json, so only the
-      // bookkeeping survives a restart and the values are re-derived here.
-      const savedCustomModel = (saved as { __customModel?: CustomModelBookkeeping }).__customModel;
-      if (savedCustomModel) {
-        await this._restoreCustomModel(session, savedCustomModel);
-      }
-      if (saved.niceEnabled !== undefined || saved.niceValue !== undefined) {
-        session.setNice({ enabled: saved.niceEnabled, niceValue: saved.niceValue });
-      }
-      // `setupSessionListeners()` READS this flag to decide whether to start the
-      // watcher, so setting it later would leave the session reporting the feature
-      // as on with nothing watching.
-      if (saved.imageWatcherEnabled !== undefined) session.imageWatcherEnabled = saved.imageWatcherEnabled;
-      return;
-    }
-
-    if (saved.pinned) session.restorePin(true, saved.pinnedAt);
-    if (saved.autoCompactEnabled !== undefined || saved.autoCompactThreshold !== undefined) {
-      session.setAutoCompact(saved.autoCompactEnabled ?? false, saved.autoCompactThreshold, saved.autoCompactPrompt);
-    }
-    if (saved.autoClearEnabled !== undefined || saved.autoClearThreshold !== undefined) {
-      session.setAutoClear(saved.autoClearEnabled ?? false, saved.autoClearThreshold);
-    }
-    if (saved.gitFetchEnabled !== undefined || saved.gitFetchIntervalSeconds !== undefined) {
-      session.setGitFetchSettings(saved.gitFetchEnabled, saved.gitFetchIntervalSeconds);
-    }
-    if (saved.autoResumeEnabled) {
-      // The stamp is re-armed by default, because a ConclaveHub restart leaves the
-      // limit footer un-reprinted and dropping it there would strand the pause.
-      // A reboot restore opts out: that stamp predates the reboot, the pane is
-      // new, and honouring it means every session the user restored types
-      // `continue` into itself about a minute later, unattended. The setting
-      // itself stays on either way, so it re-arms on the next limit message.
-      const rearm = options?.rearmAutoResumeSchedule !== false;
-      session.restoreAutoResume(true, rearm ? saved.autoResumeAt : undefined);
-    }
-    if (saved.inputTokens !== undefined || saved.outputTokens !== undefined || saved.totalCost !== undefined) {
-      session.restoreTokens(saved.inputTokens ?? 0, saved.outputTokens ?? 0, saved.totalCost ?? 0);
-      // Seed the daily-usage baseline, or the restored totals are counted again as new usage.
-      this.lastRecordedTokens.set(session.id, {
-        input: saved.inputTokens ?? 0,
-        output: saved.outputTokens ?? 0,
-      });
-    }
-    if (saved.color) session.setColor(saved.color);
-    if (saved.flickerFilterEnabled !== undefined) session.flickerFilterEnabled = saved.flickerFilterEnabled;
+    return reapplyPersistedSessionState(this, session, saved, phase, options);
   }
 
   /**
@@ -4998,572 +1093,24 @@ export class WebServer extends EventEmitter {
    * workspace's own files are left exactly as they were, so the session stays
    * restorable on the next attempt.
    */
-  async discardPartiallyBuiltSession(sessionId: string): Promise<void> {
-    const session = this.sessions.get(sessionId);
-    if (!session) return;
-    this.sessions.delete(sessionId);
-
-    // --- the inverse of setupSessionListeners(), in reverse order ---
-    // Listeners first: while they are attached, one of them can still reach a
-    // tracker this is about to stop.
-    const listeners = this.sessionListenerRefs.get(sessionId);
-    if (listeners) {
-      detachSessionListeners(session, listeners);
-      this.sessionListenerRefs.delete(sessionId);
-    }
-    // An FSWatcher on the workspace that nothing else closes.
-    imageWatcher.unwatchSession(sessionId);
-    // An fs.watch on the workspace (or on @fix_plan.md), likewise.
-    session.ralphTracker.stopWatchingFixPlan();
-    const summaryTracker = this.runSummaryTrackers.get(sessionId);
-    if (summaryTracker) {
-      // Closes the run's own record before the tracker goes, the way
-      // `_doCleanupSession()` does. Cosmetic rather than load-bearing, but a
-      // run left open reads as still going in the away digest.
-      summaryTracker.recordSessionStopped();
-      summaryTracker.stop();
-      this.runSummaryTrackers.delete(sessionId);
-    }
-    // Also mirrors `_doCleanupSession()`. The PERSISTED Ralph state is left
-    // alone on purpose (that is one of the things separating this from
-    // cleanupSession); this only clears the in-memory tracker the failed
-    // construction built, which the retry reuses the id of.
-    session.ralphTracker.fullReset();
-
-    // --- what anything else may have attached to this id in the meantime ---
-    // A rebuild can fail AFTER startInteractive() resolved, and a restored
-    // workspace still carries ConclaveHub's hooks, so the CLI can post a hook event
-    // within milliseconds. Each of these outlives the listeners and would
-    // otherwise meet the retry, which reuses the same session id by design.
-    this.stopTranscriptWatcher(sessionId);
-    attachmentRegistry.clearSession(sessionId);
-    folderGrants.clearSession(sessionId);
-    sessionWaits.notifySignal(sessionId, 'exit');
-    sessionWaits.cancelAll(sessionId);
-    approvalInbox.resolveForSession(sessionId, 'session_ended');
-
-    // --- the inverse of the construction itself ---
-    this.sse.cleanupSessionBatches(sessionId);
-    this.persistDeb.cancelKey(sessionId);
-    fileStreamManager.closeSessionStreams(sessionId);
-    // `lastRecordedTokens` is deliberately NOT deleted: the `after-spawn` phase
-    // seeds it as the daily-usage baseline for these restored totals, and the
-    // retry reuses the id, so dropping it would count them as new usage.
-    // The per-session custom-model config dir carries the endpoint's API key, and
-    // `before-spawn` may already have written it. Nothing else would ever remove
-    // it: the stale sweep only touches state.json. A retry rewrites it.
-    removeConfigDir(customModelConfigDir(sessionId));
-    try {
-      session.removeAllListeners();
-      await session.stop(true);
-    } catch (err) {
-      console.warn(`[Server] stopping a partially built session failed: ${getErrorMessage(err)}`);
-      // `stop()` kills the mux session in its last block, after destroying its
-      // trackers, so a throw on the way there leaves the pane running.
-      await this.mux.killSession(sessionId).catch(() => {});
-    }
-    try {
-      await this.tabLayouts.sessionsRemoved([{ id: sessionId, owner: session.owner }]);
-    } catch (err) {
-      console.warn(`[Server] releasing the tab layout slot failed: ${getErrorMessage(err)}`);
-    }
-    // Per-tab bridge state only: a reboot-restore rebuild reuses the old id and stays on offer for a
-    // retry, so its thread must survive the discard.
-    this.discordBridge.forgetTab(sessionId);
-    // Any `session:updated` the half-built session emitted before it failed left a
-    // tab on every other open board, and the client's handler is an upsert.
-    this.broadcast(SseEvent.SessionDeleted, { id: sessionId });
+  discardPartiallyBuiltSession(sessionId: string): Promise<void> {
+    return discardPartiallyBuiltSession(this, sessionId);
   }
 
-  private async restoreMuxSessions(): Promise<boolean> {
-    try {
-      // Reconcile mux sessions to find which ones are still alive (also discovers unknown ones)
-      const { alive, dead, discovered } = await this.mux.reconcileSessions();
-
-      if (discovered.length > 0) {
-        console.log(`[Server] Discovered ${discovered.length} unknown mux session(s)`);
-      }
-
-      // Build the reboot-restore offer HERE: `dead` is only known after
-      // reconciliation, and the records it reads are pruned by
-      // `cleanupStaleSessions()` as soon as `finalizeRestoredState()` runs.
-      //
-      // Guarded on its own, because this runs inside the try that decides whether
-      // RECOVERY succeeded. A throw here would otherwise be caught below, report
-      // restoration as failed, and block the stale cleanup and layout
-      // reconciliation that follow — turning an optional convenience into a
-      // failure of the thing it is supposed to help. An offer nobody gets is the
-      // correct way for this to fail.
-      try {
-        this.planRebootRestoreOffer(dead, alive.length);
-      } catch (err) {
-        console.error('[Server] Building the reboot-restore offer failed; continuing recovery:', err);
-      }
-
-      if (alive.length > 0 || discovered.length > 0) {
-        console.log(`[Server] Found ${alive.length + discovered.length} alive mux session(s) from previous run`);
-
-        // For each alive mux session, create a Session object if it doesn't exist
-        const muxSessions = this.mux.getSessions();
-        // Host-level config lives in remote-hosts.json, not in the persisted session
-        // snapshot, so refresh the fields that only exist there (see the helper).
-        const remoteHostsById = new Map((await readRemoteHosts(getDataDir())).map((host) => [host.id, host]));
-        for (const muxSession of muxSessions) {
-          if (!this.sessions.has(muxSession.sessionId)) {
-            // Restore session settings from state.json (single source of truth)
-            const savedState = this.store.getSession(muxSession.sessionId);
-
-            // Determine the correct session name (priority: savedState > muxSession > muxName)
-            // This ensures renamed sessions keep their name after server restart
-            const sessionName = savedState?.name || muxSession.name || muxSession.muxName;
-
-            // Create a session object for this mux session
-            // Owner round-trips like remote/docker: mux-sessions.json carries
-            // MuxSession.owner, state.json carries SessionState.owner. Recovery must
-            // re-resolve the permission mode with the RECOVERED owner or a reboot
-            // would silently un-downgrade a non-granted user's restored session.
-            const recoveredOwner = muxSession.owner ?? savedState?.owner;
-            const recoveryClaudeModeConfig = await this.getClaudeModeConfig();
-            const recoveryClaudeMode = {
-              claudeMode: await resolveClaudeModeForUsername(recoveryClaudeModeConfig.claudeMode, recoveredOwner),
-              allowedTools: recoveryClaudeModeConfig.allowedTools,
-            };
-            // Recover envOverrides from the internal __envOverrides field written by
-            // session-manager (see updateSessionState). Cast to read the non-public field.
-            // Note: a legacy CLAUDE_CODE_EFFORT_LEVEL entry is auto-migrated to `effort`
-            // by the Session constructor (env var would hard-lock /effort switching).
-            const savedEnvOverrides = (savedState as { __envOverrides?: Record<string, string> })?.__envOverrides;
-            const savedCustomModel = (savedState as { __customModel?: CustomModelBookkeeping })?.__customModel;
-            // Prefer the private (externalPath-bearing) history; fall back to the
-            // sanitized public copy for sessions persisted before that split.
-            const savedAttachmentHistory =
-              (savedState as { __attachmentHistory?: SessionAttachmentHistoryItem[] })?.__attachmentHistory ??
-              savedState?.attachmentHistory;
-            const session = new Session({
-              id: muxSession.sessionId, // Preserve the original session ID
-              workingDir: muxSession.workingDir,
-              mode: muxSession.mode,
-              name: sessionName,
-              nameSource: savedState?.nameSource,
-              // When the session FIRST started, not when this server booted.
-              // Without it every recovered session was restamped `Date.now()` on
-              // each restart, so a week-old pane read as "created 2m ago" on the
-              // home screens (and sorted as the newest thing in the unified list).
-              // mux-sessions.json carries the tmux session's own birth time.
-              createdAt: muxSession.createdAt || savedState?.createdAt,
-              mux: this.mux,
-              useMux: true,
-              muxSession: muxSession, // Pass the existing session so startInteractive() can attach to it
-              claudeMode: recoveryClaudeMode.claudeMode,
-              allowedTools: recoveryClaudeMode.allowedTools,
-              openCodeConfig: muxSession.mode === 'opencode' ? savedState?.openCodeConfig : undefined,
-              codexConfig: muxSession.mode === 'codex' ? savedState?.codexConfig : undefined,
-              geminiConfig: muxSession.mode === 'gemini' ? savedState?.geminiConfig : undefined,
-              antigravityConfig: muxSession.mode === 'antigravity' ? savedState?.antigravityConfig : undefined,
-              piConfig: muxSession.mode === 'pi' ? savedState?.piConfig : undefined,
-              grokConfig: muxSession.mode === 'grok' ? savedState?.grokConfig : undefined,
-              copilotConfig: muxSession.mode === 'copilot' ? savedState?.copilotConfig : undefined,
-              jcodeConfig: muxSession.mode === 'jcode' ? savedState?.jcodeConfig : undefined,
-              deepSeekConfig: muxSession.mode === 'deepseek' ? savedState?.deepSeekConfig : undefined,
-              ompConfig: muxSession.mode === 'omp' ? savedState?.ompConfig : undefined,
-              envOverrides: savedEnvOverrides,
-              effort: savedState?.effort,
-              model: savedState?.model,
-              advisorModel: savedState?.advisorModel,
-              attachmentHistory: savedAttachmentHistory,
-              // The pane's last Enter. Without it the response viewer would show
-              // the launch conversation until the user types again, even though
-              // the re-attached CLI is on a post-`/clear` one.
-              lastSubmitAt: savedState?.lastSubmitAt,
-              // The keep-warm choice and its cap's clock; with the restored `promptCache`
-              // below, a future `expiresAt` re-arms the timer once the pane is attached.
-              lastRealPromptAt: savedState?.lastRealPromptAt,
-              keepWarmEnabled: savedState?.keepWarmEnabled,
-              // The session's own fetch switch and interval, carried over rather than reset to the app default:
-              // the choice is the user's and outlives the run that made it. The scheduler reads them fresh
-              // on its next tick, so a restored session is back on its own schedule without a restart.
-              gitFetchEnabled: savedState?.gitFetchEnabled,
-              gitFetchIntervalSeconds: savedState?.gitFetchIntervalSeconds,
-              // Conversations this pane provably owned, oldest first. Its tail is
-              // the conversation the CLI was on when the server stopped, which is
-              // what a re-attach must point the viewer at instead of the launch id.
-              claudeSessionChain: savedState?.claudeSessionChain,
-              // What the previous run last observed of this pane's agent. Carried
-              // over so the first persist after boot does not blank a record that
-              // says the agent exited; the attach below drops it, and the
-              // pane-exit watcher's own tick replaces it with a first-hand
-              // reading (not the stats collector — see `startPaneExitWatcher`).
-              paneExit: savedState?.paneExit,
-              // The model the CLI last reported (statusline or its own footer), so a
-              // tile header keeps naming it until the next report; an idle claude
-              // session re-renders its statusline only on its next turn.
-              displayModel: savedState?.displayModel,
-              // The last prompt-cache report, restored for the same reason: an idle claude
-              // session re-renders its statusline only on its next turn, so without this the
-              // Session Options readout would read "not reported yet" after every restart. The
-              // readout is time-aware, so a value past its expiry shows as cold, not stale-warm.
-              promptCache: savedState?.promptCache,
-              // A record rebuilt from the socket has no provenance, so its
-              // apparent locality is a guess (see `MuxSession.discovered`).
-              discoveredMuxSession: muxSession.discovered,
-              // The pane's last output, previous run's value. Without it every
-              // restart restamped all sessions "now" (constructor + the attach
-              // repaint within the same second), flattening the home screens'
-              // most-recently-quiet ordering to tab order after each deploy.
-              lastActivityAt: savedState?.lastActivityAt,
-              // Remote SSH metadata must round-trip on recovery: without it the
-              // attach cwd falls back to the (nonexistent-locally) remote path and
-              // respawn rebuilds a LOCAL command, breaking the pane and silently
-              // erasing `remote` from state.json on the next persist. mux-sessions.json
-              // round-trips MuxSession.remote; state.json carries SessionState.remote.
-              // Host-level fields are refreshed from remote-hosts.json on top, or a
-              // field added to the host config after launch would never arrive.
-              remote: rehydrateRemoteHostFields(muxSession.remote ?? savedState?.remote, remoteHostsById),
-              // Docker metadata round-trips the same way (mux-sessions.json carries
-              // MuxSession.docker; state.json carries SessionState.docker), so recovery
-              // rebuilds the `docker exec` launch instead of a broken local command.
-              docker: muxSession.docker ?? savedState?.docker,
-              // Adoption metadata round-trips for the same reason remote/docker do,
-              // and one more: it is the ONLY thing that marks this session as
-              // wrapping a process ConclaveHub never launched. Dropping it on recovery
-              // silently re-enabled respawn, Ralph and hook-backed waits against
-              // someone else's live tmux session after every server restart:
-              // measured, not hypothetical. The mux record is preferred because it
-              // is what `killSession`'s detach-not-kill guard already reads.
-              adopt: muxSession.adopt ?? savedState?.adopt,
-              owner: recoveredOwner,
-              // Tab lineage survives a restart. It is only decoration, so a parent
-              // that did NOT come back is harmless: the frontend draws an edge only
-              // when both tabs are on screen.
-              parentSessionId: savedState?.parentSessionId,
-            });
-
-            // Custom-model selection survives the restart. The tmux session still carries
-            // the injected `setenv`s (that is what kept the pane on the endpoint across the
-            // restart), but `_envOverrides` is rebuilt from a persist that deliberately
-            // excludes them, so re-derive the values from the endpoint store and re-write
-            // the isolated config dir; an endpoint that has since been deleted still gets
-            // the bookkeeping restored, which is what a later clear needs to unset.
-            if (savedCustomModel) {
-              await this._restoreCustomModel(session, savedCustomModel);
-            }
-
-            // Update session name if it was a "Restored:" placeholder or doesn't match saved name
-            if (savedState?.name && muxSession.name !== savedState.name) {
-              this.mux.updateSessionName(muxSession.sessionId, savedState.name);
-            }
-            if (savedState) {
-              // Auto-compact
-              if (savedState.autoCompactEnabled !== undefined || savedState.autoCompactThreshold !== undefined) {
-                session.setAutoCompact(
-                  savedState.autoCompactEnabled ?? false,
-                  savedState.autoCompactThreshold,
-                  savedState.autoCompactPrompt
-                );
-              }
-              // Auto-clear
-              if (savedState.autoClearEnabled !== undefined || savedState.autoClearThreshold !== undefined) {
-                session.setAutoClear(savedState.autoClearEnabled ?? false, savedState.autoClearThreshold);
-              }
-              // Auto-resume on usage limit (re-arms a pending schedule; an
-              // overdue one fires shortly after boot — the limit footer won't
-              // reprint on its own, so the pause would otherwise stall)
-              if (savedState.autoResumeEnabled) {
-                session.restoreAutoResume(true, savedState.autoResumeAt);
-              }
-              // Token tracking
-              if (
-                savedState.inputTokens !== undefined ||
-                savedState.outputTokens !== undefined ||
-                savedState.totalCost !== undefined
-              ) {
-                session.restoreTokens(
-                  savedState.inputTokens ?? 0,
-                  savedState.outputTokens ?? 0,
-                  savedState.totalCost ?? 0
-                );
-                // Initialize lastRecordedTokens to prevent re-counting restored tokens as new daily usage
-                this.lastRecordedTokens.set(session.id, {
-                  input: savedState.inputTokens ?? 0,
-                  output: savedState.outputTokens ?? 0,
-                });
-                const totalTokens = (savedState.inputTokens ?? 0) + (savedState.outputTokens ?? 0);
-                if (totalTokens > 0) {
-                  console.log(
-                    `[Server] Restored tokens for session ${session.id}: ${totalTokens} tokens, $${(savedState.totalCost ?? 0).toFixed(4)}`
-                  );
-                }
-              }
-              // Ralph / Todo tracker (not supported for external-CLI sessions)
-              if (!isExternalCliMode(session.mode)) {
-                if (savedState.ralphAutoEnableDisabled) {
-                  session.ralphTracker.disableAutoEnable();
-                  console.log(`[Server] Restored Ralph auto-enable disabled for session ${session.id}`);
-                } else if (savedState.ralphEnabled) {
-                  // If Ralph was enabled and not explicitly disabled, allow re-enabling on restart
-                  session.ralphTracker.enableAutoEnable();
-                }
-                if (savedState.ralphEnabled) {
-                  session.ralphTracker.enable();
-                  if (savedState.ralphCompletionPhrase) {
-                    session.ralphTracker.startLoop(savedState.ralphCompletionPhrase);
-                  }
-                  console.log(
-                    `[Server] Restored Ralph tracker for session ${session.id} (phrase: ${savedState.ralphCompletionPhrase || 'none'})`
-                  );
-                }
-              }
-              // Nice priority config
-              if (savedState.niceEnabled !== undefined) {
-                session.setNice({
-                  enabled: savedState.niceEnabled,
-                  niceValue: savedState.niceValue,
-                });
-              }
-              // Flicker filter (frontend-applied but persisted)
-              if (savedState.flickerFilterEnabled !== undefined) {
-                session.flickerFilterEnabled = savedState.flickerFilterEnabled;
-              }
-              // Tab colour, pin and the image watcher are user-set and persisted like the settings
-              // above, but this path never read them back: after a restart every surviving pane came
-              // back uncoloured and unpinned with its image watcher off, and the next persist
-              // overwrote the saved values. `reapplyPersistedSessionState()` (the reboot-restore
-              // path) already restores all three. The watcher flag has to be set before
-              // `setupSessionListeners()` below, which reads it to decide whether to start one.
-              if (savedState.color) session.setColor(savedState.color);
-              if (savedState.pinned) session.restorePin(true, savedState.pinnedAt);
-              if (savedState.imageWatcherEnabled !== undefined) {
-                session.imageWatcherEnabled = savedState.imageWatcherEnabled;
-              }
-              // Respawn controller (not supported for external-CLI sessions)
-              if (!isExternalCliMode(session.mode) && savedState.respawnEnabled && savedState.respawnConfig) {
-                try {
-                  this.restoreRespawnController(session, savedState.respawnConfig, 'state.json');
-                } catch (err) {
-                  console.error(`[Server] Failed to restore respawn for session ${session.id}:`, err);
-                }
-              }
-            }
-
-            // Fallback: restore respawn from mux-sessions.json if state.json didn't have it (not supported for external CLIs)
-            if (
-              !isExternalCliMode(session.mode) &&
-              !this.respawnControllers.has(session.id) &&
-              muxSession.respawnConfig?.enabled
-            ) {
-              try {
-                this.restoreRespawnController(session, muxSession.respawnConfig, 'mux-sessions.json');
-              } catch (err) {
-                console.error(
-                  `[Server] Failed to restore respawn from mux-sessions.json for session ${session.id}:`,
-                  err
-                );
-              }
-            }
-
-            // Fallback: restore Ralph state from state-inner.json if not already set and not explicitly disabled
-            // Ralph tracker is not supported for external-CLI sessions
-            if (
-              !isExternalCliMode(session.mode) &&
-              !session.ralphTracker.enabled &&
-              !session.ralphTracker.autoEnableDisabled
-            ) {
-              const ralphState = this.store.getRalphState(muxSession.sessionId);
-              if (ralphState?.loop?.enabled) {
-                session.ralphTracker.restoreState(ralphState.loop, ralphState.todos);
-                console.log(`[Server] Restored Ralph state from inner store for session ${session.id}`);
-              }
-            }
-
-            // Fallback: auto-detect completion phrase from CLAUDE.md (not supported for external CLIs)
-            if (
-              !isExternalCliMode(session.mode) &&
-              session.ralphTracker.enabled &&
-              !session.ralphTracker.loopState.completionPhrase
-            ) {
-              const claudeMdPath = join(session.workingDir, 'CLAUDE.md');
-              const completionPhrase = extractCompletionPhrase(claudeMdPath);
-              if (completionPhrase) {
-                session.ralphTracker.startLoop(completionPhrase);
-                console.log(`[Server] Auto-detected completion phrase for session ${session.id}: ${completionPhrase}`);
-              }
-            }
-
-            this.sessions.set(session.id, session);
-            caseSessionSettled(session);
-            await this.setupSessionListeners(session);
-
-            // Auto-attach PTY to the surviving tmux session immediately.
-            // This ensures ALL sessions resume capturing output right away,
-            // not just the one the client happens to select first.
-            try {
-              await session.startInteractive();
-              getLifecycleLog().log({
-                event: 'recovered',
-                sessionId: session.id,
-                name: session.name,
-              });
-              console.log(`[Server] Restored and attached session ${session.id} from mux ${muxSession.muxName}`);
-            } catch (attachErr) {
-              console.error(`[Server] Failed to attach session ${session.id}, keeping as detached:`, attachErr);
-              getLifecycleLog().log({
-                event: 'recovered',
-                sessionId: session.id,
-                name: session.name,
-              });
-            }
-
-            this.persistSessionState(session);
-          }
-        }
-
-        // Sessions recovered from a previous run predate the create-path hook
-        // install, and these are long-lived: by the time a server restart comes
-        // round a session may be days old and has been running hook-blind the
-        // whole time. Claude Code re-reads settings.local.json, so writing the
-        // block now arms the RUNNING CLI, no session restart needed.
-        await this.ensureHooksForRecoveredWorkspaces();
-
-        // Start stats collection for mux sessions
-        this.mux.startStatsCollection(STATS_COLLECTION_INTERVAL_MS);
-      }
-
-      // Start mouse mode sync (tmux only) — toggles mouse on/off based on pane count.
-      // Mouse off = native xterm.js selection; mouse on = tmux pane clicking (split layouts).
-      // Always start, even with no sessions — new sessions may be created later.
-      if ('startMouseModeSync' in this.mux) {
-        (this.mux as { startMouseModeSync: (ms?: number) => void }).startMouseModeSync();
-      }
-
-      // Mentari-Studio/conclavehub#446 — poll every pane for an exited agent. Always start,
-      // even with no sessions, for the same reason as the two watchers around
-      // it: sessions arrive later. Deliberately NOT folded into the stats
-      // collector above, which the browser arms and disarms with the Monitor
-      // panel and which boot skips entirely when nothing was recovered.
-      if ('startPaneExitWatcher' in this.mux) {
-        (this.mux as { startPaneExitWatcher: (ms?: number) => void }).startPaneExitWatcher();
-      }
-
-      // COD-108 — start the remote-session auto-reconnect watcher (tmux only).
-      // Always-on (D3) with a `remoteAutoReconnect` kill-switch the watcher reads
-      // each tick. Start even with no sessions — remote sessions may arrive later.
-      if ('startRemoteReconnectWatcher' in this.mux) {
-        (this.mux as { startRemoteReconnectWatcher: (ms?: number) => void }).startRemoteReconnectWatcher();
-      }
-
-      if (dead.length > 0) {
-        console.log(`[Server] Cleaned up ${dead.length} dead mux session(s)`);
-      }
-      return true;
-    } catch (err) {
-      console.error('[Server] Failed to restore mux sessions:', err);
-      return false;
-    }
+  restoreMuxSessions(): Promise<boolean> {
+    return restoreMuxSessions(this);
   }
 
-  /** Unlock destructive reconciliation only after mux restoration fully succeeds. */
-  private async finalizeRestoredState(restored: boolean): Promise<void> {
-    if (!restored) {
-      this.tabLayouts.markRestorationFailed();
-      return;
-    }
-    this.tabLayouts.markRestorationComplete();
-    await this.cleanupStaleSessions();
-    await this.tabLayouts.reconcileAfterRestoration();
-    // Same gate as the tab layouts: only a restore that succeeded may decide which
-    // inboxes are orphans. A failed one returns above and leaves every message alone.
-    // Kept: live sessions plus every record state.json still holds (a session that
-    // was not re-adopted this boot but is kept for recovery keeps its mail), plus the
-    // sessions on the reboot-restore offer. `cleanupStaleSessions()` above has already
-    // pruned their records, and a rebuild reuses the old id, so without them a restored
-    // session would come back to an empty inbox. The 12 h TTL bounds what is never rebuilt.
-    const keep = new Set([
-      ...this.sessions.keys(),
-      ...Object.keys(this.store.getSessions()),
-      ...rebootRestoreRegistry.list(() => true).map((entry) => entry.sessionId),
-    ]);
-    const pruned = agentInbox.pruneExcept(keep);
-    if (pruned > 0) console.log(`[AgentInbox] dropped ${pruned} inbox(es) of sessions that did not come back`);
+  finalizeRestoredState(restored: boolean): Promise<void> {
+    return finalizeRestoredState(this, restored);
   }
 
-  /**
-   * Install ConclaveHub's hooks into the workspaces of the sessions just recovered.
-   *
-   * Deduped by workspace, because sessions in one repo share a single
-   * `.claude/settings.local.json` and the write is otherwise repeated per tab.
-   * Claude mode only (nothing else reads `.claude` hooks), never for remote
-   * sessions (their `workingDir` is a path on ANOTHER host, so writing it here
-   * would scaffold a stray directory locally), and never for a docker case that
-   * opted out of hooks.
-   *
-   * Failures are swallowed per workspace: `ensureConclaveHubHooks` already refuses
-   * unsafe targets with a warning, and a workspace we cannot write to must not
-   * stop the rest of recovery.
-   *
-   * Skipped entirely when `workspaceHooksEnabled` is OFF: that setting exists so a
-   * user can keep ConclaveHub out of their repos, and a boot-time sweep is the last
-   * place that should ignore it.
-   *
-   * A workspace that no longer EXISTS is skipped by applyWorkspaceHooks: a tmux
-   * session can outlive its deleted repo, and `ensureConclaveHubHooks` mkdir -p's, so
-   * the sweep used to resurrect the directory as an empty tree holding only
-   * `.claude/settings.local.json`.
-   */
-  private async ensureHooksForRecoveredWorkspaces(): Promise<void> {
-    if (!(await this.getWorkspaceHooksEnabled())) return;
-    const workspaces = new Set<string>();
-    for (const session of this.sessions.values()) {
-      if (session.mode !== 'claude' || session.remote) continue;
-      // ⚠️ An ADOPTED session is not caught by the `remote` check above: its
-      // connection facts live on `adopt.remote` / `adopt.docker`, so a session
-      // wrapping someone's in-container or over-ssh claude looks local here.
-      // Its workspace was never ConclaveHub's to begin with, so installing hooks
-      // there writes `.claude/settings.local.json` into the human's own repo,
-      // on EVERY restart, since this sweep runs from boot recovery.
-      if (session.isAdopted) continue;
-      if (session.docker && !session.docker.hooksEnabled) continue;
-      if (session.workingDir) workspaces.add(session.workingDir);
-    }
-    for (const workspace of workspaces) {
-      // install=true: the setting was already resolved ON above for the whole batch
-      // (OFF skips the sweep wholesale, keeping its documented semantics).
-      await applyWorkspaceHooks(workspace, true);
-    }
+  ensureHooksForRecoveredWorkspaces(): Promise<void> {
+    return ensureHooksForRecoveredWorkspaces(this);
   }
 
-  /**
-   * COD-108 — handle a `remoteSessionDropped` emit from the watcher: reattach
-   * the dropped remote session and report the outcome back to the watcher so it
-   * can reset/advance its backoff. Re-running the idempotent remote command
-   * REATTACHES the durable remote tmux session (does NOT recreate it).
-   */
-  private async handleRemoteSessionDropped(sessionId: string): Promise<void> {
-    const session = this.sessions.get(sessionId);
-    // No live Session object (e.g. detached/restored-but-not-attached) — nothing
-    // to drive the reattach; report failure so the watcher backs off and retries.
-    if (!session) {
-      this.noteRemoteReconnect(sessionId, false);
-      return;
-    }
-    let ok = false;
-    try {
-      ok = await session.reattachRemote();
-    } catch (err) {
-      console.error(`[Server] Remote reattach failed for ${sessionId}:`, err);
-      ok = false;
-    }
-    this.noteRemoteReconnect(sessionId, ok);
-    if (ok) {
-      this.persistSessionState(session);
-      this.broadcast(SseEvent.RemoteSessionReconnected, { sessionId });
-    }
-  }
-
-  /** Forward a reattach outcome to the TmuxManager watcher (resets/clears backoff). */
-  private noteRemoteReconnect(sessionId: string, success: boolean): void {
-    if ('noteRemoteReconnect' in this.mux) {
-      (this.mux as { noteRemoteReconnect: (id: string, ok: boolean) => void }).noteRemoteReconnect(sessionId, success);
-    }
+  noteRemoteReconnect(sessionId: string, success: boolean): void {
+    return noteRemoteReconnect(this, sessionId, success);
   }
 
   private initOrchestratorLoop(): import('../orchestrator-loop.js').OrchestratorLoop {
@@ -5571,58 +1118,6 @@ export class WebServer extends EventEmitter {
 
     this._orchestratorLoop = new OrchestratorLoop(this.mux, process.cwd());
     return this._orchestratorLoop;
-  }
-
-  /**
-   * Opt-in (CONCLAVEHUB_DOCKER_BRIDGE_HOOKS=1): start a SECOND listener on the docker
-   * bridge gateway IP that serves ONLY the hook endpoints and delegates them into
-   * the main Fastify pipeline. This lets in-container hooks reach a loopback-bound
-   * server (they call back via host.docker.internal = the bridge gateway) without
-   * exposing the full API or the LAN. Bind IP is auto-detected (default bridge
-   * gateway) or set via CONCLAVEHUB_DOCKER_BRIDGE_HOST.
-   */
-  private async _startDockerBridgeHooksListener(): Promise<void> {
-    if (!isExplicitlyEnabled(process.env.CONCLAVEHUB_DOCKER_BRIDGE_HOOKS)) return;
-    const { detectDockerBridgeGateway } = await import('../docker-hosts.js');
-    const bridgeHost = (process.env.CONCLAVEHUB_DOCKER_BRIDGE_HOST || '').trim() || (await detectDockerBridgeGateway());
-    if (!bridgeHost) {
-      console.log('[Docker] CONCLAVEHUB_DOCKER_BRIDGE_HOOKS set but no docker bridge gateway found — skipping');
-      return;
-    }
-    // Only the hook endpoints are served on the bridge — never the full API.
-    const HOOK_PATHS = new Set([
-      '/api/hook-event',
-      '/api/status-telemetry',
-      '/api/v1/hook-event',
-      '/api/v1/status-telemetry',
-    ]);
-    const handler = (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse): void => {
-      const path = (req.url || '').split('?')[0];
-      if (!HOOK_PATHS.has(path)) {
-        res.statusCode = 403;
-        res.end('forbidden: the docker bridge listener serves hook endpoints only');
-        return;
-      }
-      // Delegate into Fastify (host-guard, Origin/CSRF, and hook-secret gate all apply).
-      (this.app as unknown as { routing: (r: unknown, s: unknown) => void }).routing(req, res);
-    };
-    let server: import('node:http').Server | import('node:https').Server;
-    if (this.https) {
-      const https = await import('node:https');
-      const { key, cert } = getOrCreateSelfSignedCert();
-      server = https.createServer({ key, cert }, handler);
-    } else {
-      const http = await import('node:http');
-      server = http.createServer(handler);
-    }
-    await new Promise<void>((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(this.port, bridgeHost, () => resolve());
-    });
-    this._dockerBridgeServer = server;
-    console.log(
-      `[Docker] in-container hooks reachable at ${this.https ? 'https' : 'http'}://${bridgeHost}:${this.port} (hook endpoints only)`
-    );
   }
 
   async stop(): Promise<void> {
@@ -5633,73 +1128,7 @@ export class WebServer extends EventEmitter {
     // Set stopping flag to prevent new timer creation during shutdown
     this.sse.setStopping();
 
-    if (this._pasteImageGcStop) {
-      this._pasteImageGcStop();
-      this._pasteImageGcStop = null;
-    }
-
-    if (this._eventLoopMonitor) {
-      this._eventLoopMonitor.stop();
-      this._eventLoopMonitor = null;
-    }
-
-    if (this._dockerBridgeServer) {
-      this._dockerBridgeServer.close();
-      this._dockerBridgeServer = null;
-    }
-
-    // The background `dsh web` is detached so its whole plugin tree can be
-    // signalled at once, which also means it would OUTLIVE ConclaveHub and hold its
-    // port against the next start — the exact EADDRINUSE this feature already
-    // got wrong once.
-    void stopDeepSeekWeb();
-
-    // The local model runtime is a non-detached child, but a child is not ended by its
-    // parent's exit: it gets SIGTERM here, and an install job in flight is interrupted (the
-    // next start reads it as paused). An orphan a hard kill leaves is adopted at the next boot.
-    if (!this.testMode) {
-      void getLocalModelService().shutdown();
-    }
-
-    // The header's GPU / CPU clock sampler is a Windows child process under WSL, and its idle sweep a timer.
-    stopHostSensors();
-
-    // Same teardown rule: the per-endpoint llama-swap log tails are otherwise closed
-    // only by the periodic idle sweep, whose interval is disposed just below.
-    closeAllLlamaSwapLogTails();
-
-    // Close external messaging gateways (Discord + Telegram) and headless browser pool cleanly.
-    this.discordBridge.stop();
-    this.messagingGateway.stopAll();
-    stopPaBriefScheduler();
-    void closeAllBrowserSessions().catch(() => {});
-    this.relayTunnel?.stop();
-    this.relayTunnel = null;
-
-    // Dispose all managed timers (intervals + resettable timeouts)
-    this.cleanup.dispose();
-
-    // Gracefully close all SSE connections and clear batching state
-    this.sse.stop();
-
-    // Release every pending long-poll waiter. Their timers are deliberately not
-    // unref'd (an unref'd timer can let the process exit mid-wait and strand the
-    // response), so without this a 10-minute wait holds shutdown open.
-    sessionWaits.cancelEverything();
-    approvalInbox.stop();
-    this.keepWarmService.stop();
-    // Stops the fetch sweep from starting another run while the server is closing; a git process already
-    // running is left to finish, which is what a fetch does to a repository nothing else is touching.
-    this.gitFetchScheduler.stop();
-    // A post within the debounce window before shutdown would otherwise not reach disk.
-    // Flushed again after `app.close()` below, for a post that lands in between.
-    agentInboxPersistence.flush();
-    // Same reason as `cancelEverything` above: an in-flight wake is awaited by a request,
-    // and `app.close()` (at the end of this method) does not abort in-flight requests,
-    // so without this a restart during a wake waits out the readiness poll.
-    this.remoteWake?.stop();
-
-    this.lastRecordedTokens.clear();
+    stopBackgroundWork(this);
 
     // Stop multiplexer and flush pending saves
     this.mux.destroy();
@@ -5762,42 +1191,7 @@ export class WebServer extends EventEmitter {
     // Flush state store to prevent data loss from debounced saves
     this.store.flushAll();
 
-    // Clean up watcher listeners to prevent memory leaks
-    this.cleanupSubagentWatcherListeners();
-    this.cleanupWorkflowRunWatcherListeners();
-    this.cleanupImageWatcherListeners();
-    this.cleanupTeamWatcherListeners();
-
-    // Stop subagent watcher
-    subagentWatcher.stop();
-
-    // Stop workflow run watcher
-    workflowRunWatcher.stop();
-
-    // Stop image watcher
-    imageWatcher.stop();
-
-    // Stop team watcher
-    this.teamWatcher.stop();
-
-    // Stop tunnel
-    this.tunnelManager.stop();
-    this.tunnelManager.removeAllListeners();
-
-    // Destroy file stream manager (clears cleanup timer and kills remaining tail processes)
-    fileStreamManager.destroy();
-
-    // Stop all remaining tracked resources before clearing their Maps
-    for (const tracker of this.runSummaryTrackers.values()) {
-      tracker.stop();
-    }
-    for (const watcher of this.transcriptWatchers.values()) {
-      watcher.removeAllListeners();
-      watcher.stop();
-    }
-    for (const orchestrator of this.activePlanOrchestrators.values()) {
-      orchestrator.cancel();
-    }
+    stopWatchers(this);
 
     // Clear remaining Maps that accumulate session references
     for (const { timer } of this.respawnTimers.values()) {
@@ -5811,31 +1205,7 @@ export class WebServer extends EventEmitter {
     });
     this.sessionListenerRefs.clear();
     this.scheduledRuns.clear();
-    // Dispose StaleExpirationMaps (stops internal cleanup timers)
-    if (this.authSessions) {
-      this.authSessions.dispose();
-      this.authSessions = null;
-    }
-    if (this.authFailures) {
-      this.authFailures.dispose();
-      this.authFailures = null;
-    }
-    if (this.qrAuthFailures) {
-      this.qrAuthFailures.dispose();
-      this.qrAuthFailures = null;
-    }
-    if (this.hookSecretFailures) {
-      this.hookSecretFailures.dispose();
-      this.hookSecretFailures = null;
-    }
-    if (this.userFailures) {
-      this.userFailures.dispose();
-      this.userFailures = null;
-    }
-    if (this.userIpFailures) {
-      this.userIpFailures.dispose();
-      this.userIpFailures = null;
-    }
+    disposeAuthState(this);
     this.activePlanOrchestrators.clear();
     this.cleaningUp.clear();
     this.killingSessions.clear();

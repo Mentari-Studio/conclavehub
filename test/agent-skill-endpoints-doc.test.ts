@@ -29,7 +29,7 @@ const HERE = fileURLToPath(new URL('.', import.meta.url));
 const DOC_PATH = join(HERE, '../skills/conclavehub/reference/endpoints.md');
 const ROUTES_DIR = join(HERE, '../src/web/routes');
 /** `/api/events` and `/api/events/subscribe` are registered here, not in routes/. */
-const SERVER_PATH = join(HERE, '../src/web/server.ts');
+const SERVER_PATH = join(HERE, '../src/web/server/event-stream-routes.ts');
 
 /** `METHOD /api/<path>`, stopping before a query string, backtick or prose. */
 const DOC_ENDPOINT = /\b(GET|POST|PUT|PATCH|DELETE)\s+\/(api\/[A-Za-z0-9_:/-]+)/g;
@@ -67,7 +67,7 @@ function registeredRoutes(): Set<string> {
     .filter((file) => file.endsWith('.ts'))
     .map((file) => join(ROUTES_DIR, file));
   // Not every route lives in routes/: the SSE stream and its subscribe companion are
-  // registered directly on the server (`this.app.get('/api/events')`), and the doc
+  // registered directly on the server (`server.app.get('/api/events')`), and the doc
   // documents them, so scanning only routes/ reported real endpoints as missing.
   sources.push(SERVER_PATH);
   for (const source of sources.map((path) => readFileSync(path, 'utf-8'))) {

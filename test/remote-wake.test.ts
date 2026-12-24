@@ -977,10 +977,12 @@ describe('wake wiring guard', () => {
 
   it('the server only ever calls drop/stop on the registry — never a waking method', () => {
     // `server.ts` holds the registry because `cleanupSession` and `stop()` need it, and
-    // those run on timers and shutdown paths. Any wake-capable call from this file is the
+    // those run on timers and shutdown paths. Any wake-capable call from it (or its parts in `server/`) is the
     // exact failure invariant #1 exists to prevent, so it is asserted here rather than
     // left to the import check above (which the field's type alone would satisfy).
-    const server = readFileSync(join(SRC, 'web', 'server.ts'), 'utf-8');
+    const server = [join(SRC, 'web', 'server.ts'), ...walkTs(join(SRC, 'web', 'server'))]
+      .map((file) => readFileSync(file, 'utf-8'))
+      .join('\n');
     for (const method of [
       'wake',
       'ensureAwake',
