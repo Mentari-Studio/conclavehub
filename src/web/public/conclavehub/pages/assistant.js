@@ -133,7 +133,7 @@ export function AssistantPage() {
       return;
     }
     setLoadingMsgs(true);
-    const ch = `dm:${a.id}`;
+    const ch = `dm-${a.id}`;
     const r = await api(`api/workspaces/${enc(w.id)}/channels/${enc(ch)}/messages?limit=30`);
     setLoadingMsgs(false);
     if (r.ok) setMsgs(r.json?.data?.messages ?? []);
@@ -145,14 +145,14 @@ export function AssistantPage() {
 
   useEffect(() => {
     if (!activeWs || !pa) return;
-    const ch = `dm:${pa.id}`;
-    const offChat = subscribe('agent:chat', ({ workspace, channel, message }) => {
-      if (workspace === activeWs.id && channel === ch && message) {
+    const ch = `dm-${pa.id}`;
+    const offChat = subscribe('chat:message', ({ workspace, message }) => {
+      if (workspace === activeWs.id && message?.channel === ch && !message.thread) {
         setMsgs((prev) => (prev.some((m) => m.id === message.id) ? prev : [...prev, message]));
       }
     });
-    const offTyping = subscribe('agent:typing', ({ workspace, channel, agent, active }) => {
-      if (workspace === activeWs.id && channel === ch && agent === pa.id) setTyping(!!active);
+    const offTyping = subscribe('chat:typing', ({ workspace, channel, typers }) => {
+      if (workspace === activeWs.id && channel === ch) setTyping(typers.length > 0);
     });
     return () => {
       offChat();
@@ -170,7 +170,7 @@ export function AssistantPage() {
     if (!body || !activeWs || !pa || sending) return;
     setSending(true);
     setErr('');
-    const ch = `dm:${pa.id}`;
+    const ch = `dm-${pa.id}`;
     const r = await api(`api/workspaces/${enc(activeWs.id)}/channels/${enc(ch)}/messages`, {
       method: 'POST',
       body: { text: body },
@@ -270,8 +270,8 @@ export function AssistantPage() {
                       </select>`}
                       <a
                         class="btn small push-end"
-                        href=${`${BASE}w/${enc(activeWs.id)}/c/${enc('dm:' + pa.id)}`}
-                        onClick=${link(`/w/${enc(activeWs.id)}/c/${enc('dm:' + pa.id)}`)}
+                        href=${`${BASE}w/${enc(activeWs.id)}/c/${enc('dm-' + pa.id)}`}
+                        onClick=${link(`/w/${enc(activeWs.id)}/c/${enc('dm-' + pa.id)}`)}
                       >
                         Open full DM
                       </a>
