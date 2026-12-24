@@ -1,7 +1,7 @@
 /** @fileoverview A person in a room tile: the 3D character (baked, loaded two at a time), its caption, and who has the spotlight. */
 import { html, useEffect, useLayoutEffect, useMemo, useRef, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
 import { api } from '../api.js';
-import { characterAssetUrl } from '../character/assets.js';
+import { blobToBase64, characterAssetUrl } from '../character/assets.js';
 import { meetingCharacter } from '../character/bake.js';
 import { create, SIZE } from '../character/player.js';
 import { recipeForId } from '../character/presets.js';
@@ -14,12 +14,29 @@ let loading = 0;
 /** Module-level cache of client-baked real Three.js 3D characters (so 3D <-> 2D toggle is instant; bake.js keeps them between visits). */
 const bakedCache = new Map();
 
-function bakeForParticipant(id, meetingCamera, saved) {
+const uploaded = new Set();
+/** Gives the server this meeting character when it holds another, for the Android app. In the background, once per agent. */
+async function uploadMeeting(id, recipe, { version, layout, sheet, room }) {
+  if (uploaded.has(id)) return;
+  uploaded.add(id);
+  try {
+    const path = `api/agents/${encodeURIComponent(id)}/character/meeting`;
+    const r = await api(path);
+    if (!r.ok || r.json?.data?.key === version) return;
+    const body = { key: version, recipe, layout, sheet: await blobToBase64(sheet), room: await blobToBase64(room) };
+    await api(path, { method: 'PUT', body });
+  } catch {
+    // Only the app misses it, and the next visit tries again.
+  }
+}
+
+function bakeForParticipant(id, meetingCamera, saved, isAgent) {
   const key = JSON.stringify([id, meetingCamera, saved?.assets.still]);
   if (bakedCache.has(key)) return bakedCache.get(key);
   const job = (async () => {
     const recipe = saved?.recipe ?? recipeForId(id);
     const result = await meetingCharacter(recipe, { meetingCamera });
+    if (meetingCamera && isAgent) void uploadMeeting(id, recipe, result);
     return {
       recipe,
       layout: result.layout,
@@ -189,7 +206,7 @@ export function CharacterTile({
           const r = await api(`api/agents/${encodeURIComponent(id)}/character`);
           const data = r.ok ? (r.json?.data ?? null) : null;
           if (data && agent.avatar === `character:${data.assets?.still}`) {
-            const bundle = fitFrame ? await bakeForParticipant(id, true, data).catch(() => data) : data;
+            const bundle = fitFrame ? await bakeForParticipant(id, true, data, true).catch(() => data) : data;
             if (active) setBundle(bundle);
             return;
           }
@@ -198,7 +215,7 @@ export function CharacterTile({
         }
       }
       try {
-        const baked = await bakeForParticipant(id, fitFrame);
+        const baked = await bakeForParticipant(id, fitFrame, undefined, !isHuman);
         if (active) setBundle(baked);
       } catch {
         if (active) setBundle(null);

@@ -21,7 +21,7 @@ import {
   serialized,
   writeFileAtomic,
 } from './agent-store.js';
-import { CHARACTER_FILE, CharacterSchema } from './character-store.js';
+import { CHARACTER_FILE, CharacterSchema, MEETING_CHARACTER_FILE } from './character-store.js';
 import { db, tx } from './conclavehub-db.js';
 
 const PROFILE_PATH = /^([a-z0-9][a-z0-9-]{0,39})\/profile\.json$/;
@@ -127,7 +127,8 @@ async function collectBackup(): Promise<AgentBackup> {
         if (!(dir === root && SKIP_TOP.has(e.name))) await walk(abs);
         continue;
       }
-      if (!e.isFile() || !BACKUP_PATH_PATTERN.test(rel)) continue;
+      // The meeting pictures are a cache the web makes again: not worth their size in a backup.
+      if (!e.isFile() || e.name === MEETING_CHARACTER_FILE || !BACKUP_PATH_PATTERN.test(rel)) continue;
       const text = await fs.readFile(abs, 'utf-8');
       bytes += text.length;
       if (Object.keys(files).length >= MAX_FILES || bytes > MAX_BYTES)

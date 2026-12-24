@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { createAgent } from '../src/agents/agent-store.js';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { agentDir, createAgent } from '../src/agents/agent-store.js';
 import { HAIR, PRESETS, randomRecipe, recipeForId } from '../src/web/public/conclavehub/character/presets.js';
 import { AGENT_TOKEN_HEADER } from '../src/web/conclavehub-auth.js';
 import { registerAgentRoutes } from '../src/web/routes/agent-routes.js';
@@ -198,6 +199,73 @@ describe('agent characters', () => {
       expect((await app.inject(`/api/agents/${id}`)).json().data.avatar).toBe(data.avatar);
       expect((await app.inject({ method: 'DELETE', url: `/api/agents/${id}` })).statusCode).toBe(200);
       expect((await app.inject(imageUrl)).statusCode).toBe(404);
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe('agent meeting characters', () => {
+  it('stores one beside the avatar without changing it, and refuses bad input and agents', async () => {
+    const id = 'meeting-test';
+    await createAgent({ id, name: 'Meeting test', avatar: 'pixel-art:old' });
+    const { app } = await createRouteTestHarness(registerAgentRoutes);
+    const base = `/api/agents/${id}/character`;
+    const url = `${base}/meeting`;
+    // What the web sends: a `scale`, and positions on fractions of a unit.
+    const body = {
+      key: '0123456789abcdef',
+      recipe: recipeForId(id),
+      layout: { ...layout, scale: 0.375, body: [13.333333333333334, 0, 944, 250.6, -298.6666666666667, 149.3] },
+      sheet: extendedWebp.toString('base64'),
+      room: pixel,
+    };
+    const put = (value: unknown, headers: Record<string, string> = {}) =>
+      app.inject({
+        method: 'PUT',
+        url,
+        payload: JSON.stringify(value),
+        headers: { 'content-type': 'application/json', ...headers },
+      });
+    try {
+      expect((await app.inject(url)).json()).toEqual({ success: true, data: null });
+      for (const invalid of [
+        { ...body, key: 'short' },
+        { ...body, still: pixel },
+        { ...body, room: Buffer.from('not a webp').toString('base64') },
+        { ...body, sheet: Buffer.alloc(2 * 1024 * 1024 + 1).toString('base64') },
+        { ...body, layout },
+        { ...body, layout: { ...body.layout, body: [0, 0, 1001, 1, 0, 0] } },
+      ]) {
+        expect((await put(invalid)).statusCode).toBe(400);
+      }
+      for (const headers of [{ [AGENT_TOKEN_HEADER]: 'token' }, { 'x-conclavehub-parent-session': 'agent-session' }]) {
+        expect((await put(body, headers)).statusCode).toBe(403);
+      }
+
+      const saved = await put(body);
+      expect(saved.statusCode, saved.body).toBe(200);
+      const imageHash = createHash('sha256').update(Buffer.from(pixel, 'base64')).digest('hex');
+      const get = await app.inject(url);
+      expect(get.headers['cache-control']).toBe('no-store');
+      expect(get.json().data).toEqual(saved.json().data);
+      expect(get.json().data).toMatchObject({
+        key: body.key,
+        recipe: body.recipe,
+        layout: body.layout,
+        assets: { room: imageHash },
+      });
+      const image = await app.inject(`${url}/room/${imageHash}.webp`);
+      expect(image.headers['content-type']).toBe('image/webp');
+      expect(image.rawPayload).toEqual(Buffer.from(pixel, 'base64'));
+      expect((await app.inject(`${url}/room/${'0'.repeat(64)}.webp`)).statusCode).toBe(404);
+
+      // The avatar stays the user's, the saved character stays absent, and a backup leaves the cache out.
+      expect((await app.inject(`/api/agents/${id}`)).json().data.avatar).toBe('pixel-art:old');
+      expect((await app.inject(base)).json().data).toBeNull();
+      expect(existsSync(join(agentDir(id), 'character.json'))).toBe(false);
+      const files = (await app.inject('/api/agents/backup')).json().data.files;
+      expect(Object.keys(files).filter((f) => f.startsWith(`${id}/`) && f.includes('character'))).toEqual([]);
     } finally {
       await app.close();
     }

@@ -75,7 +75,11 @@ import {
   deleteCharacter,
   getCharacter,
   getCharacterImage,
+  getMeetingCharacter,
+  getMeetingCharacterImage,
+  MeetingAsset,
   saveCharacter,
+  saveMeetingCharacter,
 } from '../../agents/character-store.js';
 import type { RespawnPort, SessionPort } from '../ports/index.js';
 import { enabledCliIds, getCli } from '../../config/cli-registry/index.js';
@@ -379,6 +383,12 @@ export function registerAgentRoutes(app: FastifyInstance, ctx: SessionPort & Res
     }
   });
 
+  const sendImage = (reply: FastifyReply, bytes: Buffer) =>
+    reply
+      .type('image/webp')
+      .header('X-Content-Type-Options', 'nosniff')
+      .header('Cache-Control', 'private, max-age=31536000, immutable')
+      .send(bytes);
   const imageParams = characterParams.extend({ asset: CharacterAsset, hash: z.string().regex(/^[a-f0-9]{64}$/) });
   app.get('/api/agents/:id/character', async (req, reply) => {
     if (!agentGate(req, reply)) return;
@@ -394,16 +404,45 @@ export function registerAgentRoutes(app: FastifyInstance, ctx: SessionPort & Res
     if (!agentGate(req, reply)) return;
     try {
       const { id, asset, hash } = imageParams.parse(req.params);
-      const bytes = await getCharacterImage(id, asset, hash);
-      return reply
-        .type('image/webp')
-        .header('X-Content-Type-Options', 'nosniff')
-        .header('Cache-Control', 'private, max-age=31536000, immutable')
-        .send(bytes);
+      return sendImage(reply, await getCharacterImage(id, asset, hash));
     } catch (err) {
       return agentErrorReply(reply, err);
     }
   });
+
+  app.get('/api/agents/:id/character/meeting', async (req, reply) => {
+    if (!agentGate(req, reply)) return;
+    try {
+      const { id } = characterParams.parse(req.params);
+      return reply.header('Cache-Control', 'no-store').send({ success: true, data: await getMeetingCharacter(id) });
+    } catch (err) {
+      return agentErrorReply(reply, err);
+    }
+  });
+
+  const meetingImageParams = imageParams.extend({ asset: MeetingAsset });
+  app.get('/api/agents/:id/character/meeting/:asset/:hash.webp', async (req, reply) => {
+    if (!agentGate(req, reply)) return;
+    try {
+      const { id, asset, hash } = meetingImageParams.parse(req.params);
+      return sendImage(reply, await getMeetingCharacterImage(id, asset, hash));
+    } catch (err) {
+      return agentErrorReply(reply, err);
+    }
+  });
+
+  app.put(
+    '/api/agents/:id/character/meeting',
+    { onRequest: guardCharacterWrite, bodyLimit: CHARACTER_BODY_LIMIT },
+    async (req, reply) => {
+      try {
+        const { id } = characterParams.parse(req.params);
+        return { success: true, data: await saveMeetingCharacter(id, req.body) };
+      } catch (err) {
+        return agentErrorReply(reply, err);
+      }
+    }
+  );
 
   app.put(
     '/api/agents/:id/character',

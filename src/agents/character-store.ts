@@ -14,6 +14,9 @@ import {
 } from './agent-store.js';
 
 export const CHARACTER_FILE = 'character.json';
+/** The small version a meeting tile plays, kept for clients that cannot draw one. A cache: the web makes it again. */
+export const MEETING_CHARACTER_FILE = 'meeting-character.json';
+export const MeetingAsset = z.enum(['sheet', 'room']);
 export const CharacterAsset = z.enum(['sheet', 'room', 'still']);
 type Asset = z.infer<typeof CharacterAsset>;
 const KIB = 1024;
@@ -29,12 +32,18 @@ export type CharacterRecipe = z.infer<typeof CharacterRecipeSchema>;
 
 const positive = z.number().int().min(1).max(400);
 const offset = z.number().int().min(-400).max(400);
-const part = z
+const savedPart = z
   .tuple([z.number().int().min(0).max(2047), z.number().int().min(0).max(4095), positive, positive, offset, offset])
   .nullable();
-const frames = (length: number) => z.array(part).length(length);
-const layout = z
-  .object({
+// Meeting camera: a 1000 wide view, and positions on whole pixels of a picture drawn below 1 pixel per unit.
+const range = (min: number, max: number) => z.number().min(min).max(max);
+const meetingPart = z
+  .tuple([range(0, 2048), range(0, 16_384), range(0, 1000), range(0, 400), range(-1000, 1000), range(-400, 400)])
+  .nullable();
+
+function layoutShape(part: typeof savedPart) {
+  const frames = (length: number) => z.array(part).length(length);
+  return {
     body: part,
     desk: part,
     lap: part,
@@ -77,9 +86,15 @@ const layout = z
         })
         .strict(),
     ]),
-  })
-  .strict()
-  .refine((value) => Buffer.byteLength(JSON.stringify(value)) <= 64 * KIB, 'Layout is too large');
+  };
+}
+const sized = (shape: z.ZodRawShape, max: number) =>
+  z
+    .object(shape)
+    .strict()
+    .refine((value) => Buffer.byteLength(JSON.stringify(value)) <= max, 'Layout is too large');
+const layout = sized(layoutShape(savedPart), 64 * KIB);
+const meetingLayout = sized({ scale: range(0.1, 1), ...layoutShape(meetingPart) }, 128 * KIB);
 
 function frameSize(bytes: Buffer, start: number, size: number, type: string): [number, number] | undefined {
   if (type === 'VP8 ' && size >= 10 && bytes[start] % 2 === 0 && bytes.readUIntBE(start + 3, 3) === 0x9d012a) {
@@ -128,7 +143,7 @@ function webpSize(bytes: Buffer): [number, number] | undefined {
   return undefined;
 }
 
-function webp(asset: Asset) {
+function webp(asset: Asset, [maxWidth, maxHeight] = dimensions[asset]) {
   return z
     .string()
     .min(1)
@@ -140,7 +155,10 @@ function webp(asset: Asset) {
         bytes.length > limits[asset] ||
         bytes.toString('base64') !== value ||
         !size ||
-        size.some((n, i) => n < 1 || n > dimensions[asset][i])
+        size[0] < 1 ||
+        size[1] < 1 ||
+        size[0] > maxWidth ||
+        size[1] > maxHeight
       ) {
         ctx.addIssue({ code: 'custom', message: `Invalid ${asset} WebP` });
       }
@@ -157,6 +175,17 @@ export const CharacterSchema = z
   })
   .strict();
 type Character = z.infer<typeof CharacterSchema>;
+
+export const MeetingCharacterSchema = z
+  .object({
+    /** The web's short hash of what the pictures were drawn from. */
+    key: z.string().regex(/^[a-f0-9]{16}$/),
+    recipe: CharacterRecipeSchema,
+    layout: meetingLayout,
+    sheet: webp('sheet', [768, 4096]),
+    room: webp('room', [375, 150]),
+  })
+  .strict();
 
 const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 const digest = (value: string) => hash(Buffer.from(value, 'base64'));
@@ -220,6 +249,44 @@ export function deleteCharacter(id: string) {
       if (agent.avatar?.startsWith('character:')) saveAgent(agent);
       throw err;
     }
+  });
+}
+
+async function readMeeting(id: string) {
+  if (!(await getAgent(id))) throw new AgentStoreError(`Agent "${id}" not found`, 'not_found');
+  const path = join(agentDir(id), MEETING_CHARACTER_FILE);
+  // A cache: a file that no longer fits is made again, not an error.
+  const stored = MeetingCharacterSchema.safeParse(await readJsonFile(path).catch(() => undefined));
+  return { path, character: stored.success ? stored.data : null };
+}
+
+const meetingMetadata = ({ key, recipe, layout, sheet, room }: z.infer<typeof MeetingCharacterSchema>) => ({
+  key,
+  recipe,
+  layout,
+  hash: hash(JSON.stringify(recipe)),
+  assets: { sheet: digest(sheet), room: digest(room) },
+});
+
+export async function getMeetingCharacter(id: string) {
+  const { character } = await readMeeting(id);
+  return character && meetingMetadata(character);
+}
+
+export async function getMeetingCharacterImage(id: string, name: z.infer<typeof MeetingAsset>, version: string) {
+  const { character } = await readMeeting(id);
+  const bytes = character && Buffer.from(character[name], 'base64');
+  if (!bytes || hash(bytes) !== version) throw new AgentStoreError('Character image not found', 'not_found');
+  return bytes;
+}
+
+/** Never the agent's avatar: that is only ever the user's choice. */
+export function saveMeetingCharacter(id: string, body: unknown) {
+  return serialized(async () => {
+    const { path } = await readMeeting(id);
+    const character = MeetingCharacterSchema.parse(body);
+    await writeFileAtomic(path, JSON.stringify(character));
+    return meetingMetadata(character);
   });
 }
 

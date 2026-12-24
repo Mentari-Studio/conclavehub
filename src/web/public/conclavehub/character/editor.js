@@ -1,7 +1,7 @@
 import { html, useEffect, useRef, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
 import { api, errorText } from '../api.js';
 import { uiConfirm } from '../modal.js';
-import { characterAssetUrl } from './assets.js';
+import { blobToBase64, characterAssetUrl } from './assets.js';
 import { bake } from './bake.js';
 import { create, SIZE } from './player.js';
 import { EYES, HAIR, OUTFIT, PAL, PRESETS, ROOM, SKIN, randomRecipe, recipeForId } from './presets.js';
@@ -417,14 +417,6 @@ function ItemThumb({ partKey, value, recipe, realUrl }) {
   return html`<div class="av-thumb"><span class="av-glyph">${glyph}</span></div>`;
 }
 
-const encode = (blob) =>
-  new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result.split(',')[1]);
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(blob);
-  });
-
 export function CharacterEditor({ agent, quality, onSaved, apiBase, assetUrlFn }) {
   const path = apiBase || `api/agents/${encodeURIComponent(agent.id)}/character`;
   const resolveAsset = assetUrlFn || ((name, hash) => characterAssetUrl(agent.id, name, hash));
@@ -641,7 +633,13 @@ export function CharacterEditor({ agent, quality, onSaved, apiBase, assetUrlFn }
         const { layout, sheet, room, still } = ready;
         result = await api(path, {
           method: 'PUT',
-          body: { recipe, layout, sheet: await encode(sheet), room: await encode(room), still: await encode(still) },
+          body: {
+            recipe,
+            layout,
+            sheet: await blobToBase64(sheet),
+            room: await blobToBase64(room),
+            still: await blobToBase64(still),
+          },
         });
       } else if (action === 'remove') {
         result = await api(path, { method: 'DELETE' });

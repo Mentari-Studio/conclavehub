@@ -91,7 +91,18 @@ async function save(entry) {
   for (const key of await request(made.index('at').getAllKeys(null, extra))) made.delete(key);
 }
 
-/** A character for a meeting tile: from this browser's store when it was made before, else made now and stored. */
+/** FNV-1a, twice for 64 bits: `crypto.subtle` is missing on a plain-http page. */
+const shortHash = (text) =>
+  [0x811c9dc5, 0x050c5d1f]
+    .map((seed) => {
+      let h = seed;
+      for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0;
+      return h.toString(16).padStart(8, '0');
+    })
+    .join('');
+
+/** A character for a meeting tile: from this browser's store when it was made before, else made now and stored.
+ * `version` names what it was drawn from, for the copy on the server. */
 export async function meetingCharacter(recipe, { meetingCamera }) {
   const res = MEETING_RES;
   const key = JSON.stringify([ART_VERSION, res, meetingCamera, Object.entries(recipe).sort()]);
@@ -99,8 +110,9 @@ export async function meetingCharacter(recipe, { meetingCamera }) {
   const old = await store()
     .then((db) => request(db.transaction('made').objectStore('made').get(key)))
     .catch(() => null);
-  if (old) return old.result;
+  const version = shortHash(key);
+  if (old) return { ...old.result, version };
   const result = await bake(recipe, { meetingCamera, res });
   void save({ key, at: Date.now(), result }).catch(() => {});
-  return result;
+  return { ...result, version };
 }
