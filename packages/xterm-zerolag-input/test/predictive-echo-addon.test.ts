@@ -67,7 +67,7 @@ describe('PredictiveEchoAddon', () => {
     addon.predictChar('e');
     addon.predictChar('y');
     const spans = spansOf(mock);
-    expect(spans.map((s) => s.style.left)).toEqual([`${2 * 8.4}px`, `${3 * 8.4}px`, `${4 * 8.4}px`]);
+    [2, 3, 4].forEach((col, i) => expect(parseFloat(spans[i].style.left)).toBeCloseTo(col * 8.4));
     expect(addon.state.anchor).toEqual({ row: 0, col: 2 });
   });
 
@@ -82,7 +82,7 @@ describe('PredictiveEchoAddon', () => {
 
     addon.predictChar('i');
     expect(addon.state.anchor).toEqual({ row: 0, col: 3 });
-    expect(spansOf(mock)[0].style.left).toBe(`${3 * 8.4}px`);
+    expect(parseFloat(spansOf(mock)[0].style.left)).toBeCloseTo(3 * 8.4);
   });
 
   it('inline reconcile inside predictChar absorbs an echo that landed between keystrokes', () => {

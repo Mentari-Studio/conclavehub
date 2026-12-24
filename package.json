@@ -1,7 +1,7 @@
 {
   "name": "conclavehub",
   "version": "1.52.0",
-  "description": "Self-hosted mission control for AI coding agents: run Claude Code, Codex, OpenCode, Gemini, DeepSeek, Grok and more 24/7 in tmux, from any device.",
+  "description": "Your AI coding agents, working as a team: chat, tasks, memory and a live room for Claude Code, Codex, OpenCode and more. Self-hosted.",
   "mcpName": "io.github.Mentari-Studio/conclavehub",
   "type": "module",
   "main": "dist/index.js",
@@ -89,7 +89,7 @@
     "llm",
     "automation"
   ],
-  "author": "arkon",
+  "author": "Mentari Studio",
   "license": "AGPL-3.0-only",
   "dependencies": {
     "@dicebear/core": "11.0.0",
@@ -97,8 +97,8 @@
     "@fastify/compress": "^8.3.1",
     "@fastify/cookie": "^11.0.2",
     "@fastify/multipart": "^10.0.0",
-    "@fastify/static": "^10.1.3",
-    "@fastify/websocket": "^11.2.0",
+    "@fastify/static": "^10.1.12",
+    "@fastify/websocket": "^11.3.8",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-serialize": "^0.14.0",
     "@xterm/addon-unicode11": "^0.9.0",
@@ -108,7 +108,7 @@
     "chalk": "^5.3.0",
     "chokidar": "^3.6.0",
     "commander": "^12.1.0",
-    "fastify": "^5.8.5",
+    "fastify": "^5.12.10",
     "heic-decode": "^2.1.0",
     "jpeg-js": "^0.4.4",
     "monaco-editor": "^0.58.0",
@@ -128,9 +128,8 @@
     "@types/qrcode": "^1.5.6",
     "@types/web-push": "^3.6.4",
     "@types/ws": "^8.18.1",
-    "@vitest/coverage-v8": "^4.1.8",
-    "agent-browser": "^0.6.0",
-    "esbuild": "^0.27.3",
+    "@vitest/coverage-v8": "^4.1.12",
+    "esbuild": "^0.28.2",
     "eslint": "^9.0.0",
     "exceljs": "4.4.0",
     "fflate": "0.8.3",
@@ -138,20 +137,23 @@
     "playwright": "^1.64.1",
     "postcss": "^8.5.15",
     "prettier": "^3.4.0",
-    "puppeteer": "^24.36.0",
     "three": "0.187.0",
     "tsx": "^4.15.0",
     "typescript": "^5.9.3",
-    "typescript-eslint": "^8.0.0",
-    "vitest": "^4.1.8"
+    "typescript-eslint": "^8.77.0",
+    "vitest": "^4.1.12"
   },
   "optionalDependencies": {
     "@rspack/binding-linux-x64-gnu": "^1.7.7"
   },
   "overrides": {
-    "basic-ftp": "^5.3.1",
     "fast-uri": "^3.1.2",
     "flatted": "^3.4.2",
+    "dompurify": "^3.4.19",
+    "exceljs": {
+      "unzipper": "^0.12.5",
+      "uuid": "^11.1.1"
+    },
     "anymatch": {
       "picomatch": "^2.3.2"
     },
@@ -172,7 +174,7 @@
   "bugs": {
     "url": "https://github.com/Mentari-Studio/conclavehub/issues"
   },
-  "homepage": "https://github.com/Mentari-Studio/conclavehub",
+  "homepage": "https://conclavehub.com",
   "files": [
     "dist",
     "scripts/postinstall.js",
@@ -184,9 +186,7 @@
   ],
   "allowScripts": {
     "node-pty@1.1.0": true,
-    "esbuild@0.28.0": true,
-    "esbuild@0.27.7": true,
-    "puppeteer": false,
-    "agent-browser": false
+    "esbuild@0.28.2": true,
+    "esbuild@0.27.2": true
   }
 }

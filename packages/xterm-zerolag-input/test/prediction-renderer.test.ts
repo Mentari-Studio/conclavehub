@@ -71,8 +71,8 @@ describe('prediction-renderer', () => {
   it('disables ligatures and pointer events, applies font + letter-spacing', () => {
     const map = new Map<number, HTMLSpanElement>();
     const s = span(makeContainer(), map);
-    expect(s.style.cssText).toContain("'liga' 0");
-    expect(s.style.cssText).toContain("'calt' 0");
+    expect(s.style.cssText).toMatch(/['"]liga['"] 0/);
+    expect(s.style.cssText).toMatch(/['"]calt['"] 0/);
     expect(s.style.pointerEvents).toBe('none');
     expect(s.style.fontFamily).toBe('monospace');
     expect(s.style.letterSpacing).toBe('0.5px');

@@ -275,8 +275,8 @@ describe('renderOverlay', () => {
     // Check cssText includes the ligature-disabling settings
     // jsdom may normalize whitespace; check that both liga and calt are disabled
     expect(lineDiv.style.cssText).toContain('font-feature-settings:');
-    expect(lineDiv.style.cssText).toContain("'liga' 0");
-    expect(lineDiv.style.cssText).toContain("'calt' 0");
+    expect(lineDiv.style.cssText).toMatch(/['"]liga['"] 0/);
+    expect(lineDiv.style.cssText).toMatch(/['"]calt['"] 0/);
   });
 
   it('line has text-align: center for glyph centering', () => {
