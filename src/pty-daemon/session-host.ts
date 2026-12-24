@@ -223,6 +223,7 @@ export class SessionHost {
     this.exitCode = null;
     this.signal = null;
     this.exitedAt = null;
+    this.moveScreenToScrollback();
     this.spawnPty(opts.file, opts.args, opts.env, opts.cwd);
     return this.info();
   }
@@ -280,6 +281,17 @@ export class SessionHost {
       for (const listener of this.exitListeners) {
         listener({ exitCode: this.exitCode, signal: this.signal });
       }
+    });
+  }
+
+  /**
+   * A new program starts on an empty screen, and the old one's last screen stays readable above it.
+   * ConPTY (Windows) clears the screen when it starts, which would otherwise erase that output.
+   */
+  private moveScreenToScrollback(): void {
+    this.terminal.options.scrollOnEraseInDisplay = true;
+    this.terminal.write('\x1b[?1049l\x1b[r\x1b[2J\x1b[H', () => {
+      this.terminal.options.scrollOnEraseInDisplay = false;
     });
   }
 

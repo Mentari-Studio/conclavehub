@@ -68,9 +68,10 @@ export class PtyDaemonServer {
 
     const server = net.createServer((socket) => this.handleConnection(socket));
     await new Promise<void>((resolve, reject) => {
-      const onError = (err: Error) => {
+      const onError = (err: NodeJS.ErrnoException) => {
         server.off('listening', onListening);
-        reject(err);
+        // A named pipe (Windows) is not probed above: the bind itself says that it is taken.
+        reject(err.code === 'EADDRINUSE' ? new Error(`PTY daemon already listening on ${this.endpoint}`) : err);
       };
       const onListening = () => {
         server.off('error', onError);

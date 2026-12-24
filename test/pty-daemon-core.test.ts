@@ -6,7 +6,8 @@
  */
 
 import net from 'node:net';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -89,7 +90,9 @@ describe('pty-daemon core', () => {
     for (const c of clients) c.close();
     clients.length = 0;
     await server.stop();
-    rmSync(tempDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    // Not rmSync: it blocks the event loop, and on Windows node-pty needs that loop to end the child
+    // whose working directory this is.
+    await rm(tempDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
   async function connectClient(): Promise<TestDaemonClient> {
@@ -254,7 +257,8 @@ describe('pty-daemon core', () => {
     await client.request('respawn', {
       id: 'sess-respawn',
       file: process.execPath,
-      args: ['-e', 'process.stdout.write("SECOND_RUN\\r\\n"); setTimeout(() => {}, 5000);'],
+      // Clears the screen first, as ConPTY does at every start on Windows.
+      args: ['-e', 'process.stdout.write("\\x1b[2J\\x1b[HSECOND_RUN\\r\\n"); setTimeout(() => {}, 5000);'],
       cwd: tempDir,
     });
 

@@ -5,7 +5,8 @@
  * - Real daemon capturePaneText / capturePaneBuffer / captureActivePaneBuffer fidelity + replay
  */
 
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import xtermHeadless from '@xterm/headless';
@@ -125,7 +126,9 @@ describe('PTY daemon input & capture fidelity (real daemon)', () => {
     for (const m of muxes) m.destroy();
     muxes.length = 0;
     await server.stop();
-    rmSync(tempDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    // Not rmSync: it blocks the event loop, and on Windows node-pty needs that loop to end the child
+    // whose working directory this is.
+    await rm(tempDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
   function makeMux(): PtyDaemonMux {
