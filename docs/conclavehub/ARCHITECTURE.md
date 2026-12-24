@@ -6,7 +6,7 @@
    └──────────────┬──────────────────┘
                   ▼
    repo root = ConclaveHub fork (Node 22, TypeScript, Fastify 5)
-     REST  /api/*            sessions, cases, hosts, ...  (+ new: agents, org, tasks, meetings, memory)
+     REST  /api/*            sessions, cases, hosts, ...  (+ new: agents, org, tasks, memory)
      SSE   /api/events       live state events
      WS    /ws/sessions/:id/terminal   terminal I/O
      MCP   `conclavehub mcp`     stdio JSON-RPC for agents (+ new delegation/memory tools)
@@ -18,21 +18,21 @@
 
 ## Facts verified from ConclaveHub source (conclavehub@1.52.0)
 
-| Area | Where | Notes |
-|---|---|---|
-| Sessions | `src/session.ts`, `src/tmux-manager.ts` | tmux only for non-claude CLIs; node-pty attaches |
-| CLI providers | `src/config/cli-registry/` | `CliEntry` per mode; no id-branching outside `stock.ts` (enforced by tests) |
-| Session list | `GET /api/sessions` (`src/web/routes/session-routes.ts:1167`) | |
-| Terminal WS | `GET /ws/sessions/:id/terminal?cid=` (`src/web/routes/ws-routes.ts`) | JSON frames, see below |
-| Events | `GET /api/events` (`src/web/server.ts:1224`) | SSE; keepalive is named event `sse:heartbeat` |
-| Auth | `src/web/middleware/auth.ts` | HTTP Basic (`CONCLAVEHUB_USERNAME`/`CONCLAVEHUB_PASSWORD`) then cookie `conclavehub_session` (24h, in memory) |
-| Device tokens (ours) | `src/device-tokens.ts`, `routes/device-token-routes.ts` | `Authorization: Bearer cmdt_…`, 30 d fixed, survives restart; see BRAINSTORM P1 |
-| Host/Origin policy | `src/web/network-auth-policy.ts` | IP-literal Host always allowed; missing Origin allowed (native clients OK) |
-| Remote hosts | `src/remote-hosts.ts` | `ssh -o BatchMode=yes`; all ssh args via `buildSshConnectionArgs()` |
-| MCP | `src/mcp-server.ts` | 7 tools; client of the HTTP API; remote host only via a remote-configured case |
-| Orchestrator | `src/orchestrator*.ts` | phased plan → team agents/task-queue |
-| Storage | `~/.conclavehub/` via `dataPath()` (`src/config/instance.ts`) | new paths MUST use `dataPath()` |
-| Bind | `0.0.0.0:3155` default | Accounts guard it; `127.0.0.1` with `--no-multiuser` |
+| Area                 | Where                                                                | Notes                                                                                                         |
+| -------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Sessions             | `src/session.ts`, `src/tmux-manager.ts`                              | tmux only for non-claude CLIs; node-pty attaches                                                              |
+| CLI providers        | `src/config/cli-registry/`                                           | `CliEntry` per mode; no id-branching outside `stock.ts` (enforced by tests)                                   |
+| Session list         | `GET /api/sessions` (`src/web/routes/sessions/`)                     |                                                                                                               |
+| Terminal WS          | `GET /ws/sessions/:id/terminal?cid=` (`src/web/routes/ws-routes.ts`) | JSON frames, see below                                                                                        |
+| Events               | `GET /api/events` (`src/web/server.ts:1224`)                         | SSE; keepalive is named event `sse:heartbeat`                                                                 |
+| Auth                 | `src/web/middleware/auth.ts`                                         | HTTP Basic (`CONCLAVEHUB_USERNAME`/`CONCLAVEHUB_PASSWORD`) then cookie `conclavehub_session` (24h, in memory) |
+| Device tokens (ours) | `src/device-tokens.ts`, `routes/device-token-routes.ts`              | `Authorization: Bearer cmdt_…`, 30 d fixed, survives restart; see BRAINSTORM P1                               |
+| Host/Origin policy   | `src/web/network-auth-policy.ts`                                     | IP-literal Host always allowed; missing Origin allowed (native clients OK)                                    |
+| Remote hosts         | `src/remote-hosts.ts`                                                | `ssh -o BatchMode=yes`; all ssh args via `buildSshConnectionArgs()`                                           |
+| MCP                  | `src/mcp-server.ts`                                                  | 7 tools; client of the HTTP API; remote host only via a remote-configured case                                |
+| Orchestrator         | `src/orchestrator*.ts`                                               | phased plan → team agents/task-queue                                                                          |
+| Storage              | `~/.conclavehub/` via `dataPath()` (`src/config/instance.ts`)        | new paths MUST use `dataPath()`                                                                               |
+| Bind                 | `127.0.0.1:3155` default                                             | No accounts in CE; Pro binds `0.0.0.0` behind its accounts                                                    |
 
 ### Terminal WebSocket protocol (what the Android client implements)
 
@@ -63,7 +63,7 @@ Ping every 30 s; pong within 10 s or the socket is terminated.
 - `~/.conclavehub/agents/<id>/{SOUL.md,MEMORY.md,USER.md,skills/}`: what an agent knows, as markdown files people
   can read and edit (the CLAUDE.md / AGENTS.md / SKILL.md convention).
 - `~/.conclavehub/conclavehub.db` (SQLite via `node:sqlite`, `src/agents/conclavehub-db.ts`): agent profiles, the session →
-  agent map, org chart, tasks, meetings, workspaces, chat (with FTS5 search), quota config, host members and the
+  agent map, org chart, tasks, workspaces, chat (with FTS5 search), quota config, host members and the
   learned feed. WAL, 0600. The first open imports the older JSON files and moves them to `imported-<stamp>/`.
 - `~/.conclavehub/agents.db`: the session search index (`session-index.ts`), kept separate.
 - Memory injection: written into the session workspace instruction file each CLI reads (CLAUDE.md / AGENTS.md)

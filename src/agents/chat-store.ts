@@ -14,7 +14,7 @@
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { AgentStoreError, serialized } from './agent-store.js';
-import { groupsOf } from './chat-access.js';
+import { groupsOf, isPeopleDm } from './chat-access.js';
 import { db, tx } from './conclavehub-db.js';
 import { redactSecrets } from './text-safety.js';
 import { ansiToMarkdown } from '../utils/ansi-to-markdown.js';
@@ -201,7 +201,7 @@ export function dmChannel(agentId: string): string {
 
 /** Channels and DMs a workspace has. */
 export function channelExists(ws: Workspace, channel: string): boolean {
-  if (channel.startsWith('dm-')) return ws.agents.includes(channel.slice(3));
+  if (channel.startsWith('dm-') && !isPeopleDm(channel)) return ws.agents.includes(channel.slice(3));
   return ws.channels.some((c) => c.id === channel);
 }
 

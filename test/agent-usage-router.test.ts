@@ -210,6 +210,41 @@ describe('limit rules (9router-style)', () => {
     expect(benchKey('or', 'm:free', false)).toBe('or');
   });
 
+  it('says why an agent is silent: quota, login, start-up question, provider, or a CLI that stopped', async () => {
+    const { diagnoseSilence } = await import('../src/agents/limit-rules.js');
+    expect(diagnoseSilence("You've hit your usage limit", false)).toMatchObject({ backoff: true });
+    expect(diagnoseSilence('Error: User not found.', false).reason).toMatch(/refused the login/);
+    expect(diagnoseSilence('Trust this repository?\nPane is dead', true).reason).toMatch(/start-up question/);
+    expect(diagnoseSilence('fetch failed', false)).toMatchObject({
+      kind: 'provider',
+      reason: expect.stringMatching(/did not respond/),
+    });
+    expect(diagnoseSilence('Invalid API key', false).kind).toBe('login');
+    expect(diagnoseSilence('Trust this repository?', true).kind).toBe('harness');
+    expect(diagnoseSilence('', true)).toMatchObject({ reason: 'the CLI stopped by itself' });
+    expect(diagnoseSilence('> ', false).kind).toBe('unknown');
+  });
+
+  it('does not take the words in the code an agent writes for its own limit', async () => {
+    const { classifyLimit, createLimitWatch } = await import('../src/agents/limit-rules.js');
+    const watch = createLimitWatch();
+    const hit = classifyLimit("showError('Quota exceeded error: storage is full')");
+    expect(hit).not.toBeNull();
+    expect(watch('w', hit, true, 0)).toBeNull();
+    expect(watch('w', null, true, 60_000)).toBeNull();
+    expect(watch('w', hit, true, 130_000)).toBeNull();
+    // Still there two minutes later: a CLI that keeps retrying against its limit.
+    expect(watch('w', hit, true, 251_000)).toBe(hit);
+    expect(watch('idle', hit, false, 0)).toBe(hit);
+    const retry = classifyLimit(
+      '⬝⬝ Free usage exceeded, subscribe to Go [retrying in 1h 41m 4s attempt #1]   esc interrupt'
+    );
+    expect(retry).toMatchObject({ kind: 'usage', cooldownMs: 101 * 60_000 });
+    expect(retry!.backoff).toBeUndefined();
+    expect(watch('w2', retry, true, 0)).toBe(retry);
+    expect(classifyLimit("There's an issue with the selected model (x)")).toMatchObject({ kind: 'model' });
+  });
+
   it('backs off per key and a success clears it', async () => {
     const { clearBench, readQuota } = await import('../src/agents/usage-monitor.js');
     await benchSource('or', undefined, 'rate limit', 0);

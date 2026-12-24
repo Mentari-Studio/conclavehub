@@ -2,6 +2,7 @@ import { html, useEffect, useRef, useState } from '../vendor/htm-preact-standalo
 import { api, errorText } from '../api.js';
 import { uiConfirm } from '../modal.js';
 import { characterAssetUrl } from './assets.js';
+import { bake } from './bake.js';
 import { create, SIZE } from './player.js';
 import { EYES, HAIR, OUTFIT, PAL, PRESETS, ROOM, SKIN, randomRecipe, recipeForId } from './presets.js';
 
@@ -408,12 +409,12 @@ function ItemThumb({ partKey, value, recipe, realUrl }) {
   if (partKey === 'shape') return html`<div class="av-thumb"><${ShapeSvg} value=${value} skin=${skin} /></div>`;
   if (partKey === 'base') {
     return html`<div class="av-thumb">
-      <span style=${{ fontSize: '24px' }}>${value === 'cewek' ? '👩' : '👨'}</span>
+      <span class="av-glyph">${value === 'cewek' ? '👩' : '👨'}</span>
     </div>`;
   }
   const mapKey = partKey.startsWith('d') ? 'desk' : partKey;
   const glyph = EMOJI_GLYPH[mapKey]?.[value] ?? '✨';
-  return html`<div class="av-thumb"><span style=${{ fontSize: '24px' }}>${glyph}</span></div>`;
+  return html`<div class="av-thumb"><span class="av-glyph">${glyph}</span></div>`;
 }
 
 const encode = (blob) =>
@@ -441,6 +442,8 @@ export function CharacterEditor({ agent, quality, onSaved, apiBase, assetUrlFn }
   const [previewError, setPreviewError] = useState('');
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
+  // Pressing Live preview asks for motion, also where avatars are normally shown as a still picture.
+  const liveQuality = !quality || quality === 'avatar' ? 'medium' : quality;
   const canvas = useRef(null);
   const pending = useRef(Promise.resolve());
 
@@ -485,13 +488,11 @@ export function CharacterEditor({ agent, quality, onSaved, apiBase, assetUrlFn }
         pending.current = pending.current
           .then(async () => {
             if (!active) return;
-            const { bakeCharacter } = await import('./maker.js');
-            if (!active) return;
             if (animated) {
-              const result = await bakeCharacter(recipe, { staticOnly: false });
+              const result = await bake(recipe, { staticOnly: false });
               if (active) setBaked({ ...result, recipe });
             } else {
-              const result = await bakeCharacter(recipe, { staticOnly: true });
+              const result = await bake(recipe, { staticOnly: true });
               if (active) setStaticPreview({ ...result, recipe });
             }
           })
@@ -519,7 +520,7 @@ export function CharacterEditor({ agent, quality, onSaved, apiBase, assetUrlFn }
       const imgUrl = srcBlob
         ? URL.createObjectURL(srcBlob)
         : saved?.assets?.still
-          ? characterAssetUrl(agent.id, 'still', saved.assets.still)
+          ? resolveAsset('still', saved.assets.still)
           : null;
       if (srcBlob && imgUrl) urls.push(imgUrl);
       if (!imgUrl) return () => urls.forEach((u) => URL.revokeObjectURL(u));
@@ -544,7 +545,7 @@ export function CharacterEditor({ agent, quality, onSaved, apiBase, assetUrlFn }
     const source = needsBake ? fullDraft : saved;
     if (!source) return undefined;
     const assets = {};
-    for (const name of quality === 'avatar' ? ['still'] : ['sheet', 'room', 'still']) {
+    for (const name of ['sheet', 'room', 'still']) {
       if (source.assets) {
         assets[name] = resolveAsset(name, source.assets[name]);
       } else {
@@ -554,7 +555,7 @@ export function CharacterEditor({ agent, quality, onSaved, apiBase, assetUrlFn }
     }
     let player;
     setPreviewError('');
-    create(target, { assets, layout: source.layout, recipe: source.recipe, quality, signal: abort.signal })
+    create(target, { assets, layout: source.layout, recipe: source.recipe, quality: liveQuality, signal: abort.signal })
       .then((p) => {
         if (abort.signal.aborted) {
           p.destroy();
@@ -571,7 +572,7 @@ export function CharacterEditor({ agent, quality, onSaved, apiBase, assetUrlFn }
       player?.destroy();
       urls.forEach((url) => URL.revokeObjectURL(url));
     };
-  }, [animated, needsBake, quickDraft, fullDraft, saved, quality, agent.id]);
+  }, [animated, needsBake, quickDraft, fullDraft, saved, liveQuality, agent.id]);
 
   // Render real 3D WebGL thumbnails lazily for only the currently visible category/subcategory items.
   useEffect(() => {
@@ -627,14 +628,13 @@ export function CharacterEditor({ agent, quality, onSaved, apiBase, assetUrlFn }
   };
   const act = async (action) => {
     setBusy(true);
-    setStatus(action === 'save' ? 'Baking animated sprite & saving…' : '');
+    setStatus(action === 'save' ? 'Saving…' : '');
     try {
       let result;
       if (action === 'save') {
         let ready = fullDraft;
         if (!ready) {
-          const { bakeCharacter } = await import('./maker.js');
-          const res = await bakeCharacter(recipe, { staticOnly: false });
+          const res = await bake(recipe, { staticOnly: false });
           ready = { ...res, recipe };
           setBaked(ready);
         }
@@ -679,19 +679,7 @@ export function CharacterEditor({ agent, quality, onSaved, apiBase, assetUrlFn }
 
   return html`<div class="pg-detail pg-character">
     <aside class="pg-detail-side pg-box" aria-label="3D avatar preview">
-      <div class="pg-row-between">
-        <h2>Preview</h2>
-        <button
-          type="button"
-          class=${'btn small' + (animated ? ' primary' : '')}
-          aria-pressed=${animated}
-          disabled=${busy}
-          onClick=${() => setAnimated(!animated)}
-          title=${animated ? 'Switch to lightweight static preview' : 'Preview live animation'}
-        >
-          ${animated ? 'Animated' : 'Static (fast)'}
-        </button>
-      </div>
+      <h2>Preview</h2>
       <canvas
         class="pg-character-preview"
         ref=${canvas}
@@ -700,11 +688,21 @@ export function CharacterEditor({ agent, quality, onSaved, apiBase, assetUrlFn }
         role="img"
         aria-label=${`${agent.name}'s 3D avatar`}
       ></canvas>
+      <button
+        type="button"
+        class="btn small pg-character-live"
+        aria-pressed=${animated}
+        disabled=${busy}
+        onClick=${() => setAnimated(!animated)}
+      >
+        ${animated ? 'Stop live preview' : 'Live preview'}
+      </button>
       <p class="meta" role="status">
-        ${status || (bakingNow && !bakeError ? (animated ? 'Baking animated sprite…' : 'Updating preview…') : '')}
+        ${status ||
+        (bakingNow && !bakeError ? (animated ? 'Getting the live preview ready…' : 'Updating preview…') : '')}
       </p>
       ${(bakeError || previewError) && html`<p class="error" role="alert">${bakeError || previewError}</p>`}
-      <div class="pg-actions">
+      <div class="pg-actions pg-character-actions">
         <button type="button" class="btn" disabled=${busy} onClick=${() => change(randomRecipe(recipe.base))}>
           Random
         </button>

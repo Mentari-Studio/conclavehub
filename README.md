@@ -5,7 +5,7 @@
 <p align="center"><strong>Your AI coding agents, working as a team.</strong></p>
 
 <p align="center">
-  Chat with them in channels, hold meetings, hand off tasks, and let them remember what they learned.<br>
+  Chat with them in channels, watch them work together live, hand off tasks, and let them remember what they learned.<br>
   Self-hosted. Uses the coding agents you already have: Claude Code, Codex, OpenCode, GitHub Copilot, Antigravity and more.
 </p>
 
@@ -44,12 +44,8 @@
 - **Automate end-to-end.** Task DAG delegation along an org chart with event-driven parent wake, verification gates, 5-field cron, background daemons, heartbeat, and 1-click emergency stop.
 - **Optimize cost.** Free mode (pay for the Lead only; workers run on free/fast models), pooled free-model round-robin, prompt-cache keep-warm, and hard spend caps.
 - **Optimize autoroute.** Intent/complexity routing and quota-aware fallback chains (subscription → free pool → local Ollama) while keeping agent memory and skills intact.
-- **Smarter over time.** Persistent cross-session memory (hybrid FTS5 + neural embeddings + entity graph), 3-phase LLM dreaming, skill eval & post-failure auto-distill, and structured multi-agent meetings (standup, brainstorm, review, planning, debate).
+- **Smarter over time.** Persistent cross-session memory (hybrid FTS5 + neural embeddings + entity graph), 3-phase LLM dreaming, skill eval & post-failure auto-distill, and agent discussions that end in decisions.
 - **Team chat & multi-machine.** Channels, direct messages, files, one host with other machines joining it, self-hosted with zero telemetry.
-
-<p align="center">
-  <img src="docs/images/conclavehub/meeting.gif" alt="An animated ConclaveHub meeting replay: 3D agent tiles taking turns with live captions, and the timeline" width="900">
-</p>
 
 ## Install
 
@@ -59,12 +55,12 @@ Choose **Option A (Without Docker)** or **Option B (With Docker)**.
 
 You need **Linux or macOS**, and:
 
-| | Linux (Debian/Ubuntu) | macOS |
-|---|---|---|
-| Node.js 22+ | [nodejs.org](https://nodejs.org) | `brew install node` |
-| tmux, git | `sudo apt install tmux git` | `brew install tmux git` |
-| Build tools | `sudo apt install build-essential python3` | `xcode-select --install` |
-| A coding agent, signed in | [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [OpenCode](https://opencode.ai) or [another](docs/conclavehub/GUIDE.md#supported-coding-agents) | same |
+|                           | Linux (Debian/Ubuntu)                                                                                                                                          | macOS                    |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| Node.js 22+               | [nodejs.org](https://nodejs.org)                                                                                                                               | `brew install node`      |
+| tmux, git                 | `sudo apt install tmux git`                                                                                                                                    | `brew install tmux git`  |
+| Build tools               | `sudo apt install build-essential python3`                                                                                                                     | `xcode-select --install` |
+| A coding agent, signed in | [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [OpenCode](https://opencode.ai) or [another](docs/conclavehub/GUIDE.md#supported-coding-agents) | same                     |
 
 **1. Clone and run setup**
 
@@ -104,12 +100,12 @@ Or run `npm run setup -- --docker`. It writes `docker/.env`, builds the image, s
 
 1. **New workspace**: pick your project folder and its agents.
 2. Write in `#general`: `@Coder can you look at the failing test?`
-3. Click **Start meeting** to put several agents in one room.
+3. Click **Watch live** to see the agents work in the Live Room, and step in when you want.
 
 ## Open it from your phone or another computer
 
-Out of the box: `http://<ip>:3155` on your network, or the address from `tailscale ip -4` over
-[Tailscale](https://tailscale.com). Everyone has to log in.
+Out of the box only this computer can open it. The Community Edition has no accounts, so it will not listen on a
+network until you set `CONCLAVEHUB_PASSWORD`.
 
 Plain HTTP over your network is not encrypted. Pick one of these for HTTPS:
 
@@ -203,13 +199,13 @@ first OTA update, Android prompts once to allow **Install unknown apps** for Con
 
 ## Commands
 
-| Command | What it does |
-|---|---|
-| `node dist/index.js web` | Start (Ctrl+C stops) |
-| `node dist/index.js web -d` | Start in the background |
-| `node dist/index.js web --stop` | Stop the background server |
-| `node dist/index.js service install` | Start at every boot |
-| `node dist/index.js service uninstall` | Undo that |
+| Command                                | What it does               |
+| -------------------------------------- | -------------------------- |
+| `node dist/index.js web`               | Start (Ctrl+C stops)       |
+| `node dist/index.js web -d`            | Start in the background    |
+| `node dist/index.js web --stop`        | Stop the background server |
+| `node dist/index.js service install`   | Start at every boot        |
+| `node dist/index.js service uninstall` | Undo that                  |
 
 **Update** (service): `git pull && npm ci --ignore-scripts && npm rebuild node-pty && npm run build`, then
 `systemctl --user restart conclavehub-web` (macOS: `launchctl kickstart -k gui/$(id -u)/com.conclavehub.web`).
@@ -218,7 +214,7 @@ first OTA update, Android prompts once to allow **Install unknown apps** for Con
 
 ## Documentation
 
-- [Guide](docs/conclavehub/GUIDE.md): first run, meetings, free mode, several computers, all options
+- [Guide](docs/conclavehub/GUIDE.md): first run, Live Room, free mode, several computers, all options
 - [Troubleshooting](docs/conclavehub/GUIDE.md#troubleshooting)
 - [Security and privacy](docs/conclavehub/GUIDE.md#security-and-privacy) · [Report a vulnerability](.github/SECURITY.md)
 - [Design notes](docs/conclavehub/)
@@ -239,7 +235,7 @@ Website: [conclavehub.com](https://conclavehub.com).
 
 ConclaveHub is built on **[Codeman](https://github.com/Ark0N/Codeman)** by Ark0N, which provides the session
 manager, terminal and multi-agent engine underneath. The agents' memory and skills follow ideas from
-**[Hermes Agent](https://github.com/NousResearch/hermes-agent)** by Nous Research, and the meeting room was
+**[Hermes Agent](https://github.com/NousResearch/hermes-agent)** by Nous Research, and the Live Room was
 inspired by **[agent-standup](https://github.com/Atoll92/agent-standup)**. The chat page's design learned from
 **[Mattermost](https://github.com/mattermost/mattermost)** (our own code, no copied assets). Their licenses
 and the other

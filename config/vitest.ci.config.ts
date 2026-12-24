@@ -10,7 +10,7 @@ const root = resolve(import.meta.dirname, '..');
  * Same as vitest.config.ts but EXCLUDES the suites that cannot pass on an
  * arbitrary machine: browser-driven (Playwright + chromium), visual-regression
  * (per-machine PNG baselines) and wall-clock perf. Those are not unmaintained;
- * they have their own runners (`test:browser`, `test:mobile`, `test:perf`).
+ * they have their own runners (`test:browser`, `test:perf`).
  * See config/test-suites.ts for the list and the reason behind each entry.
  *
  * Keep the rest in sync with config/vitest.config.ts, which stays serial.

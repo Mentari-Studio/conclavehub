@@ -1,0 +1,498 @@
+/* People, transcript, chat, activity, delegation tree and decisions. */
+
+/* People shows how many are in the call, as Calls does. */
+.meeting .meet-bar .mbtn-n {
+  margin-inline-start: -6px;
+  font-size: 16px;
+  line-height: 16px;
+  font-weight: 600;
+}
+/* Labels are tooltips above the button; an armed Stop or End keeps its "Confirm?" in view. Hidden by
+   opacity, not display, so the label stays the button's accessible name. */
+.meeting .meet-bar .mbtn-l {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  z-index: 5;
+  opacity: 0;
+  white-space: nowrap;
+  padding: 4px 8px;
+  border-radius: 4px;
+  transform: translateX(-50%);
+  background: var(--ui-black);
+  color: var(--ui-white);
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: none;
+}
+.meeting .meet-bar .mbtn:is(:hover, :focus-visible) .mbtn-l,
+.meeting .meet-bar .mbtn.armed .mbtn-l {
+  opacity: 1;
+}
+/* Header: LIVE over the time on the left, the title centred, collapse on the right, a rule between. */
+.meeting .meet-head {
+  display: grid;
+  grid-template-columns: minmax(76px, 1fr) minmax(0, 6fr) minmax(76px, 1fr);
+  align-items: center;
+  gap: 0 12px;
+}
+.meeting .meet-head > :is(.spacer, .meet-dot) {
+  display: none;
+}
+.meeting .meet-head .meet-pill {
+  grid-area: 1 / 1;
+  justify-self: start;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding-inline-end: 14px;
+  border-inline-end: 1px solid rgb(var(--calls-btn) / 0.16);
+  border-radius: 0;
+  font-size: 13px;
+  line-height: 16px;
+}
+.meeting .meet-head .meet-title {
+  grid-area: 1 / 2;
+  text-align: center;
+}
+.meeting .meet-head .meet-title h1 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
+  white-space: normal;
+}
+.meeting .meet-head .meet-title .meta {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.meeting .meet-head .meet-back-btn {
+  grid-area: 1 / 3;
+  justify-self: end;
+  position: relative;
+  overflow: visible;
+}
+.meeting .meet-head .meet-back-btn::before {
+  content: '';
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: -13px;
+  width: 1px;
+  background: rgb(var(--calls-btn) / 0.16);
+}
+@media (max-width: 640px) {
+  .meeting .meet-head {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    padding: 6px 12px;
+  }
+  /* Narrow screens give the title two lines before the ellipsis. */
+  .meeting .meet-head .meet-title h1 {
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+  .meeting .meet-bar {
+    padding-bottom: calc(24px + env(safe-area-inset-bottom));
+  }
+}
+/* Transcript and chat: Mattermost posts (avatar, name and round, the text with its Markdown). */
+.meet-transcript {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding-top: 12px;
+}
+.meet-transcript > .btn {
+  align-self: flex-start;
+  margin-inline-start: 16px;
+}
+.meet-drawer .turn {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: 0 10px;
+}
+.turn-av {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--surface-2);
+}
+.turn-av-me {
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: var(--ui-white);
+  font-size: 13px;
+  font-weight: 700;
+}
+.turn-main {
+  min-width: 0;
+}
+.meet-drawer .turn .meet-message-meta .meta {
+  font-size: 12px;
+}
+/* Popups above the control bar: Mattermost menus, white with a soft shadow. */
+.meeting .meet-bar .mpop-menu {
+  gap: 0;
+  min-width: 0;
+  padding: 8px 0;
+  border: 1px solid rgb(63 67 80 / 0.16);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.24);
+  font-weight: 400;
+}
+/* Reactions: one row of emoji (the copy inside More is for phones only). */
+.meeting .meet-react-grid:not(.meet-pop-mobile-react) {
+  display: flex;
+  gap: 2px;
+  padding: 0 8px;
+}
+.meeting .meet-react-btn {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  justify-content: center;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font-size: 22px;
+}
+.meeting .meet-react-btn:hover {
+  background: rgb(63 67 80 / 0.08);
+}
+/* More: a plain list of menu rows. */
+.meeting .meet-controls-pop {
+  gap: 0;
+  min-width: 232px;
+}
+.meeting .meet-controls-pop :is(.meet-pop-quick, .meet-pop-actions) {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 0;
+  padding: 0;
+  border: 0;
+}
+.meeting .meet-pop-actions {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgb(63 67 80 / 0.12);
+}
+.meeting .meet-controls-pop .btn.meet-icon-btn {
+  width: 100%;
+  min-height: 36px;
+  padding: 0 16px;
+  gap: 10px;
+  justify-content: flex-start;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 400;
+}
+.meeting .meet-controls-pop .btn.meet-icon-btn:hover {
+  background: rgb(63 67 80 / 0.08);
+}
+.meeting .meet-controls-pop .btn.meet-icon-btn svg {
+  color: rgb(63 67 80 / 0.64);
+}
+.meeting .meet-controls-pop .btn.danger.meet-icon-btn,
+.meeting .meet-controls-pop .btn.danger.meet-icon-btn svg {
+  color: var(--ui-error);
+}
+.meeting .meet-controls-pop .meet-pop-field,
+.meeting .meet-controls-pop .meet-react-grid {
+  padding: 4px 16px;
+}
+/* People: Calls' participant list, one line per person, actions on the right. */
+.meeting .meet-drawer-people {
+  padding: 8px 0;
+}
+.meeting .meet-people-list {
+  gap: 0;
+}
+.meeting .meet-person-row {
+  gap: 8px;
+  min-height: 40px;
+  padding: 4px 16px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+.meeting .meet-person-row:hover {
+  background: rgb(63 67 80 / 0.08);
+}
+.meeting .meet-person-av {
+  width: 24px;
+  height: 24px;
+}
+.meet-person-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.meet-person-you {
+  color: var(--muted);
+  font-weight: 400;
+}
+.meet-person-tag {
+  margin-inline-start: 4px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgb(63 67 80 / 0.08);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  vertical-align: 1px;
+}
+.meet-person-state {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+.meet-person-btn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: rgb(63 67 80 / 0.56);
+  cursor: pointer;
+}
+.meet-person-btn:hover {
+  background: rgb(63 67 80 / 0.08);
+  color: var(--text);
+}
+.meet-person-btn[aria-pressed='true'] {
+  background: var(--ui-accent-soft, rgb(11 116 128 / 0.12));
+  color: var(--accent);
+}
+@media (hover: hover) {
+  /* The actions show on hover or focus; touch screens always show them. */
+  .meet-person-row:not(:hover, :focus-within) .meet-person-btn:not([aria-pressed='true']) {
+    visibility: hidden;
+  }
+}
+.meet-settings {
+  padding: 4px 0;
+}
+/* Chat composer: Mattermost's box, the recipient and Send inside it. */
+.meet-drawer .composer.composer {
+  display: block;
+  padding: 12px 16px 16px;
+}
+/* Activity: one row per fact, labels on the left. */
+.activity-stats {
+  display: grid;
+  gap: 0;
+  margin: 8px 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.activity-stats > div {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 8px;
+  padding: 8px 12px;
+}
+.activity-stats > div + div {
+  border-top: 1px solid var(--border);
+}
+.activity-stats dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+.activity-stats dd {
+  margin: 0;
+  font-size: 13px;
+}
+.activity-now code {
+  display: block;
+  margin-top: 4px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.activity-gauge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.activity-gauge meter {
+  width: 80px;
+  height: 8px;
+}
+@media (max-width: 1024px) and (orientation: portrait), (max-width: 900px) {
+  .meeting .meet-pop-mobile-react {
+    display: flex;
+    gap: 2px;
+  }
+}
+/* People rows line up: name, then status and actions in fixed columns; Invite sits at the bottom. */
+.meeting .meet-drawer-people {
+  display: flex;
+  flex-direction: column;
+}
+.meeting .meet-person-row {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+}
+/* Name on the left, status flush right; on hover the actions take the status's place. */
+.meet-person-state,
+.meeting .meet-person-acts {
+  grid-area: 1 / 3;
+  justify-self: end;
+}
+@media (hover: hover) {
+  .meet-person-row:is(:hover, :focus-within) .meet-person-state {
+    visibility: hidden;
+  }
+  .meet-person-row:not(:hover, :focus-within) .meet-person-acts {
+    visibility: hidden;
+  }
+}
+@media (hover: none) {
+  .meeting .meet-person-row {
+    grid-template-columns: 24px minmax(0, 1fr) auto auto;
+  }
+  .meeting .meet-person-acts {
+    grid-area: 1 / 4;
+  }
+}
+.meet-person-state {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.meeting .meet-person-acts {
+  justify-content: flex-end;
+}
+/* Delegation tree: connector lines, the task state as a small tag. */
+.activity-tree ul {
+  list-style: none;
+  margin: 0;
+  padding-inline-start: 0;
+}
+.activity-tree ul ul {
+  margin-inline-start: 11px;
+  padding-inline-start: 18px;
+  border-inline-start: 1px solid var(--border-strong);
+}
+.activity-tree li {
+  position: relative;
+  padding: 4px 0;
+}
+.activity-tree ul ul > li::before {
+  content: '';
+  position: absolute;
+  top: 17px;
+  left: -18px;
+  width: 14px;
+  border-top: 1px solid var(--border-strong);
+}
+.tree-node {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  font-size: 14px;
+  font-weight: 600;
+}
+.tree-state {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgb(63 67 80 / 0.08);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.tree-state.st-running {
+  background: rgb(30 106 212 / 0.12);
+  color: var(--ui-cobalt);
+}
+.tree-state.st-failed {
+  background: rgb(210 75 78 / 0.12);
+  color: var(--ui-error);
+}
+/* The shared screen's caption and buttons sit on the dark call surface. */
+.meeting .stage-head {
+  color: var(--ui-white);
+}
+.meeting .stage-head .meta {
+  color: rgb(var(--calls-btn) / 0.64);
+}
+.meeting .stage-head .btn {
+  border: 0;
+  border-radius: 8px;
+  background: rgb(var(--calls-btn) / 0.08);
+  color: var(--ui-white);
+}
+.meeting .stage-head .btn:hover {
+  background: rgb(var(--calls-btn) / 0.16);
+}
+/* Decisions: the summary as a card, each decision a checked row. */
+.meet-decisions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px 16px;
+}
+.dec-label {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.dec-card {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+.dec-card .dec-label {
+  margin: 0 0 6px;
+}
+.dec-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.dec-list > li {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px 12px;
+  font-size: 14px;
+}
+.dec-list > li + li {
+  border-top: 1px solid var(--border);
+}
+.dec-check {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: rgb(61 184 135 / 0.14);
+  color: var(--ui-ok);
+}

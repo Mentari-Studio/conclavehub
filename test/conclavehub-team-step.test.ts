@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { roleCatalog } from '../src/agents/roles.js';
 import { FALLBACK_NAMES, nameFromAnswer, randomAgentName } from '../src/agents/name-generator.js';
 // @ts-expect-error plain browser module
-import { TEAM_PRESETS, presetRows, tierOptions } from '../src/web/public/conclavehub/wizard.js';
+import { TEAM_PRESETS, presetRows, tierOptions } from '../src/web/public/conclavehub/wizard/team-options.js';
 
 describe('setup wizard team step', () => {
   it('offers starter teams of shipped roles, one lead first', () => {

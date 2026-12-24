@@ -12,6 +12,14 @@ export interface DiscussionOrigin {
   thread: string;
 }
 
+export interface PlanningLink {
+  channel: string;
+  thread: string;
+  messageId: string;
+  leadId: string;
+  title: string;
+}
+
 export interface Discussion extends DiscussionOrigin {
   topic: string;
   participants: string[];
@@ -30,6 +38,8 @@ export interface Discussion extends DiscussionOrigin {
   conflict?: boolean;
   /** Files each participant claimed in its latest reply (adaptive only). */
   ownedFiles?: Record<string, string[]>;
+  /** Team planning: the workflow message this meeting plans for. Stored, so a restart can carry on. */
+  link?: PlanningLink;
   /** Speaks once after the last round to sum up (the lead if selected, otherwise the last participant). */
   summarizer?: string;
   phase: 'turns' | 'summary' | 'ended';
@@ -65,17 +75,19 @@ export function isPassReply(text: string): boolean {
   );
 }
 
-/** A `CONFLICT: <what>` line; "CONFLICT: none" is not one. */
+/** A `CONFLICT: <what>` line; "CONFLICT: none" and "CONFLICT: resolved" are not one. */
 export function hasConflict(text: string): boolean {
   return [...text.matchAll(/^[\s>*_-]*conflicts?[*_]*\s*:[*_\s]*(.*)$/gim)].some(
-    (m) => m[1].trim() !== '' && !/^(none|no|nothing|n\/a|-|tidak ada)\b\.?/i.test(m[1].trim())
+    (m) =>
+      m[1].trim() !== '' &&
+      !/^(none|no|nothing|n\/a|-|tidak ada|resolved|settled|solved|closed|selesai|beres)\b\.?/i.test(m[1].trim())
   );
 }
 
 /** Paths on `owned_files:` lines. */
 export function ownedFilesOf(text: string): string[] {
   const lines = [...text.matchAll(/owned[_ ]files[*_`]*\s*[:=](.*)$/gim)].map((m) => m[1]);
-  const paths = lines.join(' ').match(/[\w@.-]*(?:\/[\w@.*-]+)+\/?|[\w@-]+\.[a-z]\w{0,7}\b/gi) ?? [];
+  const paths = lines.join(' ').match(/[\w@.-]*(?:\/[\w@.*-]+)+\/?|[\w@-]+(?:\.[a-z]\w{0,7})+\b/gi) ?? [];
   return [...new Set(paths.map((p) => p.replace(/^\.\//, '')))];
 }
 
@@ -121,6 +133,7 @@ export function startDiscussion(
     rounds: number;
     summarizer?: string;
     adaptive?: boolean;
+    link?: PlanningLink;
   },
   now: number
 ): Discussion {
@@ -143,6 +156,7 @@ export function startDiscussion(
     current: speakers[0],
     summarizer,
     ...(input.adaptive ? { adaptive: true } : {}),
+    ...(input.link ? { link: input.link } : {}),
     phase: 'turns',
     turnTimeoutSec: DISCUSSION_LIMITS.turnTimeoutSec,
     startedAt: now,
@@ -210,7 +224,9 @@ export function turnPrompt(
   name: (id: string) => string,
   thread: ChatMessage[],
   /** Workspace agents not taking part (team planning), so a speaker can ask for one with `NEED:`. */
-  absent: string[] = []
+  absent: string[] = [],
+  /** What the user asked for and answered (team planning). */
+  brief = ''
 ): string {
   const said = thread
     .filter((m) => !m.deleted && m.ts >= d.startedAt && m.author.kind !== 'system')
@@ -228,10 +244,13 @@ export function turnPrompt(
     d.phase === 'summary'
       ? 'Write the only user-facing summary in the user’s language. Start with the outcome, then list key decisions, open questions, ' +
         'or next steps if applicable. Aim for 120 words. Mention missing input or disagreement when it changes the outcome.'
-      : `${roundAgenda} This is an internal turn for the other participants.`;
+      : `${roundAgenda} ${d.adaptive ? 'The other participants answer to it and the user can follow along: use the user’s language.' : 'This is an internal turn for the other participants.'}`;
   return [
     `[ConclaveHub] Discussion in workspace "${wsName}", #${d.channel}, with ${d.participants.map(name).join(', ')}.`,
     `Topic: ${d.topic}`,
+    ...(brief
+      ? ['', brief, 'The user decided this: plan exactly that. Name an extra as optional, never as agreed scope.']
+      : []),
     '',
     head,
     ...(d.adaptive && d.phase === 'turns'

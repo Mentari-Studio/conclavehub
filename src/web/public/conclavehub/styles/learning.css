@@ -1,0 +1,187 @@
+/* Learning. */
+
+/* Agent tiles (Learning) and the agent picker: one height, long roles cut with an ellipsis. */
+.panel.agent-tile {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--ui-space-3);
+  width: 100%;
+  height: 100%;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.panel.agent-tile:hover {
+  border-color: var(--ui-accent);
+}
+/* Learning > Memory. */
+.mem-search {
+  display: flex;
+  gap: var(--ui-space-2);
+}
+.mem-search input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: var(--ui-control-h);
+  padding: 0 var(--ui-space-3);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  font: inherit;
+}
+.mem-list > li {
+  padding: var(--ui-space-3) 0;
+  border-top: 1px solid var(--ui-border);
+  overflow-wrap: anywhere;
+}
+.mem-list > li:first-child {
+  border-top: 0;
+}
+.mem-tool {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-3);
+}
+.mem-tool > .grow {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.mem-import {
+  display: flex;
+  gap: var(--ui-space-2);
+  min-width: 0;
+}
+.pg-box .mem-import select {
+  width: auto;
+  max-width: 160px;
+  height: var(--ui-control-h-sm);
+  min-height: 0;
+  padding: 0 var(--ui-space-2);
+}
+.form-box .field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+/* Agent page: one of two ways to choose a model. */
+.choice-save .grow {
+  flex: 1;
+}
+.st-fill .meta {
+  flex: none;
+  white-space: nowrap;
+}
+.st-hero .grow {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+@media (max-width: 640px) {
+  .st-hero .grow {
+    flex-basis: calc(100% - 70px);
+    flex-grow: 1;
+  }
+}
+/* A loading line where a tall block arrives (the Learning team overview): hold roughly its room,
+   so what sits below it (the stacked side panel on phones) does not jump down. */
+.pg-loading-tall {
+  min-height: min(60vh, 480px);
+  margin: 0;
+}
+.pg-graph g[role='button'] {
+  cursor: pointer;
+}
+.pg-graph g.is-selected text {
+  font-weight: 700;
+  fill: var(--accent);
+}
+.pg-actions .grow {
+  flex: 1;
+}
+.pg-graph {
+  width: 100%;
+  max-width: 480px;
+}
+.pg-graph line {
+  stroke: var(--muted);
+  stroke-width: 1;
+}
+.pg-graph line.kw {
+  stroke-dasharray: 4 3;
+}
+.pg-graph circle.skill {
+  fill: var(--accent);
+}
+.pg-graph circle.memory {
+  fill: var(--ui-surface);
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+.pg-graph text {
+  font-size: 10px;
+  fill: var(--text);
+  /* A halo in the card's colour keeps a label readable where a line passes behind it. */
+  paint-order: stroke;
+  stroke: var(--surface-2);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+.pg-graph line {
+  opacity: 0.55;
+}
+.field.inline {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+/* Learning: the graph fills the main column. */
+.pg-graph-picker {
+  min-width: 0;
+}
+.pg-graph-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: var(--card-pad);
+  border: 1px solid var(--border);
+  border-radius: var(--card-radius);
+  background: var(--surface-2);
+}
+.pg-graph-box .pg-graph {
+  display: block;
+  width: 100%;
+  max-width: 720px;
+  max-height: 520px;
+  margin: 8px auto;
+}
+.pg-skill-review .field {
+  margin-bottom: 10px;
+}
+/* Learning */
+.pg-graph-box {
+  flex: none;
+  min-height: 0;
+}
+/* The box grows with the graph, the picker and the detail under it; the page scrolls, nothing spills out. */
+.pg-graph-box:has(svg) {
+  flex: none;
+  gap: 16px;
+}
+.pg-graph-box .pg-empty {
+  border: 0;
+}
+.pg-legend {
+  margin-top: auto;
+}
+.pg-graph-box:not(:has(svg)) .pg-legend {
+  display: none;
+}
+.pg-legend {
+  font-size: 13px;
+}

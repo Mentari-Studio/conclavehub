@@ -39,7 +39,12 @@ import { getDataDir } from '../../config/instance.js';
 import { isBlockedWebviewUrl } from '../webview-egress-policy.js';
 import { egressBlockedReason, webviewFetch } from '../webview-egress.js';
 import { CustomModelHostSchema, MAX_DISCOVERED_CONTEXT_TOKENS } from '../schemas.js';
-import { isFreeModelForHost, readCustomModelHosts, type CustomModelHost } from '../../custom-model-hosts.js';
+import {
+  isFreeModelForHost,
+  readCustomModelHosts,
+  requiredCli,
+  type CustomModelHost,
+} from '../../custom-model-hosts.js';
 import { customModelHostsWriteErrorResponse, mutateCustomModelHosts } from '../../custom-model-hosts-writer.js';
 import { withV1Suffix } from '../../custom-model-injection.js';
 import { publicFreeProviderInfo } from '../../agents/free-providers.js';
@@ -136,9 +141,12 @@ function invalidDefaultModel(host: Pick<CustomModelHost, 'defaultModelId' | 'mod
  * treating an absent key on PUT as "keep the stored one" rather than clearing
  * it, which is what makes never returning it survivable for the edit flow.
  */
-function redactApiKey(host: CustomModelHost): Omit<CustomModelHost, 'apiKey'> & { apiKeySet: boolean } {
+function redactApiKey(
+  host: CustomModelHost
+): Omit<CustomModelHost, 'apiKey'> & { apiKeySet: boolean; runsIn?: string } {
   const { apiKey, ...rest } = host;
-  return { ...rest, apiKeySet: !!apiKey };
+  const runsIn = requiredCli(host);
+  return { ...rest, apiKeySet: !!apiKey, ...(runsIn ? { runsIn } : {}) };
 }
 
 /**

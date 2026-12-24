@@ -1,0 +1,85 @@
+/* Activity. */
+
+/* Activity: a list you page through, not a scroll. */
+.act-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.act-head .field.list-search {
+  width: 280px;
+  max-width: 100%;
+}
+.pg-feed li > .meta:last-child {
+  font-size: 13px;
+}
+.pg-feed .meta.block {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 768px) {
+  .act-head .field.list-search {
+    width: 100%;
+  }
+}
+/* Activity: approvals with the command in a code block, then a dotted feed. */
+.pg-ask {
+  border-color: var(--brand);
+  box-shadow: inset 3px 0 0 var(--brand);
+}
+.pg-cmd {
+  display: block;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.pg-feed li {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 8px 4px;
+  font-size: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.pg-kind {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.pg-kind.k-mention {
+  background: var(--brand);
+}
+.pg-kind.k-done {
+  background: var(--ok);
+}
+.pg-kind.k-meet,
+.pg-kind.k-task {
+  background: var(--working);
+}
+.pg-kind.k-skill {
+  background: var(--ui-violet);
+}
+.pg-kind.k-failed {
+  background: var(--error);
+}
+/* Activity: titles read as links without a row of underlines. */
+.pg-feed a {
+  font-weight: 600;
+  text-decoration: none;
+}
+.pg-feed a:hover {
+  text-decoration: underline;
+}
+.pg-feed li > .meta:last-child {
+  white-space: nowrap;
+}

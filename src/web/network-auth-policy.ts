@@ -1,4 +1,5 @@
 import { isIP } from 'node:net';
+import { ACCOUNTS_AVAILABLE } from '../config/multiuser.js';
 
 const EXPLICIT_TRUE_VALUES = new Set(['1', 'true', 'yes', 'on']);
 
@@ -8,8 +9,8 @@ export function isExplicitlyEnabled(value: string | undefined): boolean {
 
 /**
  * True when an unauthenticated non-loopback BIND is acceptable: either a password is
- * set (auth active) or the operator explicitly acknowledged it. Quiets the startup
- * warning only; it does not cover the Cloudflare tunnel (#706), which has its own
+ * set (auth active) or the operator explicitly acknowledged it. The server refuses to
+ * start without one of them; it does not cover the Cloudflare tunnel (#706), which has its own
  * acknowledgement below.
  */
 export function isUnauthenticatedNetworkAcknowledged(allowFlag = false): boolean {
@@ -37,9 +38,12 @@ export function defaultWebHost(multiuser: boolean | undefined): string {
   return accountsOn(multiuser) ? '0.0.0.0' : '127.0.0.1';
 }
 
-/** Accounts are on unless a flag or CONCLAVEHUB_MULTIUSER turns them off; the flag wins. */
+/**
+ * Accounts are on unless a flag or CONCLAVEHUB_MULTIUSER turns them off; the flag wins. Community Edition has no
+ * accounts, so nothing can turn them on there.
+ */
 export function accountsOn(multiuser: boolean | undefined): boolean {
-  return multiuser ?? ['1', 'true'].includes(process.env.CONCLAVEHUB_MULTIUSER ?? '1');
+  return ACCOUNTS_AVAILABLE && (multiuser ?? ['1', 'true'].includes(process.env.CONCLAVEHUB_MULTIUSER ?? '1'));
 }
 
 export function isLoopbackBindHost(host: string): boolean {

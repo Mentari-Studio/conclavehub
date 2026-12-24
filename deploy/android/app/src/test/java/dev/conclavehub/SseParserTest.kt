@@ -11,11 +11,11 @@ class SseParserTest {
         listOf(
             ": padding", "event: chat:message", "data: {\"a\":1,", "data: \"b\":2}", "",
             "", // a second blank line emits nothing
-            "event: agent:meeting\r", "data:{}\r", "\r",
+            "event: agent:task\r", "data:{}\r", "\r",
             "data: plain", "",
         ).forEach(p::line)
         assertEquals(
-            listOf("chat:message" to "{\"a\":1,\n\"b\":2}", "agent:meeting" to "{}", "message" to "plain"),
+            listOf("chat:message" to "{\"a\":1,\n\"b\":2}", "agent:task" to "{}", "message" to "plain"),
             got,
         )
     }

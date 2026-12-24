@@ -1,0 +1,954 @@
+/* Global pages: lists, cards, filters, tables and empty states. */
+
+/* Global pages (pages/). */
+.pg-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 12px 0 16px;
+  border-bottom: 1px solid var(--border);
+}
+.pg-tab-body {
+  min-height: 200px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+.pg-box > summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+.pg-box textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font: inherit;
+}
+.pg-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.pg-cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.pg-card {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--ui-surface);
+}
+/* Team topology preset: same order in every card, the button on the card's floor. */
+.pg-card-head {
+  flex-wrap: wrap;
+}
+.pg-pre {
+  max-height: 320px;
+  overflow: auto;
+  padding: 8px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+.pg-meter {
+  width: 160px;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--border);
+  overflow: hidden;
+  display: inline-block;
+}
+.pg-meter.wide {
+  width: 100%;
+  margin-bottom: 8px;
+}
+.pg-meter > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.pg-meter > span.low {
+  background: var(--error);
+}
+.pg-note {
+  padding: 8px 12px;
+  border-radius: 4px;
+  background: var(--ui-warn-bg);
+}
+.dot.ok {
+  background: var(--ok);
+}
+.dot.working {
+  background: var(--working);
+}
+.live-badge {
+  background: var(--error);
+}
+.pg-cards .pg-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
+}
+.mention.me {
+  background: var(--ui-highlight);
+  color: var(--ui-warn-text);
+  border-radius: 3px;
+  padding: 0 2px;
+}
+.typing {
+  margin: 0;
+  padding: 0 24px 4px;
+  font-size: 12px;
+  color: var(--muted);
+  font-style: italic;
+}
+.shortcuts {
+  width: min(560px, 94vw);
+}
+.shortcuts table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.shortcuts td {
+  height: 36px;
+  padding: 0 12px;
+}
+.shortcuts td:first-child {
+  border-radius: 4px 0 0 4px;
+}
+.shortcuts td:last-child {
+  border-radius: 0 4px 4px 0;
+}
+.shortcuts tr:hover td {
+  background: var(--ui-hover);
+}
+.shortcuts td:last-child {
+  text-align: right;
+  white-space: nowrap;
+}
+.shortcuts kbd {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  font-size: 12px;
+  background: var(--surface-2);
+}
+.st-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 8px;
+  border-radius: 50%;
+  vertical-align: -1px;
+}
+.st-dot.st-online {
+  background: var(--ui-online);
+}
+.st-dot.st-away {
+  background: var(--brand);
+}
+.team-bar li.dragging {
+  opacity: 0.4;
+}
+button.edited {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+}
+dialog.forward {
+  width: min(480px, 92vw);
+}
+dialog.forward form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.row.reminder.due .name {
+  font-weight: 700;
+}
+.composer .pop {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+@media (max-width: 768px) {
+  .composer {
+    padding-inline: var(--sp-3);
+  }
+  .composer-bar {
+    position: relative;
+    gap: var(--sp-1);
+  }
+  .composer-bar .spacer,
+  .composer-bar .composer-sep {
+    display: none;
+  }
+  .composer-bar .pop {
+    max-width: 100%;
+  }
+}
+.chips progress {
+  width: 60px;
+  height: 6px;
+}
+.row-menu-wrap {
+  position: relative;
+  display: inline-flex;
+}
+/* The wrapper's transform makes it a stacking context, so an open menu must lift the
+   wrapper itself, or the presence dots of the rows below paint over it. */
+.row-menu-wrap:has(> .pop) {
+  z-index: 30;
+}
+.row-menu-btn {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0;
+}
+.side-row:hover .row-menu-btn,
+.row-menu-btn:focus-visible,
+.row-menu-btn[aria-expanded='true'] {
+  opacity: 1;
+}
+.dm-people {
+  max-height: 50dvh;
+  overflow-y: auto;
+}
+dialog.browse,
+dialog.switcher {
+  width: min(560px, 94vw);
+}
+.ch-members {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+}
+.ch-members li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 4px 0;
+}
+.row-btns.start {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+dialog.ask input {
+  width: 100%;
+}
+/* C7: search suggestions, highlights, file results. */
+.ws-search {
+  position: relative;
+}
+.results mark,
+.fl-item mark {
+  background: var(--ui-highlight);
+  color: inherit;
+  border-radius: 2px;
+}
+/* C10: notification settings (zero-specificity :where() so component cards like .panel/.pg-box always win). */
+:where(ul.plain) {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+:where(ul.plain li) {
+  padding: 4px 0;
+}
+/* C9: LaTeX (KaTeX). */
+.math-block {
+  margin: 6px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.math-inline,
+.math-block {
+  font-family: var(--mono, monospace);
+}
+.math-inline .katex,
+.math-block .katex {
+  font-family: KaTeX_Main, 'Times New Roman', serif;
+}
+/* ---- Global pages laid out after the mockup (artboards 7-19): page head, second column, cards. ---- */
+.pg-head .field.inline {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+.pg-head .field.inline label {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.mono {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+}
+.pg-two {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+}
+.pg-nav {
+  flex: 0 0 280px;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 0 12px;
+  background: var(--side);
+  color: var(--side-text);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.pg-nav-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px;
+}
+.pg-nav-title {
+  flex: 1;
+  font-family: var(--ui-font-display);
+  font-weight: 700;
+  margin: 0;
+  font-size: 18px;
+  color: var(--ui-white);
+}
+.pg-nav-list .on::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  border-radius: 0 4px 4px 0;
+  background: var(--brand);
+}
+.pg-nav-list .name {
+  color: var(--ui-white);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pg-nav-list .sub {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pg-nav > .pg-actions {
+  padding: 0 16px;
+}
+.pg-nav > .pg-actions .meta {
+  color: var(--side-text);
+}
+.dot.st-working {
+  background: var(--working);
+}
+.dot.st-idle {
+  background: var(--ok);
+}
+.dot.st-stopped {
+  background: var(--error);
+}
+/* Agent appearance tab: picks in grids, the meeting-tile preview in the side column. */
+.pg-preview {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  display: grid;
+  place-items: center;
+  border: 2px solid var(--working);
+  border-radius: 12px;
+  background-size: cover;
+  background-position: center;
+}
+.pg-preview-name {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  padding: 3px 10px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.35);
+  color: var(--ui-white);
+  font-size: 14px;
+  font-weight: 600;
+}
+/* Skills: filter chips with counts, waiting cards in a grid, the library table. */
+.pg-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pg-chips .list-search {
+  margin-inline-start: auto;
+}
+.pg-chips .n {
+  opacity: 0.75;
+}
+.pg-cards.grid {
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  gap: 14px;
+}
+.pg-cards.grid.narrow {
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+}
+.pg-cards .pg-card .pg-actions {
+  margin-top: auto;
+}
+.pg-feed-cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pg-feed-cards li {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 14px;
+}
+.pg-feed-cards .who {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+}
+/* Computers: one card per computer. */
+.pg-pc h2 {
+  margin: 0;
+  font-size: 17px;
+}
+.pg-card-more {
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.pg-term-box {
+  flex: 1;
+  min-height: 400px;
+  display: grid;
+  gap: 8px;
+  grid-auto-rows: minmax(240px, 1fr);
+}
+.pg-term-box.multi {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.pg-term-box .term-frame {
+  border: 0;
+  border-radius: 0;
+}
+@media (max-width: 768px) {
+  .pg-term-box.multi {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.pg-section-picker {
+  display: none;
+}
+@media (max-width: 768px) {
+  .pg-agents .pg-nav-search,
+  .pg-agents .pg-nav-list,
+  .pg-agents .pg-nav-fill,
+  .pg-settings-frame > .pg-nav {
+    display: none;
+  }
+  .pg-section-picker {
+    display: flex;
+    margin: 0;
+  }
+}
+/* A select outside a .field (Appearance → Voice) gets the house look, not the browser's. */
+.pg-settings fieldset legend {
+  padding-inline: 4px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.pg-settings input[type='checkbox'],
+.pg-settings input[type='radio'],
+.pg-settings input[type='range'] {
+  accent-color: var(--accent);
+}
+.field.inline.bare {
+  margin: 0;
+}
+.stage .term-frame {
+  min-width: 0;
+  min-height: 0;
+  border: 2px solid var(--working);
+}
+@media (max-width: 768px) {
+  .pg-two {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  .pg-nav {
+    flex: none;
+    max-height: 40vh;
+  }
+  .pg-cards.grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* ---- Critique pass 2026-12-02: one look for empty states, status dots, side columns. ---- */
+/* .ok is also the green message box; a dot must stay a dot whatever state class it carries. */
+span.dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+}
+.pg-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 36px 24px;
+  background: var(--surface-2);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--card-radius);
+  text-align: center;
+}
+.pg-empty strong {
+  font-size: 16px;
+}
+.pg-empty p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.pg-none {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 14px;
+}
+/* Computers */
+.pg-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.pg-pc-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 14px;
+  margin: 4px 0;
+  font-size: 14px;
+}
+.pg-pc-facts dt {
+  color: var(--muted);
+}
+.pg-pc-facts dd {
+  margin: 0;
+}
+.pg-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.pg-tags .tag {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 8px;
+}
+/* Secondary text in cards and notes reads at 14, like the rest of the page's secondary text. */
+.pg-limit,
+.pg-bars,
+.pg-pc,
+.org-box,
+.pg-note {
+  font-size: 14px;
+}
+/* A stack of number fields lines its inputs up. */
+.pg-box > .field.inline label,
+.pg-settings .field.inline label {
+  min-width: 170px;
+}
+.pg-box > h2 + .field.inline {
+  margin-top: 8px;
+}
+.tile {
+  /* The border is see-through: without this the picture repeats under it, as a stray line around the tile. */
+  background-clip: padding-box;
+  position: relative;
+  flex: 0 1 320px;
+  min-width: 220px;
+  aspect-ratio: 4 / 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 40px 14px 48px;
+  border: 2px solid transparent;
+  overflow: hidden;
+  background-size: cover;
+  background-position: center;
+  color: var(--ui-white);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.12);
+}
+.tile.shared {
+  border-color: var(--working);
+}
+.tile-state.st-offline,
+.tile-state.st-skipped {
+  background: var(--error);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tile,
+  .tile-btns,
+  .mbtn-ic {
+    transition:
+      border-color 0.2s,
+      box-shadow 0.2s,
+      opacity 0.15s,
+      background-color 0.15s;
+  }
+}
+@media (max-width: 768px) {
+  .tile {
+    flex: 0 0 calc(50% - 8px);
+    min-width: 0;
+    aspect-ratio: 3 / 4;
+  }
+}
+.tile:has(.tile-character) .tile-state:is(.st-idle, .st-done, .st-rest, .st-waiting) {
+  background: rgb(0 0 0 / 0.6);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tile.leaving {
+    animation: call-leave 1.2s ease-in 1.5s both;
+  }
+}
+@keyframes call-leave {
+  to {
+    opacity: 0;
+    scale: 0.88;
+  }
+}
+/* ─── Safety Net header control & /safety page (matches native ConclaveHub chrome & pg-box) ─── */
+.g-safety {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+  color: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  white-space: nowrap;
+  margin-right: 4px;
+}
+.g-safety:hover {
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
+  color: var(--ui-white);
+}
+.g-safety-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ui-online);
+}
+@media (max-width: 640px) {
+  .g-safety-label {
+    display: none;
+  }
+}
+/* Tile icon + text hover/touch chips */
+.tile {
+  border-radius: 14px;
+}
+@media (max-width: 640px) {
+  .tile {
+    min-width: 150px;
+  }
+}
+/* Cleaner dark vignette scrim on tiles + non-overlapping bottom bar */
+.tile::before {
+  background: linear-gradient(
+    to top,
+    rgba(14, 42, 48, 0.88) 0%,
+    rgba(14, 42, 48, 0.32) 44%,
+    rgba(14, 42, 48, 0.24) 100%
+  );
+}
+@media (max-width: 768px) {
+  .tile {
+    padding: 26px 8px 42px;
+    border-radius: 12px;
+  }
+}
+@media (min-width: 769px) {
+  /* ---- Desktop: the wizard's look for the app pages ----
+   The setup wizard reads well on a computer: one light surface, a centred column, soft cards.
+   The two-column pages (Agents, Settings, Learning, Sessions) stacked a second dark column on
+   the dark rail and ran their content the full width of a big screen. Phones keep their layout. */
+  .pg-nav {
+    background: var(--surface-2);
+    color: var(--text);
+    border-right: 1px solid var(--border);
+  }
+  .pg-nav-list .sub {
+    color: var(--muted);
+  }
+  .pg-nav-list .on::before {
+    background: var(--accent);
+  }
+}
+.table-menu .row-menu-btn {
+  opacity: 1;
+  width: 32px;
+  height: 32px;
+  font-size: 16px;
+}
+.table-menu .row-menu-btn:hover {
+  background: var(--surface-2);
+}
+.table-menu .pop.up {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+/* A filter in a page head is sized to its options, so it never squeezes the lead. */
+.pg-head .field.inline select {
+  flex: 0 1 auto;
+  width: auto;
+  max-width: 240px;
+}
+@media (max-width: 768px) {
+  /* Label over value: a side column of labels leaves the values a narrow strip on a phone. */
+  .facts {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .facts dt {
+    font-size: 12px;
+  }
+  .facts dd + dt {
+    margin-top: var(--sp-2);
+  }
+}
+/* Messages, Slack style: 36px rounded-square avatars, bold name and small grey time, 15px text, the date
+   in a pill on the rule, "N replies" as a bold link beside the repliers' faces. */
+.msg {
+  grid-template-columns: 44px minmax(0, 1fr);
+  padding: 8px 20px;
+}
+.msg-who,
+.msg-who.link {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--text);
+}
+/* Compact message display (Settings → Appearance), as Mattermost's: no pictures, the time in the left
+   column, the name inline before the text, tighter rows. */
+body.msg-compact .msg {
+  grid-template-columns: 64px minmax(0, 1fr);
+  padding: 2px 20px 2px 12px;
+  margin-top: 0;
+}
+/* Custom emoji (Phase 4): sized to the text around them. */
+.emoji-custom {
+  width: 1.375em;
+  height: 1.375em;
+  object-fit: contain;
+  vertical-align: -0.3em;
+}
+.sig-fair i:nth-child(-n + 2) {
+  background: var(--ui-amber);
+}
+.sig-poor i:nth-child(1) {
+  background: var(--ui-dark-bad);
+}
+/* Meeting chrome in the look of Mattermost Calls' expanded view: one dark call surface, a slim header
+   (live timer, title, close on the right) and a control bar of square icon buttons, people on the
+   left, Stop and End on the right. Labels show as tooltips. */
+.meeting {
+  --calls-bg: var(--ui-chrome);
+  --calls-btn: 255 255 255;
+  background: var(--calls-bg);
+}
+.task-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border, var(--ui-border));
+  border-radius: 8px;
+}
+.task-badge.st-completed,
+.task-badge.st-done {
+  background: var(--ui-ok-bg);
+  color: var(--ui-ok-text);
+}
+/* Live Room, phase 1: the card under a thread root that started agent work (Mattermost Calls' call post). */
+.live-card {
+  max-width: 580px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--ui-cobalt);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-surface);
+}
+.live-card.st-failed {
+  border-left-color: var(--ui-error);
+}
+.live-badge {
+  color: var(--ui-cobalt);
+  font-size: 12px;
+}
+.live-agents {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.live-agent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+/* Live Room notices: in-app cards at the bottom right (the browser notification is the other half). */
+.app-notices {
+  position: fixed;
+  right: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  z-index: 10000;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: min(360px, calc(100vw - 32px));
+}
+.app-notice {
+  display: grid;
+  gap: 2px;
+  padding: 10px 14px;
+  border: 1px solid var(--ui-border);
+  border-left: 4px solid var(--ui-cobalt);
+  border-radius: 8px;
+  background: var(--ui-surface);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.16);
+  color: var(--ui-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.app-notice span {
+  color: var(--muted);
+  font-size: 13px;
+}
+.live-room-empty {
+  margin: var(--ui-space-4);
+  color: var(--ui-white);
+}
+.meeting .live-thread-panel {
+  container: live-thread / size;
+  contain: layout;
+  flex: none;
+  width: clamp(320px, 34%, 440px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.16);
+}
+.live-thread-panel > .chat-head {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  flex: none;
+  background: var(--ui-surface);
+}
+.live-thread-panel .composer textarea {
+  max-block-size: clamp(44px, 27cqh, 220px);
+  overflow-y: auto;
+}
+.meeting[data-live-keyboard] .live-thread-panel {
+  width: 100%;
+}
+@container live-thread (max-width: 400px) {
+  .live-thread-panel .composer-bar {
+    gap: 2px;
+    padding-inline: var(--ui-space-1);
+  }
+}
+.live-thread-panel .composer-bar {
+  position: relative;
+}
+@media (max-width: 768px), (hover: none) and (max-height: 500px) {
+  .ws-shell:has(.meeting.with-live-thread) > .g-head,
+  .ws-body:has(.meeting.with-live-thread) > .team-bar,
+  .chat:has(.meeting.with-live-thread) > :is(.chat-main, .chat-side, .drawer-scrim),
+  .meeting.with-live-thread > .live-meeting-content {
+    display: none;
+  }
+}
+/* Meeting dialogs (shortcuts, settings) open in the middle of the screen. */
+.meeting dialog.dialog:modal {
+  margin: auto;
+}
+.code-editor {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.lw-tone-needs {
+  border-color: var(--ui-warn);
+}
+.usage-pop-bar {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--ui-border);
+  overflow: hidden;
+}
+.usage-pop-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--ui-accent);
+  border-radius: 999px;
+}
+.usage-pop-bar > span.warn {
+  background: var(--ui-warn);
+}
+.usage-pop-bar > span.low {
+  background: var(--ui-error);
+}

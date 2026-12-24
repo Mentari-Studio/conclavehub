@@ -13,6 +13,7 @@
 import type { CliChoice } from './delegation.js';
 import { getCli } from '../config/cli-registry/registry.js';
 import { discoverCliModels } from '../web/cli-models-discovery.js';
+import { FREE_MODEL_CLI, requiredCli } from '../custom-model-hosts.js';
 import { findFreeProviderForHost } from './free-providers.js';
 import { isLocalEndpoint, type FreeEndpoint } from './free-mode.js';
 
@@ -44,10 +45,6 @@ function rankOpenCodeFreeModel(modelId: string): number {
 
 const CACHE_TTL_MS = 5 * 60_000;
 let cached: { at: number; key: string; items: DiscoveredFreeChoice[] } | null = null;
-
-export function clearFreeModelDiscoveryCache(): void {
-  cached = null;
-}
 
 export async function discoverAvailableFreeChoices(
   endpoints: FreeEndpoint[] = [],
@@ -97,7 +94,7 @@ export async function discoverAvailableFreeChoices(
     const model = ep.defaultModelId;
     if (provider?.freeModelRule === 'openrouter' && model && !provider.isFreeModel(model)) continue;
     add({
-      cli: 'claude',
+      cli: requiredCli(ep) ?? (isLocal ? 'claude' : FREE_MODEL_CLI),
       endpoint: ep.id,
       ...(model ? { model } : {}),
       label: `${ep.id}${model ? ` · ${model}` : ''} (${isLocal ? 'local $0' : 'free cloud'})`,

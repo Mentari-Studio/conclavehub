@@ -159,7 +159,7 @@ case "$(jq -r '.data.wait.signal' <<<"$R")" in
       if jq -e '.data.delivered == false and .data.duplicate == false' <<<"$R" >/dev/null; then
         # The session still EXISTS. tmux send-keys succeeds against a dead pane, so the
         # server checks the pane, rewrites delivered to false and releases its own
-        # waiter (session-routes.ts) rather than blocking for the full timeout. Nothing
+        # waiter (web/routes/sessions/) rather than blocking for the full timeout. Nothing
         # was typed and no turn is coming. RECOVERY: restart the worker
         # (POST .../interactive), then resend at the SAME seq: the failed delivery was
         # un-recorded, so the resend is not refused as a duplicate. Deleting the
@@ -188,7 +188,7 @@ for _ in $(seq 1 10); do
 done
 printf '%s\n' "$TXT"
 #    (.data is {text,timestamp}; text is also "" before the first completed turn and
-#     always "" for shell/opencode/gemini/antigravity/pi/grok/omp/copilot/jcode, which have no transcript, use
+#     always "" for shell/opencode/antigravity/pi/grok/omp/copilot/jcode, which have no transcript, use
 #     the terminal tail there, and here only to diagnose an unsubmitted prompt.)
 
 # 6. clean up: exact id, own list only, through the fail-closed preamble helper
@@ -478,7 +478,7 @@ session is in there too. One worktree per worker is what makes parallel work saf
 
 ⚠️ **ConclaveHub never creates a worktree.** It only *detects* one after the fact: the
 unified session list recovers `worktreeName`/`worktreeRepo` from the Claude transcript
-(`session-routes.ts`, `services/unified-session-service.ts`) so the UI can label the
+(`web/routes/sessions/`, `services/unified-session-service.ts`) so the UI can label the
 session. There is no create-a-worktree endpoint, so `git worktree add` is yours to run,
 and `git worktree remove` is the user's to approve (step 8).
 
@@ -524,7 +524,7 @@ done
 ```
 
 - ⚠️ The capacity failure here is **`OPERATION_FAILED` (422)**, not quick-start's
-  `SESSION_BUSY` (`session-routes.ts` checks `sessionCapacityMessage` before parsing
+  `SESSION_BUSY` (`web/routes/sessions/` checks `sessionCapacityMessage` before parsing
   the body). Branching only on `SESSION_BUSY` misreads a full server as a bad request.
 - ⚠️ Send `/interactive` an empty body. `{"clearBreaker":true}` resets the PTY-exit
   circuit breaker, which exists to stop a worker that crashes on every start from being

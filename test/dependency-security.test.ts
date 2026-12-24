@@ -125,9 +125,6 @@ describe('dependency security policy', () => {
     expect(rootPackage.dependencies?.['@fastify/static']).toBe('^10.1.3');
     expect(rootPackage.dependencies?.fastify).toBe('^5.8.5');
     expect(rootPackage.dependencies?.uuid).toBe('^14.0.0');
-    expect(rootPackage.devDependencies?.['@remotion/cli']).toBe('4.0.473');
-    expect(rootPackage.devDependencies?.remotion).toBe('4.0.473');
-    expect(rootPackage.devDependencies?.['@remotion/transitions']).toBe('4.0.473');
     expect(rootPackage.devDependencies?.vitest).toBe('^4.1.8');
     expect(rootPackage.devDependencies?.['@vitest/coverage-v8']).toBe('^4.1.8');
     expect(xtermPackage.devDependencies?.vitest).toBe('^4.1.8');

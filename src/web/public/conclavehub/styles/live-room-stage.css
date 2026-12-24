@@ -1,0 +1,646 @@
+/* Stage: gallery, captions pill, side panel, control groups and menus. */
+
+/* The 3D room covers the tile, so nothing of the 2D picture may show at its rounded edge. */
+.tile:has(.tile-character:not([hidden])) {
+  background-image: none !important;
+}
+.tile:has(.tile-character) {
+  aspect-ratio: 1.3;
+}
+.tile-bar .name {
+  min-width: 0;
+}
+.call-bubble {
+  position: absolute;
+  bottom: 46px;
+  inset-inline: 8px;
+  margin: auto;
+  width: fit-content;
+  max-width: calc(100% - 16px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 4px 8px;
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--surface);
+  font-size: 13px;
+}
+.call-thought {
+  position: absolute;
+  pointer-events: none;
+}
+.call-notices {
+  position: fixed;
+  z-index: 10000;
+  inset-inline: 12px;
+  bottom: 145px;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  pointer-events: none;
+}
+.call-notices > span {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 4px 10px;
+  background: var(--surface);
+}
+.call-reaction {
+  font-size: 24px;
+}
+.call-flight {
+  position: fixed;
+  z-index: 4;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--text);
+  opacity: 0;
+  pointer-events: none;
+}
+.call-shortcuts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 12px;
+}
+.call-shortcuts dd {
+  margin: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tile .avs.mood-done .av {
+    animation: av-bob 0.65s ease-out 2;
+  }
+  .call-thought,
+  .call-reaction {
+    animation: call-rise 2.6s ease-out both;
+  }
+  .call-thought.call-wait {
+    animation: none;
+  }
+  .call-particles {
+    position: absolute;
+    top: 48%;
+    left: 50%;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    color: var(--brand);
+    box-shadow:
+      0 -20px,
+      12px -16px,
+      16px -12px,
+      20px 0,
+      16px 12px,
+      12px 16px,
+      0 20px,
+      -12px 16px,
+      -16px 12px,
+      -20px 0,
+      -16px -12px,
+      -12px -16px;
+    animation: call-leave 1s ease-out 1.5s reverse both;
+  }
+  .meeting.call-hidden *,
+  .meeting.call-hidden *::before,
+  .tile.call-offscreen *,
+  .tile.call-offscreen *::before {
+    animation-play-state: paused;
+    transition: none;
+  }
+}
+@keyframes call-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  15%,
+  65% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-12px);
+  }
+}
+@media (max-width: 768px) {
+  .meet-agents {
+    flex: 0 1 auto;
+    max-height: 105px;
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--border);
+    padding: 6px 12px;
+  }
+  .meet-agents ol {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.meet-needs {
+  padding-bottom: 8px;
+  overflow-wrap: anywhere;
+}
+.tile-bar .name {
+  color: inherit;
+  border: 0;
+  font-family: inherit;
+  min-height: 28px;
+  cursor: pointer;
+}
+.tile-bar .name:hover {
+  text-decoration: underline;
+}
+.tile-bar .name:focus-visible {
+  outline: 2px solid var(--ui-white);
+  outline-offset: 1px;
+}
+.activity-pass,
+.activity-fail {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.activity-pass i,
+.activity-fail i {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+.activity-fail i {
+  background: var(--error);
+}
+.meeting-activity-details,
+.activity-tree {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.activity-calls {
+  padding-inline-start: 22px;
+}
+.activity-calls > li {
+  margin-block-end: 8px;
+}
+.meeting-activity-details :is(.activity-badges) {
+  white-space: normal;
+}
+.activity-calls .meta {
+  margin-inline-start: 6px;
+}
+.screen-scroll pre code {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+@container (min-width: 480px) {
+  /* Two agents sit side by side when both side panels are open. */
+  .gallery.n2:not(.small, .call-focus) .tile {
+    flex-basis: min(460px, calc(50cqw - 12px));
+  }
+}
+/* Zoom-style gallery: use-gallery.js sets --tile-w to the largest size that fits every tile on screen. */
+.gallery.fit {
+  flex: 1 1 0;
+  min-height: 0;
+}
+/* Meeting room */
+.meet-head {
+  min-height: 52px;
+  padding: 6px 16px;
+  gap: 10px;
+}
+.meet-back-btn,
+.meet-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.meet-body {
+  position: relative;
+  overflow: hidden;
+  background: radial-gradient(ellipse at top left, rgb(11 116 128 / 0.09), transparent 60%), var(--surface-2);
+}
+.meet-main {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 16px;
+  gap: 12px;
+}
+/* Floating caption pill (Google Meet closed-captions style, dark chrome high contrast) */
+.tile-btns {
+  top: 10px;
+  left: 10px;
+  flex-wrap: wrap;
+  transition: opacity 140ms ease;
+}
+.tbtn {
+  width: auto;
+  height: 28px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 999px;
+  background: rgba(14, 42, 48, 0.78);
+  color: var(--ui-white);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.tbtn:hover {
+  background: rgba(14, 42, 48, 0.94);
+}
+.tbtn[aria-pressed='true'] {
+  background: var(--accent);
+}
+/* The stage and one independently scrolling panel share the room. */
+.meet-drawer-backdrop {
+  display: none;
+}
+.meet-chat.meet-drawer {
+  width: clamp(330px, 28vw, 430px);
+  margin: 14px 16px 14px 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+}
+.meet-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px 6px 18px;
+  border-bottom: 1px solid var(--border);
+  flex: none;
+}
+.meet-drawer-head h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text);
+}
+.meet-drawer-close {
+  justify-content: center;
+  width: 44px;
+  min-height: 44px;
+}
+.meet-drawer-people {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px;
+}
+.meet-people-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.meet-person-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.meet-person-av {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex: none;
+}
+.meet-person-acts {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+/* Keep room actions together and put panel switches in their own group. */
+.meet-bar {
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 8px;
+  padding: 8px 16px max(8px, env(safe-area-inset-bottom));
+  position: relative;
+  z-index: 2;
+}
+.meet-bar-mid,
+.meet-bar-end {
+  align-items: center;
+  gap: 4px;
+  max-width: none;
+  overflow: visible;
+}
+.meet-bar-end {
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--border);
+}
+.mbtn {
+  min-width: 52px;
+  min-height: 48px;
+  padding: 3px 4px;
+  gap: 3px;
+  font-size: 11px;
+  border-radius: 10px;
+}
+.mbtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.mbtn-ic {
+  width: 40px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  transition:
+    background 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+.mbtn:hover:not(:disabled) .mbtn-ic {
+  background: var(--border);
+  border-color: var(--border-strong);
+}
+.mbtn.end .mbtn-ic {
+  width: 52px;
+  border-radius: 999px;
+}
+.mbtn.warn.armed .mbtn-ic {
+  background: var(--error);
+  color: var(--ui-white);
+}
+.mbtn-l {
+  white-space: nowrap;
+  line-height: 1.1;
+}
+/* Popover menus (reactions & controls) */
+.meet-react-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(100px, 1fr));
+  gap: 6px;
+}
+.meet-react-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+}
+.meet-controls-pop {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 220px;
+}
+.meet-pop-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.meet-pop-field label {
+  font-size: 12px;
+  color: var(--muted);
+}
+.meet-pop-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+.meet-pop-actions .meet-pop-transcript {
+  display: none;
+}
+@media (max-width: 1024px) and (orientation: portrait), (max-width: 900px) {
+  .meet-bar {
+    grid-template-columns: auto auto;
+    justify-content: center;
+    padding-inline: 4px;
+  }
+  .meet-bar-mid,
+  .meet-bar-end {
+    grid-column: auto;
+  }
+  .mbtn-desk-only,
+  .mpop:has(> .mbtn-desk-only) {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  .meet-drawer-backdrop {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 39;
+    background: rgb(14 42 48 / 0.32);
+  }
+  .meet-chat.meet-drawer {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: min(400px, 100%);
+    max-height: none;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    z-index: 40;
+  }
+}
+@media (max-width: 640px) {
+  /* Mobile phones */
+  .meet-title h1 {
+    font-size: 15px;
+  }
+  .meet-title .meta {
+    font-size: 11.5px;
+  }
+  .meet-main {
+    padding: 10px;
+  }
+  .gallery {
+    gap: 10px;
+  }
+  .tbtn {
+    height: 26px;
+    padding: 0 7px;
+    font-size: 11px;
+  }
+  .meet-chat.meet-drawer {
+    width: 100%;
+  }
+  .meeting.with-panel .meet-main {
+    visibility: hidden;
+  }
+  .meet-bar {
+    gap: 3px;
+  }
+  .meet-bar-mid,
+  .meet-bar-end {
+    gap: 1px;
+  }
+  .meet-bar-end {
+    padding-inline-start: 3px;
+  }
+  .mbtn {
+    min-width: 44px;
+    padding-inline: 2px;
+  }
+  .mbtn-ic {
+    width: 34px;
+  }
+  .mbtn.end .mbtn-ic {
+    width: 42px;
+  }
+  .meeting .meet-bar .meet-log-control {
+    display: none;
+  }
+  .meet-pop-actions .meet-pop-transcript {
+    display: inline-flex;
+  }
+  .meet-bar .mpop {
+    position: static;
+  }
+  .mpop-menu {
+    max-height: min(55dvh, 420px);
+    width: min(280px, calc(100vw - 24px));
+    min-width: 0;
+    overflow-y: auto;
+  }
+}
+.meet-head .meet-back-btn {
+  flex: none;
+}
+/* Participant grid */
+/* True symmetrical Google-Meet-style CSS Grid (replaces flex-wrap orphan rows!) */
+.gallery.fit:not(.small, .call-focus) {
+  display: grid;
+  --gallery-gap: 14px;
+  gap: var(--gallery-gap);
+  align-content: center;
+  justify-content: center;
+  align-items: stretch;
+  justify-items: stretch;
+  width: 100%;
+  height: 100%;
+  max-width: 1280px;
+  margin: 0 auto;
+}
+.gallery.fit.n1:not(.small, .call-focus) {
+  max-width: none;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, min(56.25cqw, 100%));
+}
+.gallery.fit.n2:not(.small, .call-focus) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: minmax(0, min(460px, 100%));
+}
+.gallery.fit.n3:not(.small, .call-focus),
+.gallery.fit.n4:not(.small, .call-focus) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+}
+.gallery.fit:not(.small, .call-focus) .tile {
+  flex: none;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  aspect-ratio: auto;
+}
+.gallery.fit.n3:not(.small, .call-focus) .tile:last-child {
+  grid-column: 1 / -1;
+  justify-self: center;
+  width: calc((100% - var(--gallery-gap)) / 2);
+}
+.tile-bar {
+  flex-wrap: nowrap;
+  gap: 6px;
+  padding: 8px 10px 10px;
+}
+.tile-bar .name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tile-bar .tile-state {
+  flex: none;
+  white-space: nowrap;
+}
+.tile .avs {
+  margin-bottom: 14px;
+}
+/* Secondary actions share one disclosure at smaller widths. */
+.meet-pop-mobile,
+.meet-pop-mobile-react,
+.meet-pop-mobile-share {
+  display: none;
+}
+@media (max-width: 1024px) and (orientation: portrait), (max-width: 900px) {
+  .meet-pop-mobile {
+    display: inline-flex;
+  }
+  .meet-pop-mobile-share {
+    display: flex;
+  }
+  .meet-pop-mobile-react {
+    display: grid;
+  }
+}
+@media (max-width: 768px) {
+  /* Mobile 2x2 full-bleed grid (zero wasted side margins!) */
+  .gallery.fit.n3:not(.small, .call-focus),
+  .gallery.fit.n4:not(.small, .call-focus) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+    --gallery-gap: 8px;
+  }
+  .gallery.fit.n2:not(.small, .call-focus) {
+    grid-template-columns: 1fr;
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .tile .avs {
+    --av: 62px;
+    margin-bottom: 8px;
+  }
+  .tile-bar .name {
+    font-size: 12.5px;
+  }
+  .tile-bar .badge {
+    display: none;
+  }
+  .tile-bar .tile-state {
+    font-size: 10.5px;
+    padding: 2px 6px;
+  }
+  .tile-btns {
+    top: 6px;
+    left: 6px;
+    gap: 4px;
+  }
+  .tbtn {
+    height: 24px;
+    padding: 0 6px;
+    font-size: 10.5px;
+  }
+  .tbtn span {
+    display: none;
+  }
+}

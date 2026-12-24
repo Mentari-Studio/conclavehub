@@ -23,7 +23,6 @@ import { classifyLimit } from '../src/agents/limit-rules.js';
 import { isAllowedChoice, sensitiveLaunchRefusal } from '../src/agents/sensitive-data.js';
 import { agentsRoot, createAgent, getAgent, recordAgentSession, updateAgent } from '../src/agents/agent-store.js';
 import { createWorkspace, getWorkspace, updateWorkspace } from '../src/agents/workspace-store.js';
-import { CreateMeetingSchema, makeMeeting } from '../src/agents/meeting-store.js';
 import { writeOrg } from '../src/agents/org-store.js';
 import { buildSnapshot } from '../src/agents/snapshot.js';
 import { resetConclaveHubDbForTests } from '../src/agents/conclavehub-db.js';
@@ -303,20 +302,6 @@ describe('free-tier worker rules (never lead, PA, moderator, channel spy, or unr
       cliChain: [{ cli: 'opencode', endpoint: 'gemini', model: 'gemini-2.5-flash' }],
     });
     const ws = await createWorkspace({ name: 'Open', caseName: 'open', lead: 'lead', agents: ['lead', 'worker'] });
-
-    // Free-tier agent cannot be meeting moderator (when lead is free-tier, moderator is omitted)
-    const badLeadMeeting = makeMeeting(
-      { id: ws.id, lead: 'worker' },
-      CreateMeetingSchema.parse({
-        topic: 'Plan',
-        mode: 'review',
-        participants: ['worker', 'lead'],
-        leadModerates: true,
-      }),
-      Date.now(),
-      { freeTierLead: true }
-    );
-    expect(badLeadMeeting.moderator).toBeUndefined();
 
     const workerAgent = await getAgent('worker');
     const freeSnap = await buildSnapshot({

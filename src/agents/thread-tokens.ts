@@ -1,7 +1,7 @@
 /** Reported input and output tokens attributed to the thread that initiated the work. */
 import { getDoc, putDoc, tx } from './conclavehub-db.js';
 import type { TaskOrigin } from './task-store.js';
-import type { TokenBreakdown } from '../types/meeting-activity.js';
+import type { TokenBreakdown } from '../types/live-room-activity.js';
 
 interface Usage {
   tokens: number;

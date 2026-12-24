@@ -44,7 +44,7 @@ COPY --from=build --chown=${PUID}:${PGID} /opt/conclavehub/config ./config
 USER ${CONCLAVEHUB_RUNTIME_USER}
 
 ENV NODE_ENV=production \
-    CONCLAVEHUB_HOST=0.0.0.0 \
+    CONCLAVEHUB_HOST=127.0.0.1 \
     CONCLAVEHUB_PORT=3155 \
     CONCLAVEHUB_MEMBER_MODE=1
 
@@ -53,4 +53,6 @@ EXPOSE 3155
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD curl -fsS http://127.0.0.1:3155/api/status || exit 1
 
-CMD ["node", "dist/index.js", "web", "--host", "0.0.0.0", "--port", "3155"]
+# A worker dials out to its host and has no login of its own, so nothing outside the container may reach it.
+# To publish the port anyway, set CONCLAVEHUB_PASSWORD and CONCLAVEHUB_HOST=0.0.0.0.
+CMD ["node", "dist/index.js", "web", "--port", "3155"]

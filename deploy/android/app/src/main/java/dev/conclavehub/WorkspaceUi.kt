@@ -201,7 +201,7 @@ private fun NewWorkspaceForm(api: Api, nav: Nav, onCreated: (Workspace) -> Unit,
         lead = it
         if (it.isNotEmpty()) team = (listOf(it) + team).distinct()
     }
-    Text("The lead reports to you, runs meetings and hands work to the others.", color = Web.muted)
+    Text("The lead reports to you, leads discussions and hands work to the others.", color = Web.muted)
     AgentPicker(people, team, lead) { team = it }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         cancel?.let { QuietButton(it, enabled = !busy) { Text("Cancel") } }

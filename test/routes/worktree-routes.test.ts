@@ -183,6 +183,41 @@ describe('worktree routes: happy path', () => {
     expect(readFileSync(join(wtPath, 'wip.txt'), 'utf-8')).toBe('work');
   });
 
+  it('merges beside open edits in the main folder only when asked, and never over them', async () => {
+    const merge = (wt: string, payload: Record<string, unknown>) =>
+      h.app.inject({
+        method: 'POST',
+        url: `/api/cases/wtcase/worktrees/${wt}/merge`,
+        payload: { autoCommit: true, ...payload },
+      });
+    writeFileSync(join(repo, 'mine.txt'), 'one');
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-q', '-m', 'mine');
+    await create({ name: 'step' });
+    writeFileSync(join(repo, '.claude', 'worktrees', 'step', 'new.txt'), 'step');
+    writeFileSync(join(repo, 'mine.txt'), 'my open edit');
+    expect((await merge('step', {})).json().error).toContain('uncommitted changes');
+    expect((await merge('step', { allowDirty: true, cleanup: true })).statusCode).toBe(200);
+    expect(readFileSync(join(repo, 'new.txt'), 'utf-8')).toBe('step');
+    expect(readFileSync(join(repo, 'mine.txt'), 'utf-8')).toBe('my open edit');
+
+    await create({ name: 'clash' });
+    writeFileSync(join(repo, '.claude', 'worktrees', 'clash', 'mine.txt'), 'theirs');
+    expect((await merge('clash', { allowDirty: true })).json().success).toBe(false);
+    expect(readFileSync(join(repo, 'mine.txt'), 'utf-8')).toBe('my open edit');
+
+    // The user is resolving a merge of their own: it is not aborted.
+    git(repo, 'commit', '-q', '-am', 'my edit');
+    git(repo, 'checkout', '-q', '-b', 'other', 'HEAD~1');
+    writeFileSync(join(repo, 'mine.txt'), 'other side');
+    git(repo, 'commit', '-q', '-am', 'other');
+    git(repo, 'checkout', '-q', 'main');
+    expect(() => git(repo, 'merge', 'other')).toThrow();
+    writeFileSync(join(repo, 'mine.txt'), 'half resolved');
+    expect((await merge('clash', { allowDirty: true })).json().error).toContain('middle of a merge');
+    expect(readFileSync(join(repo, 'mine.txt'), 'utf-8')).toBe('half resolved');
+  });
+
   it('removes a worktree its sessions got the agent skill in (agentSkillEnabled on)', async () => {
     // The agent skill is injected into the folder a session runs in, so a worktree session gets
     // an untracked `<skills dir>/conclavehub/`, which used to make `git worktree remove` refuse forever.

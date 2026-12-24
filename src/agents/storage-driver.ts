@@ -54,7 +54,7 @@ export const localStorageDriver: StorageDriver = {
 
 let customDriver: StorageDriver | undefined;
 
-/** Plug in an S3 / Cloudflare R2 StorageDriver for Managed Cloud; unset uses LocalStorageDriver. */
+/** Plug in an S3 / Cloudflare R2 StorageDriver for Managed Cloud; unset uses LocalStorageDriver. @knipignore Not called yet: for the hosted edition. */
 export function setStorageDriver(driver?: StorageDriver): void {
   customDriver = driver;
 }

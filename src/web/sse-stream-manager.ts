@@ -57,6 +57,8 @@ export interface SseRoutingHint {
   adminOnly?: boolean;
   /** Deliver only to this exact user (+ admins). */
   username?: string;
+  /** Deliver to these people and nobody else, admins and agents included (a people DM). */
+  only?: readonly string[];
   /** Deliver only to these users (+ admins): a workspace's members for its chat events. */
   users?: readonly string[];
   /**
@@ -78,6 +80,8 @@ export class SseStreamManager {
   private sseClientsById: Map<string, FastifyReply> = new Map();
   /** Per-client identity (multi-user); absent for single-user clients → no filtering. */
   private sseClientIdentity: Map<FastifyReply, AuthUser> = new Map();
+  /** Clients that are a signed-in person's own page: the only ones an `only` hint reaches. */
+  private sseClientPerson: Map<FastifyReply, string> = new Map();
   /** SSE clients connecting from non-localhost (i.e. through tunnel) */
   private remoteSseClients: Set<FastifyReply> = new Set();
   /** Clients with backpressure — skip writes until 'drain' fires */
@@ -142,9 +146,11 @@ export class SseStreamManager {
     sessionFilter: Set<string> | null,
     isRemote: boolean,
     clientId?: string,
-    identity?: AuthUser
+    identity?: AuthUser,
+    person?: string
   ): void {
     this.sseClients.set(reply, sessionFilter);
+    if (person) this.sseClientPerson.set(reply, person);
     if (identity) this.sseClientIdentity.set(reply, identity);
     if (isRemote) {
       this.remoteSseClients.add(reply);
@@ -172,6 +178,7 @@ export class SseStreamManager {
     this.pendingSessionOrderFrames.delete(reply);
     this.pendingTabLayoutFrames.delete(reply);
     this.sseClientIdentity.delete(reply);
+    this.sseClientPerson.delete(reply);
     // Clear any clientId mappings pointing at this reply
     for (const [id, r] of this.sseClientsById) {
       if (r === reply) this.sseClientsById.delete(id);
@@ -186,6 +193,7 @@ export class SseStreamManager {
    * are withheld (fail closed).
    */
   private canDeliver(reply: FastifyReply, hint?: SseRoutingHint): boolean {
+    if (hint?.only) return hint.only.includes(this.sseClientPerson.get(reply) ?? '');
     const identity = this.sseClientIdentity.get(reply);
     if (!identity || identity.role === 'admin') return true;
     if (!hint) return true;
@@ -209,15 +217,15 @@ export class SseStreamManager {
     return true;
   }
 
-  meetingViewer(clientId: string, username: string | null): FastifyReply | undefined {
+  roomViewer(clientId: string, username: string | null): FastifyReply | undefined {
     const reply = this.sseClientsById.get(clientId);
     if (!reply) return;
     const user = this.sseClientIdentity.get(reply);
     return username === null || (user?.role === 'admin' && user.username === username) ? reply : undefined;
   }
 
-  sendMeetingActivity(reply: FastifyReply, payload: unknown): void {
-    this.sendSSEPreformatted(reply, `event: ${SseEvent.MeetingActivity}\ndata: ${JSON.stringify(payload)}\n\n`);
+  sendRoomActivity(reply: FastifyReply, payload: unknown): void {
+    this.sendSSEPreformatted(reply, `event: ${SseEvent.LiveRoomActivity}\ndata: ${JSON.stringify(payload)}\n\n`);
   }
 
   /** Send a single SSE event to a specific client. */

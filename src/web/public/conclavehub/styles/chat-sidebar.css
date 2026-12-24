@@ -1,0 +1,300 @@
+/* Channel sidebar: sections, rows and drag handles. */
+
+/* The channel sidebar keeps a thin, quiet scrollbar that stays put instead of flashing on hover. */
+
+.chat-side {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.24) transparent;
+}
+
+/* Channel sidebar: categories in small capitals, 32px rows, a 4px accent bar on the open channel. */
+
+.chat-side {
+  background: var(--side);
+  border-right: 0;
+  padding: 0 0 12px;
+  color: var(--side-text);
+}
+
+.side-head {
+  height: 55px;
+  border-bottom: 0;
+  margin-bottom: 0;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 16px;
+}
+
+.side-ws {
+  justify-content: flex-start;
+  gap: 4px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 2px 6px;
+  margin-left: -6px;
+  border-radius: 4px;
+  color: var(--ui-white);
+  text-decoration: none;
+}
+
+.side-ws:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ui-white);
+}
+
+.side-ws strong {
+  font-family: var(--ui-font-display);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.side-ws-caret {
+  font-size: 13px;
+  line-height: 1;
+  margin-top: -4px;
+}
+
+.side-sec {
+  margin-bottom: 12px;
+}
+
+.side-sec-head {
+  display: flex;
+  align-items: center;
+  height: 32px;
+  padding-right: 12px;
+}
+
+.chat-side .side-label {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.side-caret {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  height: 32px;
+  padding: 0 0 0 10px;
+  border: 0;
+  background: none;
+  color: var(--side-text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  cursor: pointer;
+  text-align: left;
+}
+
+.side-caret:hover {
+  color: var(--ui-white);
+}
+
+.chev {
+  display: inline-block;
+  width: 16px;
+  font-size: 14px;
+  line-height: 1;
+  margin-top: -5px;
+  transition: transform 0.15s;
+}
+
+.chev.shut {
+  transform: rotate(-90deg);
+}
+
+.side-new {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--side-text);
+  cursor: pointer;
+  font-size: 18px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.side-new:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ui-white);
+}
+
+.side-sec-head:hover .side-new,
+.side-new:focus-visible {
+  opacity: 1;
+}
+
+.chat-side .side-list a,
+.chat-side .side-btn {
+  position: relative;
+  min-height: 32px;
+  padding: 7px 16px 7px 19px;
+  gap: 8px;
+  border-radius: 0;
+  color: var(--side-text);
+  font-size: 14px;
+}
+
+.chat-side .side-btn {
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.chat-side .side-list a:hover,
+.chat-side .side-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ui-white);
+}
+
+.chat-side .hash {
+  color: inherit;
+}
+
+.chat-side .side-list a.on {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ui-white);
+  box-shadow: none;
+  font-weight: 400;
+}
+
+.chat-side .side-list a.on::before {
+  content: '';
+  position: absolute;
+  left: -2px;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  border-radius: 4px;
+  background: var(--brand);
+}
+
+.chat-side .side-list a.on .hash {
+  color: var(--ui-white);
+}
+
+.chat-side .side-list a.unread,
+.chat-side .side-list a:has(.count) {
+  color: var(--ui-white);
+  font-weight: 600;
+}
+
+.chat-side .count {
+  margin-left: auto;
+  min-width: 20px;
+  text-align: center;
+  background: var(--error);
+  color: var(--ui-white);
+  border-radius: 10px;
+  font-weight: 700;
+}
+
+.chat-side .side-add {
+  padding: 4px 16px 4px 20px;
+}
+
+.chat-side .side-add input {
+  background: var(--ui-surface);
+}
+
+.chat-side .meta {
+  color: var(--side-text);
+}
+
+.chat-side .status-dot {
+  border-color: var(--side);
+}
+
+/* Drag handles between the panels (Mattermost's sidebars resize too). */
+
+.resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 9px;
+  z-index: 6;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.resizer.left {
+  left: calc(var(--lhs) - 4px);
+}
+
+.resizer.right {
+  right: calc(var(--rhs) - 5px);
+}
+
+.resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 1px;
+  background: transparent;
+  transition: background 0.12s;
+}
+
+.resizer:hover::after,
+.resizer:focus-visible::after,
+.chat.resizing .resizer::after {
+  width: 2px;
+  left: 3.5px;
+  background: var(--accent);
+}
+
+.resizer:focus-visible {
+  outline: none;
+}
+
+.chat.resizing {
+  user-select: none;
+  cursor: col-resize;
+}
+
+.chat-head .meta {
+  font-size: 12px;
+  border-left-color: var(--border);
+}
+
+.chat-head .side-sub {
+  border-left: 0;
+  padding-left: 0;
+}
+
+.fav-btn {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.fav-btn:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.fav-btn.on {
+  color: var(--brand-ink);
+}
+
+.chat-thread {
+  background: var(--ui-surface);
+}

@@ -40,6 +40,7 @@ describe('recap text', () => {
       state: 'failed',
       reason: 'contrast 3.9:1',
       createdAt: 60_000,
+      result: { status: 'failed', summary: 'x', files: ['/wt/2/style.css'], evidence: [] },
     });
     const open = task({ id: 'c', state: 'running' });
     expect(endedThreadTasks([a, open], origin)).toBeNull();
@@ -51,7 +52,7 @@ describe('recap text', () => {
       '- **LENA** · Build the menu: Menu built.',
       '- **THEO** · Test it: Failed: contrast 3.9:1',
       '',
-      'Files: `index.html`, `style.css`',
+      'Files: `style.css`, `index.html`',
     ]);
   });
 

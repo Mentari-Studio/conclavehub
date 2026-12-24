@@ -310,7 +310,7 @@ class Api(private val prefs: SharedPreferences) {
 
     /**
      * Live events. `sessions=` names a session that does not exist, so the server sends no terminal
-     * output at all (the high-volume part); chat, meeting and task events still arrive.
+     * output at all (the high-volume part); chat, Live Room and task events still arrive.
      */
     fun openEvents(listener: SseListener): EventStream =
         EventStream(http, authed(Request.Builder().url("$baseUrl/api/events?sessions=none&clientId=$clientId")).build(), listener)
@@ -318,10 +318,10 @@ class Api(private val prefs: SharedPreferences) {
     fun openTerminal(id: String, listener: WebSocketListener): WebSocket =
         http.newWebSocket(authed(Request.Builder().url("$baseUrl/ws/sessions/$id/terminal?cid=$clientId")).build(), listener)
 
-    internal fun openCameraStream(path: String, listener: WebSocketListener): WebSocket =
+    internal fun openPreviewStream(path: String, listener: WebSocketListener): WebSocket =
         http.newWebSocket(authed(Request.Builder().url("$baseUrl/$path")).build(), listener)
 
-    internal suspend fun meetingActivity(id: String, open: Boolean): String =
+    internal suspend fun roomActivity(id: String, open: Boolean): String =
         post("api/meetings/${enc(id)}/activity", json("clientId" to clientId, "open" to open))
 
     private fun dataOf(body: String): String {

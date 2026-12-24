@@ -280,7 +280,7 @@ describe('DeepSeek status bridge', () => {
     // which reader understands this CLI's on-disk history is exactly the kind of fact the
     // CLI registry owns. What this test guards is unchanged and is the part that matters:
     // the two LOCATION exclusions beside it.
-    const routes = readFileSync(join(process.cwd(), 'src/web/routes/session-routes.ts'), 'utf-8');
+    const routes = readFileSync(join(process.cwd(), 'src/web/routes/sessions/last-response-routes.ts'), 'utf-8');
     expect(routes).toMatch(/capabilities\.transcript === 'deepseek-zstd' && !session\.docker && !session\.remote/);
   });
 
@@ -358,7 +358,7 @@ describe('DeepSeek profile install is bounded for real', () => {
     // inherited stdio pipes open, `close` never fires, and the held-open request
     // leaks forever. Same failure and same fix as runGit() in git-clone.ts.
     // Static, because reproducing it needs a real package manager that hangs.
-    const src = readFileSync(join(process.cwd(), 'src/web/routes/system-routes.ts'), 'utf-8');
+    const src = readFileSync(join(process.cwd(), 'src/web/routes/system/cli-status-routes.ts'), 'utf-8');
     const handler = src.slice(src.indexOf("app.post('/api/deepseek/install-profile'"));
     const body = handler.slice(0, handler.indexOf('app.post(', 1) + 1 || handler.length);
     expect(body).toContain('detached: true');

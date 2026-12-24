@@ -5,7 +5,7 @@
  * budget/cheap models can fix errors deterministically.
  */
 import { execFile, spawn } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { readMemory } from './memory-store.js';
@@ -142,6 +142,21 @@ export async function detectTestCommand(caseName?: string): Promise<string | und
   }
 }
 
+/** Nothing built yet: only what ConclaveHub puts in a new project folder (dotfiles, CLAUDE.md, an empty src). */
+export async function isNewProject(caseName: string | undefined): Promise<boolean> {
+  if (!caseName) return false;
+  try {
+    const dir = await resolveCasePath(caseName);
+    for (const e of await readdir(dir, { withFileTypes: true })) {
+      if (e.name.startsWith('.') || /^(CLAUDE|AGENTS|README)\.md$/i.test(e.name)) continue;
+      if (!e.isDirectory() || (await readdir(join(dir, e.name))).length) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const TOOL_FILES = /^\.(opencode|claude|agents|codex|gemini)\//;
 /** Test files, and the files that decide which tests run. */
 const TEST_FILES =
@@ -166,6 +181,35 @@ export async function changedInWorktree(task: Task): Promise<string[] | null> {
     return [...new Set(lists.flat())].filter((f) => !TOOL_FILES.test(f));
   } catch {
     return null;
+  }
+}
+
+/**
+ * A step tried again keeps its worktree: what was merged since (a fix in another step) comes in first, else it runs
+ * against the old code. False = git could not combine them; the worktree is left as the worker had it.
+ */
+export async function updateWorktree(worktreePath: string, casePath: string): Promise<boolean> {
+  if (!gitSpawnAllowed()) return false;
+  const git = async (cwd: string, ...args: string[]) =>
+    (
+      await execFileAsync(
+        'git',
+        ['-c', 'user.name=ConclaveHub', '-c', 'user.email=conclavehub@local', '-c', 'commit.gpgsign=false', ...args],
+        { cwd, timeout: 15_000 }
+      )
+    ).stdout.trim();
+  try {
+    const main = await git(casePath, 'rev-parse', 'HEAD');
+    if ((await git(worktreePath, 'merge-base', 'HEAD', main)) === main) return true;
+    if (await git(worktreePath, 'status', '--porcelain')) {
+      await git(worktreePath, 'add', '-A');
+      await git(worktreePath, 'commit', '--no-verify', '-m', 'Work so far');
+    }
+    await git(worktreePath, 'merge', '--no-edit', '--no-verify', main);
+    return true;
+  } catch {
+    await git(worktreePath, 'merge', '--abort').catch(() => undefined);
+    return false;
   }
 }
 

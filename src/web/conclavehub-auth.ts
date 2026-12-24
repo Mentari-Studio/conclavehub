@@ -39,6 +39,20 @@ export function isInternalToken(value: unknown): boolean {
   return typeof value === 'string' && safeEqual(value, internalToken);
 }
 
+/**
+ * The signed-in person behind a request, for what only a person may read (people DMs): undefined for an agent's
+ * pane (it signs in as its session's owner), this process's own calls and a caller without an account.
+ */
+export function personOf(req: {
+  authUser?: { username: string };
+  headers: Record<string, unknown>;
+}): string | undefined {
+  const byMachine = [INTERNAL_HEADER, AGENT_TOKEN_HEADER, 'x-conclavehub-parent-session'].some(
+    (h) => req.headers[h] !== undefined
+  );
+  return byMachine ? undefined : req.authUser?.username;
+}
+
 let key: Buffer | undefined;
 function instanceKey(): Buffer {
   if (key) return key;

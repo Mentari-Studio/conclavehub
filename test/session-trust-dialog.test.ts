@@ -404,6 +404,17 @@ describe('Session idle detection while the trust dialog is up', () => {
   });
 });
 
+describe('trust dialog of a git folder ("repository")', () => {
+  const frame = (yes: boolean) =>
+    ` Trust this repository?\n /home/x/shop\n Files here can run code without asking. Learn more\n` +
+    ` ${yes ? ' ' : '❯'} No, exit\n ${yes ? '❯' : ' '} Yes, I trust this repository\n enter to confirm · esc to cancel`;
+  it('is recognised and steered onto yes', () => {
+    expect(isTrustDialogScreen(frame(false))).toBe(true);
+    expect(trustDialogNextKey(frame(false))).toBe(TRUST_KEY_DOWN);
+    expect(trustDialogNextKey(frame(true))).toBe(TRUST_KEY_CONFIRM);
+  });
+});
+
 describe('GitHub Copilot trust dialog (1.0.117 layout)', () => {
   const frame = (cursor: 1 | 2 | 3) =>
     [

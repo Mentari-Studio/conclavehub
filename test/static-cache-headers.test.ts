@@ -86,11 +86,11 @@ describe('static asset Cache-Control headers', () => {
   });
 
   it('makes the workspace UI revalidate, since its imports cannot carry ?v=', async () => {
-    // conclavehub/app.js imports chat.js and ui/tokens.css @imports Open Props under stable names,
+    // conclavehub/app.js imports chat/chat-page.js and ui/tokens.css @imports Open Props under stable names,
     // so pinning any of them for a year kept browsers on the last release's chat UI.
     for (const file of [
-      'conclavehub/chat.js',
-      'conclavehub/style.css',
+      'conclavehub/chat/chat-page.js',
+      'conclavehub/styles/index.css',
       'ui/tokens.css',
       'ui/vendor/open-props/easings.min.css',
     ]) {

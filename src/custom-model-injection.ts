@@ -224,11 +224,19 @@ function renderConfigContent(
       // inside it itself, so `opencodeModelLimit` passes the real total through and only
       // `output` gets the capped reservation.
       const limit = opencodeModelLimit(contextLength);
+      // Google's OpenAI-compatible address refuses the turn after a tool call (`thought_signature` gets lost), so
+      // Gemini goes through OpenCode's own Google connector.
+      const google =
+        URL.canParse(endpoint.baseUrl) && new URL(endpoint.baseUrl).hostname === 'generativelanguage.googleapis.com';
       return JSON.stringify({
         $schema: 'https://opencode.ai/config.json',
         provider: {
           custom: {
-            options: { baseURL: withV1Suffix(endpoint.baseUrl), apiKey },
+            ...(google ? { npm: '@ai-sdk/google' } : {}),
+            options: {
+              baseURL: google ? 'https://generativelanguage.googleapis.com/v1beta' : withV1Suffix(endpoint.baseUrl),
+              apiKey,
+            },
             models: { [modelId]: limit ? { limit } : {} },
           },
         },

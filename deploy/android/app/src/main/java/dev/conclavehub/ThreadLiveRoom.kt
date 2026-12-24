@@ -476,7 +476,7 @@ internal fun ThreadLiveRoom(
     }
     val stateByAgent = remember(summary.agents) { summary.agents.associateBy(ThreadAgentState::id) }
     var chatSessions by remember(origin.key) { mutableStateOf<Map<String, SessionInfo>>(emptyMap()) }
-    var feed by remember(origin.key) { mutableStateOf(MeetingActivityFeed()) }
+    var feed by remember(origin.key) { mutableStateOf(RoomActivityFeed()) }
     var target by remember(origin.key) { mutableStateOf("") }
     var watching by remember(origin.key) { mutableStateOf<Set<String>>(emptySet()) }
     var look by remember { mutableStateOf(api.deviceText("liveRoomLook")?.takeIf { it in setOf("work", "fun") } ?: "work") }
@@ -499,14 +499,14 @@ internal fun ThreadLiveRoom(
         try {
             while (true) {
                 val previous = feed
-                val result = apiAttempt(nav, {}) { api.meetingActivity(mid, true) }
+                val result = apiAttempt(nav, {}) { api.roomActivity(mid, true) }
                 if (result != null && result != "null" && previous === feed) {
-                    feed = MeetingActivityFeed().merge(JSONObject(result))
+                    feed = RoomActivityFeed().merge(JSONObject(result))
                 }
                 delay(15_000)
             }
         } finally {
-            withContext(NonCancellable) { runCatching { api.meetingActivity(mid, false) } }
+            withContext(NonCancellable) { runCatching { api.roomActivity(mid, false) } }
         }
     }
     LaunchedEffect(origin.workspace, participants) {
@@ -527,11 +527,7 @@ internal fun ThreadLiveRoom(
     }
 
     val sessions = remember(summary.tasks, chatSessions) { computeRoomSessions(summary.tasks, chatSessions) }
-    val syntheticMeeting = remember(mid, origin, participants) {
-        Meeting(mid, origin.workspace, origin.channel, "Live Room", "free", participants, null, "running", 1, 1,
-            emptyList(), emptyList(), "", emptyList(), null)
-    }
-    val stage = meetingStageView(syntheticMeeting, feed, sessions, stagePin, null, foreground = true)
+    val stage = roomStageView(participants, feed, sessions, stagePin)
     val activeTarget = target.takeIf { it in participants }
         ?: stage?.agent?.takeIf { it in participants }
         ?: summary.agents.firstOrNull { it.state == "working" }?.id?.takeIf { it in participants }
@@ -653,9 +649,9 @@ internal fun ThreadLiveRoom(
             }
             if (stage != null) {
                 val stageSession = stage.agent?.let(sessions::get)?.takeIf { it.id.isNotEmpty() }
-                MeetingStage(api, nav, stage, stageSession, feed.tasks, ::name,
+                RoomStageView(api, nav, stage, stageSession, feed.tasks, ::name,
                     Modifier.fillMaxWidth().height(210.dp).padding(horizontal = 12.dp),
-                    foreground = true, pinned = stagePin != null, pin = { stagePin = it }, stop = { stagePin = null })
+                    pinned = stagePin != null, pin = { stagePin = it }, stop = { stagePin = null })
             }
         }
 
@@ -722,8 +718,8 @@ private fun LiveAgentCell(
                 }
             }
         } else {
-            MeetingStage(api, nav, cell, session, tasks, name, Modifier.weight(1f).fillMaxWidth(),
-                foreground = true, pinned = false, pin = {}, stop = {})
+            RoomStageView(api, nav, cell, session, tasks, name, Modifier.weight(1f).fillMaxWidth(),
+                pinned = false, pin = {}, stop = {})
         }
     }
 }

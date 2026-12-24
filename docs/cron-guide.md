@@ -85,7 +85,7 @@ prompt. It does **not** reimplement any tmux/PTY logic.
 
 ## 3. The job form — every field
 
-These map 1:1 to `CronJobSchema` (`src/web/schemas.ts`) and the `CronJob` type
+These map 1:1 to `CronJobSchema` (`src/web/schemas/automation.ts`) and the `CronJob` type
 (`src/types/cron.ts`).
 
 | Field                      | Required    | Values / limits                                          | Notes                                                                                                                                                                                      |
@@ -109,7 +109,7 @@ These map 1:1 to `CronJobSchema` (`src/web/schemas.ts`) and the `CronJob` type
 | `concurrencyPolicy`        | ✅          | `warn_only` \| `skip_if_same_agent_running`              | Applies to **automatic** runs only. See §7.                                                                                                                                                |
 | `autoClosePreviousSession` | —           | boolean (default **true**)                               | Recurring schedules only (ignored for `once`): when the next run fires, the still-open session created by this job's **previous** run is closed first via the normal cleanup path. See §8. |
 
-**Cross-field validation** (`refineCronJob` in `schemas.ts`): the conditional
+**Cross-field validation** (`refineCronJob` in `schemas/automation.ts`): the conditional
 fields above are enforced by a Zod `superRefine` on create. A missing dependent
 field (e.g. `scheduleType: "once"` with no `runAt`) is rejected with
 `INVALID_INPUT` and a field-specific message.

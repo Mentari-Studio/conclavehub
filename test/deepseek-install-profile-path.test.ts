@@ -70,7 +70,7 @@ describe('DeepSeek install', () => {
   });
 
   it("puts dsh's own directory first on the profile install's PATH", () => {
-    const src = readFileSync(resolve(root, 'src/web/routes/system-routes.ts'), 'utf8');
+    const src = readFileSync(resolve(root, 'src/web/routes/system/cli-status-routes.ts'), 'utf8');
     expect(src).toMatch(/env: \{ \.\.\.process\.env, PATH: \[dir, process\.env\.PATH\]/);
   });
 });

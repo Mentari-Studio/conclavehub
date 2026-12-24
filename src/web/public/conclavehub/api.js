@@ -8,15 +8,7 @@ export function basic(username, password) {
   return 'Basic ' + btoa(String.fromCharCode(...bytes));
 }
 
-// Dev layout lab (meeting-lab.html): `?lab=<participants>` answers the fixture meeting's paths locally.
-const labCount = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('lab') : null;
-const lab = labCount ? import('./meeting-lab-data.js') : null;
-
 export async function api(path, { method = 'GET', body, headers = {} } = {}) {
-  if (lab) {
-    const answer = await (await lab).labResponse(path, method, Number(labCount));
-    if (answer) return answer;
-  }
   let res;
   try {
     res = await fetch(path.replace(/^\//, ''), {

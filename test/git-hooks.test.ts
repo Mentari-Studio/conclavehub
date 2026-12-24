@@ -444,6 +444,7 @@ describe('the installed hook on a real push (temp repos)', () => {
       'tsconfig.json',
       '.prettierignore',
       '.editorconfig',
+      '.github/workflows',
     ]);
   });
 

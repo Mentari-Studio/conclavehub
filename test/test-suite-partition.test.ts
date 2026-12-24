@@ -17,7 +17,7 @@
 import { readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { BROWSER_TEST_GLOBS, MOBILE_TEST_GLOBS, NON_CI_TEST_GLOBS, PERF_TEST_GLOBS } from '../config/test-suites';
+import { BROWSER_TEST_GLOBS, NON_CI_TEST_GLOBS, PERF_TEST_GLOBS } from '../config/test-suites';
 
 const ROOT = resolve(import.meta.dirname, '..');
 
@@ -53,7 +53,6 @@ describe('test suite partition', () => {
   it('routes every test file to exactly one runner', () => {
     const runners = {
       'test:browser': BROWSER_TEST_GLOBS,
-      'test:mobile': MOBILE_TEST_GLOBS,
       'test:perf': PERF_TEST_GLOBS,
     };
 
@@ -74,12 +73,10 @@ describe('test suite partition', () => {
     expect(orphaned, 'excluded from `npm test` but no runner picks it up — this file is tested by NOTHING').toEqual([]);
   });
 
-  it('keeps NON_CI_TEST_GLOBS the union of the three excluded suites', () => {
-    // The gate excludes NON_CI_TEST_GLOBS; the runners include the three arrays.
+  it('keeps NON_CI_TEST_GLOBS the union of the two excluded suites', () => {
+    // The gate excludes NON_CI_TEST_GLOBS; the runners include the two arrays.
     // If the union drifts, the gate skips something no runner covers.
-    expect([...NON_CI_TEST_GLOBS].sort()).toEqual(
-      [...MOBILE_TEST_GLOBS, ...PERF_TEST_GLOBS, ...BROWSER_TEST_GLOBS].sort()
-    );
+    expect([...NON_CI_TEST_GLOBS].sort()).toEqual([...PERF_TEST_GLOBS, ...BROWSER_TEST_GLOBS].sort());
   });
 
   it('names only globs the matcher above can actually read', () => {

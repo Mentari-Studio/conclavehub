@@ -142,6 +142,29 @@ export function resolveCustomModelContextLength(host: CustomModelHost, modelId: 
   return host.modelContextLengths?.[modelId] ?? host.defaultContextLength;
 }
 
+/** Clouds without the Anthropic Messages API (`POST /v1/messages` answers 404, checked 2026-12-23). */
+const OPENAI_FORMAT_ONLY = ['generativelanguage.googleapis.com', 'integrate.api.nvidia.com', 'api.groq.com'];
+
+/** Free models always run in OpenCode (owner's decision 2026-12-23): it works with every free cloud, Claude Code does not. */
+export const FREE_MODEL_CLI = 'opencode';
+
+/** The one CLI this endpoint runs in, or undefined when the user may choose. */
+export function requiredCli(host: Pick<CustomModelHost, 'baseUrl' | 'freeModelsOnly'>): string | undefined {
+  const openAiOnly = URL.canParse(host.baseUrl) && OPENAI_FORMAT_ONLY.includes(new URL(host.baseUrl).hostname);
+  return host.freeModelsOnly || openAiOnly ? FREE_MODEL_CLI : undefined;
+}
+
+/** The choice with the CLI its endpoint needs, when that CLI is installed. */
+export function withWorkingCli<T extends { cli: string; endpoint?: string }>(
+  choice: T,
+  hosts: CustomModelHost[],
+  installed: (cli: string) => boolean
+): T {
+  const host = choice.endpoint ? hosts.find((h) => h.id === choice.endpoint) : undefined;
+  const cli = host && requiredCli(host);
+  return cli && cli !== choice.cli && installed(cli) ? { ...choice, cli } : choice;
+}
+
 export function customModelHostsPath(configDir: string): string {
   return join(configDir, CUSTOM_MODEL_HOSTS_FILE);
 }

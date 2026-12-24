@@ -43,7 +43,7 @@ import {
   REACTIONS as PAGE_REACTIONS,
   hasBroadMention as pageHasBroad,
   mentionsMe,
-} from '../src/web/public/conclavehub/chat-text.js';
+} from '../src/web/public/conclavehub/chat/chat-text.js';
 import { resetConclaveHubDbForTests } from '../src/agents/conclavehub-db.js';
 import {
   markChannelRead,

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { createLocalAgreementState, stepLocalAgreement } from '../src/web/public/conclavehub/voice-stt-merge.js';
+import { createLocalAgreementState, stepLocalAgreement } from '../src/web/public/conclavehub/voice/stt-merge.js';
 
 describe('LocalAgreement-2 streaming STT stabilizer', () => {
   it('keeps context open across punctuation and confirms agreed prefixes until final flush', () => {

@@ -27,7 +27,14 @@
  * @module web/server
  */
 
-import { channelAudience, workspaceAudience } from '../agents/chat-access.js';
+import {
+  channelAudience,
+  isPeopleDm,
+  peopleDmSpace,
+  workspaceAudience,
+  workspaceOfSpace,
+} from '../agents/chat-access.js';
+import { personOf } from './conclavehub-auth.js';
 import { createConclaveHubRuntime, internalAuthHeaders } from './delegation-deps.js';
 import { createMemberClient } from '../agents/member-client.js';
 import Fastify, { FastifyInstance, FastifyReply } from 'fastify';
@@ -63,10 +70,6 @@ import { closeAllBrowserSessions } from '../agents/browser-runner.js';
 import { runTaskEventPlugins } from '../agents/plugin-runtime.js';
 import { startPaBriefScheduler, stopPaBriefScheduler } from '../cron/pa-brief-scheduler.js';
 import { answerDecision, listDecisions } from '../agents/decision-gate.js';
-import { registerMessagingRoutes } from './routes/messaging-routes.js';
-import { registerMcpHttpRoutes } from './routes/mcp-http-routes.js';
-import { registerBrowserRoutes } from './routes/browser-routes.js';
-import { registerWorkspaceEditorRoutes } from './routes/workspace-editor-routes.js';
 import { registerWorkspacePreviewRoutes } from './routes/workspace-preview-routes.js';
 import { isExternalCliTranscriptMode } from './response-viewer-transcript.js';
 import { stopHostSensors } from '../host-sensors.js';
@@ -245,7 +248,7 @@ import {
   isLostWebviewRootFrame,
   sendLostWebviewFramePage,
   AUTH_COOKIE_NAME,
-  meetingCameraAuthorization,
+  characterPreviewAuthorization,
 } from './middleware/auth.js';
 import { registerPayloadCrypto } from './middleware/payload-crypto.js';
 import { isMultiUserMode } from '../config/multiuser.js';
@@ -330,6 +333,14 @@ import {
   registerCliRegistryRoutes,
   registerLocalModelRoutes,
   registerAndroidOtaRoutes,
+  registerChatRoutes,
+  registerMcpHttpRoutes,
+  registerBrowserRoutes,
+  registerWorkspaceEditorRoutes,
+  registerCharacterPreviewRoutes,
+  registerLiveRoomRoutes,
+  registerMessagingRoutes,
+  registerSupportRoutes,
 } from './routes/index.js';
 import { escapedWebviewAssetPath, isLostWebviewFrameNavigation } from './webview-proxy.js';
 import { CronService } from '../cron/cron-service.js';
@@ -397,7 +408,6 @@ import { stripAnsi as stripAnsiText } from '../utils/index.js';
 import { startCuratorScheduler, stopCuratorScheduler } from '../agents/learning.js';
 import { createChatService, type ChatService } from './chat-service.js';
 import { readDaemonConfig, recordDaemonRun } from '../agents/daemon-settings.js';
-import { registerChatRoutes } from './routes/chat-routes.js';
 import { answerApprovalItem } from './routes/approval-routes.js';
 import { readingsFromPlanUsage } from '../agents/usage-monitor.js';
 import { listTasks as listAgentTasks, taskForWorker, type TaskOrigin } from '../agents/task-store.js';
@@ -405,23 +415,18 @@ import { repositoryOfCase } from '../agents/final-gate.js';
 import { delegate, nudgeIdleWorker, tick as tickDelegation } from '../agents/delegation.js';
 import { threadTokens, THREAD_TOKEN_LIMIT } from '../agents/thread-tokens.js';
 import { createThreadTokenTracker } from './thread-token-tracker.js';
-import { canWatchLiveRoom, loadLiveRoom, liveWorker, parseLiveRoomId } from './live-room.js';
-import { createMeetingActivity } from './meeting-activity.js';
-import { isActivityFormat, resolveActivitySource } from './meeting-activity-readers.js';
-import { getMeeting } from '../agents/meeting-store.js';
+import { canWatchLiveRoom, loadLiveRoom, parseLiveRoomId } from './live-room.js';
+import { createLiveRoomActivity } from './live-room-activity.js';
+import { isActivityFormat, resolveActivitySource } from './live-room-activity-readers.js';
 import { getWorkspace, listWorkspaces, workspaceForCase } from '../agents/workspace-store.js';
-import { sweepOrphanChatFiles } from '../agents/chat-files.js';
+import { peopleDmFiles, sweepOrphanChatFiles } from '../agents/chat-files.js';
 import { resolveCasePath } from './routes/case-routes.js';
-import { createMeetingService } from './meeting-service.js';
-import { refreshCliMcpAllow } from '../agents/cli-mcp.js';
+import { refreshCliMcpAllow, repairCliMcp } from '../agents/cli-mcp.js';
 import { enabledCliIds } from '../config/cli-registry/index.js';
-import { registerMeetingRoutes } from './routes/meeting-routes.js';
-import { limitCameraControlPayload, registerMeetingCameraRoutes } from './routes/meeting-camera-routes.js';
-import { createMeetingCameras } from './meeting-cameras.js';
-import { launchMeetingCameras } from './meeting-camera-renderer.js';
-import { getCharacter } from '../agents/character-store.js';
+import { limitPreviewControlPayload } from './routes/character-preview-routes.js';
+import { createCharacterPreview } from './character-preview.js';
+import { launchCharacterPreview } from './character-preview-renderer.js';
 import { getAgent } from '../agents/agent-store.js';
-import { registerSupportRoutes } from './routes/support-routes.js';
 import { createSupportService, findRepoRoot, spawnRestartHelper } from '../agents/support.js';
 import { deliverSnapshotIfNeeded } from '../agents/agent-launch.js';
 import { appendMessage } from '../agents/chat-store.js';
@@ -1320,7 +1325,7 @@ export class WebServer extends EventEmitter {
     installEmptyApiPostParser(this.app);
 
     // WebSocket support (terminal I/O — low-latency bidirectional channel)
-    await this.app.register(fastifyWebsocket, { options: { verifyClient: limitCameraControlPayload(this.app) } });
+    await this.app.register(fastifyWebsocket, { options: { verifyClient: limitPreviewControlPayload(this.app) } });
 
     // Multipart parsing (used by paste-image). Replaces a hand-rolled
     // boundary scanner that had several edge-case bugs: literal boundary
@@ -1577,7 +1582,7 @@ export class WebServer extends EventEmitter {
         }
         // The workspace UI (conclavehub/, ui/) is native ES modules and CSS `@import`s under stable
         // names: only its HTML shell could carry `?v=`, never the files those import, so an
-        // `immutable` copy of chat.js or style.css outlived every release. Revalidate instead
+        // `immutable` copy of a module or stylesheet outlived every release. Revalidate instead
         // (the ETag makes an unchanged file a 304).
         const rel = relative(join(__dirname, 'public'), filePath).split(sep);
         if (rel[0] === 'conclavehub' || rel[0] === 'ui') {
@@ -1642,7 +1647,7 @@ export class WebServer extends EventEmitter {
       // Track tunnel clients — cloudflared proxies locally so req.ip is always
       // 127.0.0.1; detect tunnel traffic via Cf-Connecting-Ip header instead.
       const isRemote = !!req.headers['cf-connecting-ip'];
-      this.sse.addClient(reply, sessionFilter, isRemote, clientId, req.authUser);
+      this.sse.addClient(reply, sessionFilter, isRemote, clientId, req.authUser, personOf(req));
 
       // Send initial state
       // Use light state for SSE init to avoid sending 2MB+ terminal buffers
@@ -2024,6 +2029,8 @@ export class WebServer extends EventEmitter {
         },
         working: (id) => !!this.sessions.get(id)?.isWorking,
         limitHit: rt.deps.limitHit,
+        whySilent: rt.deps.whySilent,
+        checkTeam: rt.checkTeam,
         sessionMeta: (id) => this.sessions.get(id)?.launchChoice,
         bench: rt.deps.bench,
         stopSession: rt.deps.stopSession,
@@ -2033,8 +2040,10 @@ export class WebServer extends EventEmitter {
             throw new Error('the project folder is not a git repository');
           return (await delegate({ ...step, caseName: ws.caseName }, rt.deps)).task.id;
         },
-        broadcast: (ws, message) => this.broadcast(SseEvent.ChatMessage, { workspace: ws.id, message }),
-        broadcastTyping: (event) => this.broadcast(SseEvent.ChatTyping, event),
+        broadcast: (ws, message) =>
+          this.broadcast(SseEvent.ChatMessage, { workspace: workspaceOfSpace(ws.id), message }),
+        broadcastTyping: (event) =>
+          this.broadcast(SseEvent.ChatTyping, { ...event, workspace: workspaceOfSpace(event.workspace) }),
         online: (username) => this.sse.isUserConnected(username),
         approvalStillPending: (id) => Boolean(approvalInbox.getById(id)),
       });
@@ -2052,7 +2061,8 @@ export class WebServer extends EventEmitter {
           const ws = (await listWorkspaces()).find((w) => w.id === workspaceId);
           if (ws) await chat.deliver(ws, leadAgentId, prompt);
         },
-        () => chat.checkLimitFallbacks()
+        () => chat.checkLimitFallbacks(),
+        rt.checkChoice
       );
       registerTraceRoutes(this.app, {
         screen: (sessionId) => {
@@ -2109,6 +2119,7 @@ export class WebServer extends EventEmitter {
         const sweepOrphans = async () => {
           const all = await listWorkspaces().catch(() => []);
           for (const ws of all) {
+            await sweepOrphanChatFiles(peopleDmFiles(), peopleDmSpace(ws.id)).catch(() => {});
             if (ws.host && ws.host !== 'local') continue;
             const folder = await resolveCasePath(ws.caseName).catch(() => '');
             if (folder) await sweepOrphanChatFiles(folder, ws.id).catch(() => {});
@@ -2135,60 +2146,44 @@ export class WebServer extends EventEmitter {
           );
         }
       }
-      void refreshCliMcpAllow(enabledCliIds())
+      void repairCliMcp(enabledCliIds())
+        .then((fixed) => fixed.length && console.log(`[agents] repaired the ConclaveHub tools of: ${fixed.join(', ')}`))
+        .catch((e) => console.warn('[agents] tools repair:', e instanceof Error ? e.message : e))
+        .then(() => refreshCliMcpAllow(enabledCliIds()))
         .then(
           (fixed) =>
             fixed.length && console.log(`[agents] added new agent tools to the allow list of: ${fixed.join(', ')}`)
         )
         .catch((e) => console.warn('[agents] allow-list refresh:', e instanceof Error ? e.message : e));
-      const meetings = createMeetingService({
-        deliver: (ws, agentId, prompt) => chat.deliver(ws, agentId, prompt),
-        broadcast: (meeting, change) => {
-          cameras.meetingChanged(meeting);
-          this.broadcast(SseEvent.ConclaveHubing, { meeting, change });
-        },
-        post: async (ws, channel, text) => {
-          const message = await appendMessage(ws, {
-            channel,
-            author: { kind: 'system', id: 'conclavehub', name: 'ConclaveHub' },
-            text: text.slice(0, 8000),
-          });
-          this.broadcast(SseEvent.ChatMessage, { workspace: ws.id, message });
-        },
-      });
-      void meetings.recover().catch((e) => console.warn('[meetings] recover:', e));
-      const meetingViewer = (viewer: { clientId: string; username: string | null }) => {
+      const roomViewer = (viewer: { clientId: string; username: string | null }) => {
         if (isMultiUserMode() !== (viewer.username !== null)) return;
-        return this.sse.meetingViewer(viewer.clientId, viewer.username);
+        return this.sse.roomViewer(viewer.clientId, viewer.username);
       };
-      const activity = createMeetingActivity({
-        meeting: async (mid) => {
+      const activity = createLiveRoomActivity({
+        room: async (mid) => {
           const scope = parseLiveRoomId(mid);
-          if (!scope) return getMeeting(mid);
-          const discussion = scope.thread ? chat.discussion({ ...scope, thread: scope.thread }) : undefined;
+          const discussion = scope?.thread ? chat.discussion({ ...scope, thread: scope.thread }) : undefined;
           return loadLiveRoom(mid, await listAgentTasks(), discussion);
         },
         workspace: getWorkspace,
         tasks: listAgentTasks,
-        connected: (viewer) => !!meetingViewer(viewer),
-        authorize: async ({ username }, meeting) => {
+        connected: (viewer) => !!roomViewer(viewer),
+        authorize: async ({ username }, room) => {
           if (username === null) return !isMultiUserMode();
-          const user = await findUser(username).catch(() => undefined);
-          const room = parseLiveRoomId(meeting.id);
-          if (room) return canWatchLiveRoom(user, room);
-          return user?.role === 'admin' && !user.disabled && !user.mustChangePassword;
+          const scope = parseLiveRoomId(room.id);
+          return !!scope && canWatchLiveRoom(await findUser(username).catch(() => undefined), scope);
         },
         send: (viewer, payload) => {
-          const reply = meetingViewer(viewer);
-          if (reply) this.sse.sendMeetingActivity(reply, payload);
+          const reply = roomViewer(viewer);
+          if (reply) this.sse.sendRoomActivity(reply, payload);
         },
-        session: (ws, agent, meeting) => {
-          const scope = parseLiveRoomId(meeting.id);
-          const id = liveWorker(meeting, agent) ?? (scope && !scope.thread ? undefined : chat.sessionOf(ws.id, agent));
+        session: (ws, agent, room) => {
+          // A channel's room shows only the sessions doing its tasks; a thread's room also the agent's chat session.
+          const chatSession = parseLiveRoomId(room.id)?.thread ? chat.sessionOf(ws.id, agent) : undefined;
+          const id = room.workers[agent] ?? chatSession;
           const s = id && this.sessions.get(id);
           if (!s || s.remote || s.docker || s.adopt || s.paneExit) return;
           const source = transcript(s);
-          if (!source && !scope) return;
           const { env, conversation } = source ?? {};
           const plan =
             !s.customModel &&
@@ -2202,7 +2197,7 @@ export class WebServer extends EventEmitter {
             id: s.id,
             identity: s.id + ':' + (conversation ?? ''),
             busy: s.isWorking,
-            harness: scope ? s.mode : undefined,
+            harness: s.mode,
             model: s.displayModel?.model,
             context: s.contextUsedPercent,
             planRemaining: plan ? plan.remainingPct : undefined,
@@ -2212,44 +2207,12 @@ export class WebServer extends EventEmitter {
           };
         },
       });
-      const cameras = createMeetingCameras({
-        launch: launchMeetingCameras(join(__dirname, 'public')),
-        meeting: getMeeting,
-        workspace: getWorkspace,
-        session: chat.sessionState,
-        approval: () =>
-          new Set(
-            approvalInbox
-              .listPending()
-              .filter((a) => a.kind !== 'idle')
-              .map((a) => a.sessionId)
-          ),
-        character: async (id, previous) => {
-          const agent = await getAgent(id);
-          if (!agent || !/^character:[a-f0-9]{64}$/.test(agent.avatar ?? '')) return null;
-          if (previous?.avatar === agent.avatar && previous) return { ...previous, name: agent.name };
-          const bundle = await getCharacter(id);
-          return bundle && agent.avatar === `character:${bundle.assets.still}`
-            ? { id, avatar: agent.avatar, name: agent.name, bundle }
-            : null;
-        },
-        activity,
-      });
-      registerMeetingCameraRoutes(this.app, {
-        cameras,
-        meeting: getMeeting,
-        workspace: getWorkspace,
+      registerCharacterPreviewRoutes(this.app, {
+        preview: createCharacterPreview({ launch: launchCharacterPreview(join(__dirname, 'public')) }),
         hostPolicy: () => this.getHostPolicy(),
-        authorize: (req, reply) => meetingCameraAuthorization(req, reply, authState),
-        basePath: this.basePath,
+        authorize: (req, reply) => characterPreviewAuthorization(req, reply, authState),
       });
-      registerMeetingRoutes(
-        this.app,
-        meetings,
-        (e) => this.broadcast(SseEvent.MeetingReaction, e),
-        activity,
-        (e) => this.broadcast(SseEvent.MeetingPresence, e)
-      );
+      registerLiveRoomRoutes(this.app, activity);
       // Support agent (BRAINSTORM W): changes ConclaveHub's own source in a worktree; live only on Apply.
       {
         const repo = findRepoRoot();
@@ -2984,9 +2947,15 @@ export class WebServer extends EventEmitter {
   private async sendTerminalShell(reply: FastifyReply, sessionId: string): Promise<FastifyReply> {
     const safeId = JSON.stringify(sessionId).replace(/</g, '\\u003c');
     const baseScript = this.basePath ? `window.__CONCLAVEHUB_BASE__=${JSON.stringify(this.basePath)};` : '';
+    const mode = this.sessions.get(sessionId)?.mode;
+    const pages = !!mode && !!getCli(mode)?.capabilities.transcriptPageKeys;
     let html = (await fs.readFile(join(__dirname, 'public', 'conclavehub', 'terminal.html'), 'utf-8'))
       .replace(/<base href="\/"\s*\/?>/, `<base href="${escapeHtmlText(this.basePath + '/')}">`)
-      .replace('</head>', () => `<script>${baseScript}window.__CONCLAVEHUB_SOLO__=${safeId};</script>\n</head>`);
+      .replace(
+        '</head>',
+        () =>
+          `<script>${baseScript}window.__CONCLAVEHUB_SOLO__=${safeId};window.__CONCLAVEHUB_PAGE_KEYS__=${pages};</script>\n</head>`
+      );
     html = this.cacheBustAssets(html);
     return reply.header('Cache-Control', 'no-cache').type('text/html; charset=utf-8').send(html);
   }
@@ -3756,7 +3725,9 @@ export class WebServer extends EventEmitter {
     }
     // Multi-user: derive an ownership routing hint so an event only reaches the
     // clients entitled to it (no-op in single-user — hint stays undefined).
-    this.sse.broadcast(event, data, isMultiUserMode() ? this.deriveSseHint(event, data) : undefined);
+    const hint = isMultiUserMode() ? this.deriveSseHint(event, data) : undefined;
+    this.sse.broadcast(event, data, hint);
+    if (hint?.only) return; // a people DM goes to no push channel, bridge or hook
     if (
       event === SseEvent.SessionIdle &&
       data !== null &&
@@ -3841,13 +3812,16 @@ export class WebServer extends EventEmitter {
         channel?: unknown;
         message?: { channel?: unknown };
       };
-      if (event === SseEvent.ChatRead && typeof d.user === 'string') return { username: d.user };
+      if (event === SseEvent.ChatRead && typeof d.user === 'string')
+        return typeof d.channel === 'string' && isPeopleDm(d.channel) ? { only: [d.user] } : { username: d.user };
       const ch =
         typeof d.message?.channel === 'string'
           ? d.message.channel
           : typeof d.channel === 'string'
             ? d.channel
             : undefined;
+      if (ch && isPeopleDm(ch))
+        return { only: typeof d.workspace === 'string' ? channelAudience(d.workspace, ch) : [] };
       // An agent DM is the admin's own conversation, never a member's.
       if (ch?.startsWith('dm-')) return { adminOnly: true };
       if (typeof d.workspace === 'string')
@@ -4421,7 +4395,23 @@ export class WebServer extends EventEmitter {
     }
   }
 
+  /** Bound beyond this machine with no password and no accounts. */
+  private isOpenToNetwork(): boolean {
+    return !isLoopbackBindHost(this.host) && !process.env.CONCLAVEHUB_PASSWORD && !isMultiUserMode();
+  }
+
   async start(): Promise<void> {
+    // Whoever reaches an open server runs commands as this user, so opening it takes a deliberate choice.
+    if (this.isOpenToNetwork() && !this.allowUnauthenticatedNetwork) {
+      throw new Error(
+        `refusing to listen on ${this.host} without a password: anyone on that network could run commands on this ` +
+          'computer. Do ONE of these:\n' +
+          '  • set CONCLAVEHUB_PASSWORD=<password>\n' +
+          '  • use --host 127.0.0.1 (the default), and `tailscale serve` to reach it from your phone\n' +
+          '  • accept the risk: --allow-unauthenticated-network\n' +
+          '  See docs/security-architecture.md.'
+      );
+    }
     if (!this.testMode) {
       startCuratorScheduler();
       startPaBriefScheduler();
@@ -4498,6 +4488,7 @@ export class WebServer extends EventEmitter {
       if (restoredMail > 0) console.log(`[AgentInbox] restored ${restoredMail} pending message(s)`);
       const restored = await this.restoreMuxSessions();
       await this.finalizeRestoredState(restored);
+      void this.chatService?.resumeWorkflows().catch((e) => console.warn('[chat] resume workflows:', e));
       void this.discordBridge
         .release()
         .then(async () => {
@@ -4603,41 +4594,13 @@ export class WebServer extends EventEmitter {
       console.log(`   Host allowlist also accepts: ${extraAllowed}`);
     }
 
-    // ConclaveHub binds loopback (127.0.0.1) by default, which is safe out of the box.
-    // If the user opts into a non-loopback bind (e.g. --host 0.0.0.0) WITHOUT a
-    // password we no longer refuse to start — that surprised people whose setups
-    // "just worked" before. Instead we start and warn loudly, pointing at the ways
-    // to secure it. --allow-unauthenticated-network just acknowledges the risk (a
-    // terser note). See docs/security-architecture.md.
-    // Multi-user mode satisfies the auth requirement without CONCLAVEHUB_PASSWORD: every person
-    // has their own credential, and before the first user the console's setup code guards it.
-    const authActive = !!process.env.CONCLAVEHUB_PASSWORD || isMultiUserMode();
-    if (!isLoopbackBindHost(this.host) && !authActive) {
-      // Painted like the CLI's copy of the same warning. chalk degrades to plain
-      // text off a TTY, so journald and web.log stay free of escape codes.
-      if (this.allowUnauthenticatedNetwork) {
-        console.warn(
-          palette.warn(
-            `\n${GLYPH.warn}  ConclaveHub is reachable WITHOUT a password on ${displayHost}:${this.port} ` +
-              '(explicitly allowed). Anyone who can reach it can control your Claude sessions.\n'
-          )
-        );
-      } else {
-        console.warn(
-          palette.err(
-            `\n${GLYPH.warn}  WARNING: ConclaveHub is bound to a non-loopback host (${this.host}) with NO password.`
-          )
-        );
-        console.warn(
-          palette.err(`   Anyone who can reach ${displayHost}:${this.port} can control your Claude sessions.`)
-        );
-        console.warn(palette.warn('   Secure it with ONE of:'));
-        console.warn(palette.warn('     • set CONCLAVEHUB_PASSWORD=<password>   (HTTP Basic auth), or'));
-        console.warn(palette.warn('     • bind loopback only: --host 127.0.0.1, then front it with an'));
-        console.warn(palette.warn('       authenticated tunnel (cloudflared) or `tailscale serve`, or'));
-        console.warn(palette.warn('     • keep this bind and accept the risk: --allow-unauthenticated-network'));
-        console.warn(palette.muted('   See docs/security-architecture.md for details.\n'));
-      }
+    if (this.isOpenToNetwork()) {
+      console.warn(
+        palette.warn(
+          `\n${GLYPH.warn}  ConclaveHub is reachable WITHOUT a password on ${displayHost}:${this.port} ` +
+            '(explicitly allowed). Anyone who can reach it can control your Claude sessions.\n'
+        )
+      );
     }
 
     // Set API URL for child processes (MCP server, spawned sessions)

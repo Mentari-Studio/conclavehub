@@ -3,7 +3,7 @@
  * `node:sqlite` (zero external dependencies, WAL mode, 0600 permissions).
  *
  * Normalized relational tables (Mattermost/Slack-style) for all hot entities:
- *   workspaces, agents, meetings, agent_sessions, tasks, messages (+ FTS5), threads,
+ *   workspaces, agents, meetings (old records, read only by Pro's host migration), agent_sessions, tasks, messages (+ FTS5), threads,
  *   channel_reads, chat_files, learned.
  * Low-volume config singletons live in `docs` (`org`, `quota`, `user-prefs`, etc.).
  */
@@ -41,11 +41,12 @@ const sqliteDriver: DbDriver = {
 };
 
 let activeDriver: DbDriver = sqliteDriver;
-/** Swap the database driver (e.g., Postgres adapter for Managed Cloud). Call before `db()` opens. */
+/** Swap the database driver (e.g., Postgres adapter for Managed Cloud). Call before `db()` opens. @knipignore Not called yet: for the hosted edition. */
 export function setDbDriver(driver?: DbDriver): void {
   closeConclaveHubDb();
   activeDriver = driver ?? sqliteDriver;
 }
+/** @knipignore Not called yet: for the hosted edition. */
 export const getDbDriver = (): DbDriver => activeDriver;
 
 let handle: Db | undefined;

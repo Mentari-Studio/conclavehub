@@ -56,10 +56,3 @@ export function resolveCloudflaredPath(): string | null {
   _cloudflaredPath = ''; // mark as searched, not found
   return null;
 }
-
-/**
- * Check if cloudflared is available on the system.
- */
-export function isCloudflaredAvailable(): boolean {
-  return resolveCloudflaredPath() !== null;
-}

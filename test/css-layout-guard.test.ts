@@ -1,15 +1,18 @@
 /**
  * @fileoverview Automated CSS layout regression guard.
- * Prevents low-level list/container resets in `style.css` or `page-layout.css` from overriding
+ * Prevents low-level list/container resets in a page's stylesheet from overriding
  * global component card padding (`.panel`, `.pg-box`, `.card`) via higher selector specificity.
  */
 
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const PUBLIC_ROOT = resolve(process.cwd(), 'src/web/public');
-const SHEETS = ['ui/components.css', 'conclavehub/page-layout.css', 'conclavehub/style.css'];
+const SHEETS = [
+  'ui/components.css',
+  ...readdirSync(join(PUBLIC_ROOT, 'conclavehub/styles')).map((name) => `conclavehub/styles/${name}`),
+];
 
 const BROAD_LIST_LI_RE =
   /(^|\s)(?:(?:ul|ol)(?:\.(?:plain|list|stack|pg-grid-\d))?|\.(?:plain|list|stack|pg-grid-\d))\s+(?:>\s*)?li(?:\s|$)/;
@@ -45,13 +48,14 @@ describe('CSS layout & card padding regression guard', () => {
   });
 
   it('keeps ul.plain zero-specificity and preserves equal-height li.panel card rules', () => {
-    const styleCss = readFileSync(join(PUBLIC_ROOT, 'conclavehub/style.css'), 'utf8');
-    const layoutCss = readFileSync(join(PUBLIC_ROOT, 'conclavehub/page-layout.css'), 'utf8');
+    const css = ['shared', 'shared-settings', 'shared-chat', 'shared-pages']
+      .map((name) => readFileSync(join(PUBLIC_ROOT, `conclavehub/styles/${name}.css`), 'utf8'))
+      .join('\n');
 
-    expect(styleCss).toMatch(/:where\(ul\.plain\)\s*\{[^}]*margin:\s*0;/);
-    expect(styleCss).toMatch(/:where\(ul\.plain li\)\s*\{/);
-    expect(layoutCss).toContain('.pg-grid-2 > li.panel');
-    expect(layoutCss).toContain('.pg-grid-2 > li.panel > .pg-row-between:last-child');
-    expect(layoutCss).toMatch(/\.pg-box h3\s*\{[^}]*margin:\s*0;/);
+    expect(css).toMatch(/:where\(ul\.plain\)\s*\{[^}]*margin:\s*0;/);
+    expect(css).toMatch(/:where\(ul\.plain li\)\s*\{/);
+    expect(css).toContain('.pg-grid-2 > li.panel');
+    expect(css).toContain('.pg-grid-2 > li.panel > .pg-row-between:last-child');
+    expect(css).toMatch(/\.pg-box h3\s*\{[^}]*margin:\s*0;/);
   });
 });

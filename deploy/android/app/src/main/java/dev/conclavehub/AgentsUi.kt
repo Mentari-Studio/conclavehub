@@ -396,7 +396,7 @@ private fun AgentAppearance(api: Api, nav: Nav, base: String, a: JSONObject, for
             }
             WorkButton("More faces") { more++ }
         }
-        Section("Meeting background")
+        Section("Live Room background")
         Actions {
             offices.forEach { office ->
                 AppearancePick("Office " + office.takeLast(2), background == office, { background = office }) {
@@ -407,7 +407,7 @@ private fun AgentAppearance(api: Api, nav: Nav, base: String, a: JSONObject, for
     }
     val preview: @Composable () -> Unit = {
         WorkBox {
-            Section("Preview in a meeting")
+            Section("Preview in a Live Room")
             Box(Modifier.fillMaxWidth().height(158.dp), contentAlignment = Alignment.Center) {
                 OfficeImage(api, background, Modifier.matchParentSize())
                 Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = .32f)))

@@ -48,6 +48,7 @@ import { stripAnsi } from './utils/index.js';
 /** Phrases from the question or the "yes" option, whitespace removed, lowercased. */
 const TRUST_PHRASES = [
   'trustthisfolder', // 2.x: "1. Yes, I trust this folder"
+  'trustthisrepository', // a git folder: "Yes, I trust this repository"
   'trustthefiles', // older: "Do you trust the files in this folder?"
   'oneyoutrust', // 2.x question: "a project you created or one you trust?"
 ];
@@ -55,8 +56,8 @@ const TRUST_PHRASES = [
 /** The dialog's own affordances. Prose that quotes the question will not have these. */
 const CONFIRM_PHRASES = ['entertoconfirm', 'esctocancel', '2.no,exit'];
 
-/** The option that answers yes, compacted. Identical text in both layouts. */
-const YES_OPTION = 'yes,itrustthisfolder';
+/** The option that answers yes, compacted. It ends in "folder" or, for a git folder, "repository". */
+const YES_OPTION = 'yes,itrustthis';
 /**
  * GitHub Copilot CLI's layout (1.0.117): `❯ 1. Yes` / `2. Yes, and remember this folder…` / `3. No (Esc)`,
  * under "Do you trust the files in this folder?". A bare "Yes" (trusts for this session only, writes

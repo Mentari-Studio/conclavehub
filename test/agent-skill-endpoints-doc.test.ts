@@ -63,7 +63,7 @@ function documentedEndpoints(): string[] {
 
 function registeredRoutes(): Set<string> {
   const registered = new Set<string>();
-  const sources = readdirSync(ROUTES_DIR)
+  const sources = readdirSync(ROUTES_DIR, { recursive: true, encoding: 'utf8' })
     .filter((file) => file.endsWith('.ts'))
     .map((file) => join(ROUTES_DIR, file));
   // Not every route lives in routes/: the SSE stream and its subscribe companion are

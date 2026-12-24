@@ -145,97 +145,42 @@
  *    one-second poll: both are cached (`TAGS_RECHECK_MS`, `STORE_RECHECK_MS`), refreshed in the
  *    background, and thrown away by every verb and step that changes them.
  */
-
-import { appendAdminAudit } from '../web/admin-audit.js';
 import {
-  CLI_INSTALL_TIMEOUT_MS,
-  forgetResolvedCli,
-  runInstallCommand,
-  stockInstallCommand,
-  tryBeginCliInstall,
-  type CliInstallResult,
-  type RunInstallCommandOptions,
-} from '../cli-install-runner.js';
-import { getCli } from '../config/cli-registry/registry.js';
-import { getDataDir } from '../config/instance.js';
-import { getLocalModelCatalog, LOCAL_MODEL_ID_PATTERN } from '../config/local-model-catalog.js';
-import { readCustomModelHosts } from '../custom-model-hosts.js';
-import {
-  getErrorMessage,
-  LOCAL_MODEL_ERROR_LABELS,
-  LOCAL_MODEL_ERROR_NEXT,
-  LOCAL_MODEL_INSTALL_LABELS,
-  LOCAL_MODEL_INSTALL_STEPS,
   type Candidate,
   type CandidateHarness,
-  type HardwareFacts,
+  getErrorMessage,
   type HarnessFact,
-  type LocalModelAction,
+  LOCAL_MODEL_INSTALL_LABELS,
   type LocalModelAgentRequest,
-  type LocalModelCatalog,
   type LocalModelConflict,
   type LocalModelDeleteRequest,
   type LocalModelDeveloperTools,
   type LocalModelErrorCode,
+  type LocalModelHarnessRow,
   type LocalModelInstallError,
-  type LocalModelInstallMessage,
   type LocalModelInstallRequest,
-  type LocalModelInstallState,
   type LocalModelInstallStep,
   type LocalModelInstallView,
-  type LocalModelHarnessRow,
-  type LocalModelHarnessStatus,
-  type LocalModelLibraryAction,
   type LocalModelLibraryEntry,
-  type LocalModelLibraryRow,
-  type LocalModelNextStep,
-  type LocalModelProgress,
   type LocalModelRemoveRequest,
   type LocalModelResumeRequest,
-  type LocalModelRuntimePin,
   type LocalModelRuntimeRequest,
   type LocalModelStateFile,
   type LocalModelUseRequest,
-  type Recommendation,
   type RecommendOptions,
 } from '../types.js';
-import { isCliEntryInstalled, probeStockCliAvailability } from '../utils/cli-installed-probes.js';
-import {
-  compareModelDigest,
-  connectLocalModel,
-  disconnectLocalModel,
-  ensureLocalEndpoint,
-  inspectLocalEndpoint,
-  isLocalModelEndpointId,
-  LOCAL_MODEL_ENDPOINT_ID,
-  moveLocalEndpoint,
-  type ConnectLocalModelInput,
-  type ConnectResult,
-  type LocalEndpointInput,
-  type LocalEndpointInspection,
-} from './connect.js';
-import { checkDeveloperTools } from './developer-tools.js';
-import { formatGb } from './format.js';
-import { readHardware } from './hardware.js';
-import { buildHarnessFacts } from './harness-facts.js';
 import {
   deleteModel,
   getRuntimeVersion,
   listOpenAiModels,
   listRunning,
   listTags,
+  type OllamaTagModel,
+  type OllamaTarget,
   pullModel,
   readModelDigest,
   verifyModel,
-  type OllamaPsModel,
-  type OllamaTagModel,
-  type OllamaTarget,
-  type PullOptions,
-  type PullResult,
-  type VerifyResult,
 } from './ollama-client.js';
-import { localModelPaths, runtimeBinaryForVersion, type LocalModelPaths } from './paths.js';
-import { modelFitsBudget, needBytes, recommend } from './recommend.js';
 import {
   chooseRuntimePort,
   createRuntimeSupervisor,
@@ -246,1063 +191,117 @@ import {
   removeLocalModelFiles,
   removePartialModelBlobs,
   RUNTIME_PORT_FIRST,
-  type ChooseRuntimePortOptions,
-  type RemoveLocalModelFilesOptions,
-  type RuntimeInstallOptions,
-  type RuntimeInstallResult,
   type RuntimeStartResult,
   type RuntimeStatus,
   type RuntimeSupervisor,
 } from './runtime.js';
+import { getCli } from '../config/cli-registry/registry.js';
+import {
+  CLI_INSTALL_TIMEOUT_MS,
+  type CliInstallResult,
+  forgetResolvedCli,
+  runInstallCommand,
+  stockInstallCommand,
+  tryBeginCliInstall,
+} from '../cli-install-runner.js';
+import { isCliEntryInstalled, probeStockCliAvailability } from '../utils/cli-installed-probes.js';
+import { readHardware } from './hardware.js';
+import { getLocalModelCatalog, LOCAL_MODEL_ID_PATTERN } from '../config/local-model-catalog.js';
+import { buildHarnessFacts } from './harness-facts.js';
+import { modelFitsBudget, needBytes, recommend } from './recommend.js';
+import { checkDeveloperTools } from './developer-tools.js';
+import { appendAdminAudit } from '../web/admin-audit.js';
+import {
+  compareModelDigest,
+  connectLocalModel,
+  disconnectLocalModel,
+  ensureLocalEndpoint,
+  inspectLocalEndpoint,
+  isLocalModelEndpointId,
+  LOCAL_MODEL_ENDPOINT_ID,
+  type LocalEndpointInspection,
+  moveLocalEndpoint,
+} from './connect.js';
+import { readCustomModelHosts } from '../custom-model-hosts.js';
+import { getDataDir } from '../config/instance.js';
 import { IDLE_LOCAL_MODEL_STATE, mutateLocalModelState, readLocalModelState } from './state-store.js';
+import { localModelPaths, type LocalModelPaths, runtimeBinaryForVersion } from './paths.js';
+import { formatGb } from './format.js';
+import {
+  type LocalModelActor,
+  type LocalModelService,
+  type LocalModelServiceDeps,
+  type LocalModelVerbResult,
+} from './install/service-types.js';
+import {
+  INSTALL_STATE_TABLE,
+  INSTALL_TRANSITIONS,
+  type InstallJobEvent,
+  jobSteps,
+  libraryOf,
+  reduceInstallJob,
+  upsertLibraryEntry,
+} from './install/state.js';
+import {
+  type AgentInstallMemory,
+  buildHarnessRows,
+  buildInstallError,
+  buildInstallView,
+  formatInstallMessage,
+  type InstallLiveFacts,
+} from './install/view.js';
 
-// ---------- The state table ----------
-
-/** One row of the state table. */
-export interface InstallStateRow {
-  /** What lies on disk in this state, in words. */
-  onDisk: string;
-  /** The state a server restart turns this one into. */
-  afterRestart: LocalModelInstallState;
-  /** What the restart does, in words. */
-  restart: string;
-  /** The state Cancel turns this one into, or `null` when Cancel is refused (409 `wrong-state`). */
-  afterCancel: LocalModelInstallState | null;
-  /** What Cancel does, in words. */
-  cancel: string;
-  /**
-   * Every action a client may take in this state. The view's `actions` is this list narrowed
-   * by what is live (`allowedActions()`): `start` only while the runtime is down, `stop` and
-   * `start-session` only while it runs, `start-session` only when nothing blocks a session,
-   * `use` and `delete-model` only while a row of the library offers them, `install-agent` only
-   * while a row of `harnesses` offers it, and in `idle` `remove` only while the model store
-   * still holds something.
-   */
-  actions: readonly LocalModelAction[];
-}
-
-/** The state table of the file header, as data. */
-export const INSTALL_STATE_TABLE: Readonly<Record<LocalModelInstallState, InstallStateRow>> = {
-  idle: {
-    onDisk:
-      'Nothing of ours. The local model folder is absent, or holds leftovers an earlier Remove could not delete; they are never read back.',
-    afterRestart: 'idle',
-    restart: 'Nothing happens.',
-    afterCancel: null,
-    cancel: 'Refused: no job is running.',
-    actions: ['install', 'remove'],
-  },
-  installing: {
-    onDisk:
-      'What the finished steps wrote, plus what the current step has written so far (INSTALL_STEP_TABLE). The state file names the model, the coding agent, the context and the step.',
-    afterRestart: 'paused',
-    restart:
-      'The job comes back paused at the same step. Nothing is downloaded, started or installed until the person presses Resume.',
-    afterCancel: 'paused',
-    cancel: 'The step in flight is interrupted the way its step row says, and the job is paused at that step.',
-    actions: ['cancel'],
-  },
-  paused: {
-    onDisk: 'As installing at that step, with nothing in flight.',
-    afterRestart: 'paused',
-    restart: 'Stays paused.',
-    afterCancel: null,
-    cancel: 'Refused: no job is running.',
-    actions: ['resume', 'install', 'use', 'delete-model', 'remove'],
-  },
-  failed: {
-    onDisk: 'As installing at that step, with nothing in flight.',
-    afterRestart: 'failed',
-    restart: 'Stays failed, with the same error.',
-    afterCancel: null,
-    cancel: 'Refused: no job is running.',
-    actions: ['resume', 'install', 'use', 'delete-model', 'remove'],
-  },
-  installed: {
-    onDisk:
-      'The runtime, its private home, the model in use and every other model of the library. The state file holds the port, the pid, the digest, what the runtime loaded, the checked models and the previous settings flag. Outside the folder: our endpoint record and the settings flag.',
-    afterRestart: 'installed',
-    restart:
-      'Stays installed. The runtime is started again unless the person had stopped it, and the digest is read again: a changed digest or a port taken by another program shows as an error on the view and blocks a session, the state stays installed.',
-    afterCancel: null,
-    cancel: 'Refused: no job is running.',
-    actions: ['start-session', 'start', 'stop', 'install', 'use', 'delete-model', 'install-agent', 'remove'],
-  },
-};
-
-// ---------- The step table ----------
-
-/** One row of the step table. */
-export interface InstallStepRow {
-  /** What the step does, in words. */
-  does: string;
-  /** What it adds to disk (possibly partly, when it is interrupted). */
-  onDisk: string;
-  /** How Cancel interrupts it. */
-  cancel: string;
-  /** What Resume, and "Try again" after a failure, does: every step is idempotent and is entered again. */
-  resume: string;
-  /** Whether the step reports byte progress (`LocalModelProgress`). */
-  progress: boolean;
-  /** Whether the runtime must run before the step is entered (the service starts it first, idempotently). */
-  needsRuntime: boolean;
-  /** Every error code the step can fail with. `internal` and `disk-full` can come from any step that writes. */
-  errors: readonly LocalModelErrorCode[];
-}
-
-/** The step table of the file header, as data. */
-export const INSTALL_STEP_TABLE: Readonly<Record<LocalModelInstallStep, InstallStepRow>> = {
-  runtime: {
-    does: 'Downloads the pinned runtime archive unless it is unpacked already, compares its sha256, unpacks it, chooses the port once, starts the runtime, reads the measured memory budget from its log and judges the chosen model against it.',
-    onDisk:
-      'runtime/ollama-<version>.tgz.partial while it downloads, runtime/ollama-<version>/ once unpacked, home/ once the runtime started.',
-    cancel: 'Aborts the download. The partial file stays. A runtime that already runs keeps running.',
-    resume:
-      'Continues the partial file with a Range request, or skips the download when the folder is unpacked. Starting the runtime again is a no-op when it runs.',
-    progress: true,
-    needsRuntime: false,
-    errors: [
-      'runtime-download-failed',
-      'runtime-damaged',
-      'runtime-unpack-failed',
-      'runtime-start-failed',
-      'port-in-use',
-      'does-not-fit',
-      'disk-full',
-      'internal',
-    ],
-  },
-  model: {
-    does: 'Pulls the model through the runtime, reading the progress stream line by line.',
-    onDisk: 'models/ with partial blobs, then the finished model.',
-    cancel: 'Aborts the pull request, which stops the download. The partial blobs stay.',
-    resume: 'Pulls again. The runtime continues its partial blobs.',
-    progress: true,
-    needsRuntime: true,
-    errors: [
-      'pull-failed',
-      'model-not-found',
-      'runtime-start-failed',
-      'runtime-stopped',
-      'port-in-use',
-      'disk-full',
-      'internal',
-    ],
-  },
-  verify: {
-    does: 'Loads the model with one tiny chat, checks that the runtime put all of it on the GPU at the chosen context, runs one tool probe, and stores the digest the runtime reports.',
-    onDisk: 'Nothing new. The model is loaded into memory.',
-    cancel: 'Aborts the request in flight.',
-    resume: 'Runs the three checks again from the first.',
-    progress: false,
-    needsRuntime: true,
-    errors: [
-      'load-failed',
-      'does-not-fit',
-      'context-not-applied',
-      'no-tool-call',
-      'probe-unfinished',
-      'runtime-start-failed',
-      'port-in-use',
-      'internal',
-    ],
-  },
-  agent: {
-    does: 'Installs the coding agent with its stock install command through the shared CLI install runner, writes the admin audit entry, forgets the cached lookups of its binary and looks for it again.',
-    onDisk:
-      'Whatever the coding agent installer writes, outside the local model folder (its own folder in the home directory). Never removed by us.',
-    cancel: 'Kills the whole process group of the installer.',
-    resume: 'Looks for the binary first and runs the installer only when it is still missing.',
-    progress: false,
-    needsRuntime: false,
-    errors: ['harness-failed', 'internal'],
-  },
-  connect: {
-    does: 'Claims the connection in the state file (with the value the custom model endpoints setting has now), then writes the endpoint record and switches that setting on.',
-    onDisk:
-      'Our record in custom-model-hosts.json and the flag in settings.json: the two writes outside the local model folder. The state file records the claim before either is written, so neither can exist without it.',
-    cancel:
-      'Honoured before the first write. Once the writes began they finish and the job ends installed. A job interrupted between the claim and the writes has a claim with nothing behind it, which Resume fills in and Remove undoes.',
-    resume: 'Writes both again. Both are idempotent, and the claim keeps the value the setting had before.',
-    progress: false,
-    needsRuntime: true,
-    errors: ['endpoint-id-taken', 'connect-failed', 'internal'],
-  },
-};
-
-// ---------- Events and transitions ----------
-
-/** The steps of a switch to a checked model: it is loaded and checked again, then connected. Nothing is downloaded. */
-export const USE_JOB_STEPS: readonly LocalModelInstallStep[] = ['verify', 'connect'];
-
-/** What moves the job. */
-export type InstallJobEvent =
-  /**
-   * A new job: `POST /api/local-model/install` passed its checks. From `idle`, `paused` or
-   * `failed`, and from `installed`, where it adds a model: the earlier ones stay in the library.
-   */
-  | {
-      type: 'install';
-      model: { id: string; label: string; context: number };
-      cli: { id: string; label: string };
-      /** The steps of this job in order (`jobSteps()`). */
-      steps: LocalModelInstallStep[];
-    }
-  /**
-   * A switch: `POST /api/local-model/use` passed its checks. From `installed`, `paused` or
-   * `failed`. The model must be one of the library; its stored `digest` rides along, and the
-   * `verify` step fails with `model-changed` when the runtime reports another one.
-   */
-  | {
-      type: 'use';
-      model: { id: string; label: string; context: number; digest: string };
-      cli: { id: string; label: string };
-    }
-  /** A download moved. Changes `progress` only. */
-  | { type: 'progress'; completedBytes: number; totalBytes: number }
-  /** The current step finished: the next step of `steps`, or `installed` after the last. Clears `progress`. */
-  | { type: 'step-done' }
-  /** The current step failed. */
-  | {
-      type: 'fail';
-      code: LocalModelErrorCode;
-      vars?: Record<string, string>;
-      detail?: string;
-      nextModelId?: string;
-    }
-  /** `POST /api/local-model/cancel`. */
-  | { type: 'cancel' }
-  /** The server started and found this state in the file. */
-  | { type: 'restart' }
-  /** `POST /api/local-model/resume`: the same step again. Clears `error`. */
-  | { type: 'resume' }
-  /** `DELETE /api/local-model` finished: back to `idle`, every other member dropped. */
-  | { type: 'remove' };
-
-export type InstallJobEventType = InstallJobEvent['type'];
-
-/**
- * Which state an event leads to, by current state. A pair that is not listed is REFUSED: the
- * reducer returns the object it was given. One entry needs a word: `step-done` in
- * `installing` leads to `installing` at the next step, and to `installed` when the step that
- * finished was the last of the job's `steps`.
- */
-export const INSTALL_TRANSITIONS: Readonly<
-  Record<LocalModelInstallState, Readonly<Partial<Record<InstallJobEventType, LocalModelInstallState>>>>
-> = {
-  idle: { install: 'installing', restart: 'idle', remove: 'idle' },
-  installing: {
-    progress: 'installing',
-    'step-done': 'installing',
-    fail: 'failed',
-    cancel: 'paused',
-    restart: 'paused',
-  },
-  paused: { resume: 'installing', install: 'installing', use: 'installing', remove: 'idle', restart: 'paused' },
-  failed: { resume: 'installing', install: 'installing', use: 'installing', remove: 'idle', restart: 'failed' },
-  installed: { install: 'installing', use: 'installing', remove: 'idle', restart: 'installed' },
-};
-
-/**
- * The checked models of a state: its `library`, and for an `installed` state whose model is
- * not in it (a file an earlier build wrote has no list) that model too, first. A model without
- * a stored digest is never one of them: nothing could be compared when it is switched to. Pure.
- */
-export function libraryOf(state: LocalModelStateFile): LocalModelLibraryEntry[] {
-  const entries = [...(state.library ?? [])];
-  const model = state.model;
-  if (state.state === 'installed' && model?.digest && !entries.some((entry) => entry.id === model.id)) {
-    entries.unshift({
-      id: model.id,
-      label: model.label,
-      context: model.context,
-      digest: model.digest,
-      ...(model.pullBytes ? { bytes: model.pullBytes } : {}),
-      ...(state.cli ? { cli: state.cli } : {}),
-    });
-  }
-  return entries;
-}
-
-/** `library` with `entry` in the place of the one with its id, or at the end. Pure. */
-export function upsertLibraryEntry(
-  library: readonly LocalModelLibraryEntry[],
-  entry: LocalModelLibraryEntry
-): LocalModelLibraryEntry[] {
-  const index = library.findIndex((existing) => existing.id === entry.id);
-  if (index === -1) return [...library, entry];
-  const next = [...library];
-  next[index] = entry;
-  return next;
-}
-
-/**
- * The model whose leftovers a new job for `nextId` deletes from the store first: the model of
- * the job it replaces when that is another model, else one that was already waiting to be
- * deleted. Never a model of the library (it was checked and stays until the person deletes
- * it), and never the model that is wanted now. Pure.
- */
-function replacedModelFor(
-  current: LocalModelStateFile,
-  nextId: string,
-  library: readonly LocalModelLibraryEntry[]
-): string | undefined {
-  const checked = (id: string): boolean => library.some((entry) => entry.id === id);
-  const replaced =
-    current.model && current.model.id !== nextId && !checked(current.model.id) ? current.model.id : undefined;
-  const pending = replaced ?? current.replacedModelId;
-  return pending !== undefined && pending !== nextId && !checked(pending) ? pending : undefined;
-}
-
-/** The steps a job runs, in order: all of `LOCAL_MODEL_INSTALL_STEPS`, without `agent` when the coding agent is installed. Pure. */
-export function jobSteps(input: { agentInstalled: boolean }): LocalModelInstallStep[] {
-  return LOCAL_MODEL_INSTALL_STEPS.filter((step) => step !== 'agent' || !input.agentInstalled);
-}
-
-/** A byte count as a download reports it: a whole number that is not negative. */
-const isByteCount = (value: number): boolean => Number.isSafeInteger(value) && value >= 0;
-
-/**
- * The state file after `event`. Pure: no IO, no clock (`updatedAt` is the state store's
- * business). Refuses an event the transition table does not list for the current state by
- * returning `current` itself. Keeps `runtime`, `connection` and `library` across a new install
- * or a switch, because what they record is still on disk; `remove` drops everything.
- *
- * An event that is listed but cannot be applied is refused the same way: an `install` whose
- * steps are not a job's, a `use` of a model that is not in the library or on a state without a
- * runtime, a `progress` that is not two byte counts, a `step-done` on a state without a step,
- * and a last `step-done` on a job that has no runtime recorded.
- */
-export function reduceInstallJob(current: LocalModelStateFile, event: InstallJobEvent): LocalModelStateFile {
-  if (INSTALL_TRANSITIONS[current.state][event.type] === undefined) return current;
-  switch (event.type) {
-    case 'install': {
-      const steps = event.steps.filter((step, index) => event.steps.indexOf(step) === index);
-      if (
-        steps.length === 0 ||
-        steps.length !== event.steps.length ||
-        steps.some((step) => !LOCAL_MODEL_INSTALL_STEPS.includes(step))
-      ) {
-        return current;
-      }
-      // What the replaced job left of ANOTHER model is deleted before the new one is pulled,
-      // unless that model is one of the library.
-      const library = libraryOf(current);
-      const replacedModelId = replacedModelFor(current, event.model.id, library);
-      return {
-        schema: 1,
-        state: 'installing',
-        step: steps[0],
-        steps,
-        model: { id: event.model.id, label: event.model.label, context: event.model.context },
-        ...(replacedModelId ? { replacedModelId } : {}),
-        cli: { id: event.cli.id, label: event.cli.label },
-        ...(current.runtime ? { runtime: current.runtime } : {}),
-        ...(library.length > 0 ? { library } : {}),
-        ...(current.connection ? { connection: current.connection } : {}),
-      };
-    }
-    case 'use': {
-      const library = libraryOf(current);
-      // Only a checked model can be switched to, and only where a runtime was set up.
-      if (!current.runtime || !library.some((entry) => entry.id === event.model.id)) return current;
-      const replacedModelId = replacedModelFor(current, event.model.id, library);
-      return {
-        schema: 1,
-        state: 'installing',
-        step: USE_JOB_STEPS[0],
-        steps: [...USE_JOB_STEPS],
-        model: {
-          id: event.model.id,
-          label: event.model.label,
-          context: event.model.context,
-          digest: event.model.digest,
-        },
-        ...(replacedModelId ? { replacedModelId } : {}),
-        cli: { id: event.cli.id, label: event.cli.label },
-        runtime: current.runtime,
-        library,
-        ...(current.connection ? { connection: current.connection } : {}),
-      };
-    }
-    case 'progress': {
-      if (!isByteCount(event.completedBytes) || !isByteCount(event.totalBytes)) return current;
-      return { ...current, progress: { completedBytes: event.completedBytes, totalBytes: event.totalBytes } };
-    }
-    case 'step-done': {
-      const steps = current.steps ?? [];
-      const index = current.step ? steps.indexOf(current.step) : -1;
-      if (index === -1) return current;
-      if (index < steps.length - 1) {
-        const { progress: _progress, ...rest } = current;
-        return { ...rest, step: steps[index + 1] };
-      }
-      // The last step: the model is connected.
-      if (!current.model || !current.cli || !current.runtime) return current;
-      return {
-        schema: 1,
-        state: 'installed',
-        model: current.model,
-        cli: current.cli,
-        runtime: current.runtime,
-        ...(current.loaded ? { loaded: current.loaded } : {}),
-        ...(current.library ? { library: current.library } : {}),
-        ...(current.connection ? { connection: current.connection } : {}),
-      };
-    }
-    case 'fail':
-      return {
-        ...current,
-        state: 'failed',
-        error: {
-          code: event.code,
-          ...(event.vars && Object.keys(event.vars).length > 0 ? { vars: event.vars } : {}),
-          ...(event.detail ? { detail: event.detail } : {}),
-          ...(event.nextModelId ? { nextModelId: event.nextModelId } : {}),
-        },
-      };
-    case 'cancel':
-      return { ...current, state: 'paused' };
-    case 'restart':
-      // Only a running job changes: the restart interrupted it, and it waits for a click.
-      return current.state === 'installing' ? { ...current, state: 'paused' } : current;
-    case 'resume': {
-      const { error: _error, ...rest } = current;
-      return { ...rest, state: 'installing' };
-    }
-    case 'remove':
-      return { schema: 1, state: 'idle' };
-  }
-}
-
-// ---------- The view ----------
-
-/** What is live and not in the state file, for the view. Gathered by the service on every GET. */
-export interface InstallLiveFacts {
-  /** The runtime child is alive (`RuntimeStatus.running`). */
-  running: boolean;
-  /** The supervisor stopped restarting the runtime (`RuntimeStatus.gaveUp`): the error `runtime-stopped` in state `installed`. */
-  gaveUp: boolean;
-  /** Another program holds the stored port: the error `port-in-use` in state `installed`. */
-  portInUse: boolean;
-  /** The last start of the runtime failed for another reason: the error `runtime-start-failed` in state `installed`, with what the runtime said. */
-  startFailed?: { detail?: string };
-  /** The stored digest against the runtime's current one (`compareModelDigest()`). `changed` is the error `model-changed`. Absent while not installed. */
-  digest?: 'same' | 'changed' | 'unknown';
-  developerTools: LocalModelDeveloperTools;
-  /** The pinned runtime is unpacked on disk. */
-  runtimeInstalled: boolean;
-  /** The current download speed. Not stored, so absent after a restart. */
-  bytesPerSecond?: number;
-  /** For an error whose next step is `next-model`: the model to offer, from the current recommendation. */
-  nextModel?: { modelId: string; modelLabel: string };
-  pin: LocalModelRuntimePin;
-  /** `LocalModelPaths.root`, for the "where it goes" line. */
-  folder: string;
-  /**
-   * What the RUNNING runtime lists on disk (`/api/tags`), as last read. Absent while the
-   * runtime is down or before the first read: the library then shows the state file's entries
-   * as they were recorded, and offers no delete.
-   */
-  tags?: readonly { name: string; size: number; digest: string }[];
-  /** What the model store takes on disk (`measureModelStore()`), once measured. */
-  storeBytes?: number;
-  /** The catalogue's label per model id, for a model the runtime lists and the state file does not know. */
-  labels?: Readonly<Record<string, string>>;
-  /**
-   * The coding agents of the model in use (`buildHarnessRows()`), without their
-   * `start-session` action: the view adds it once it knows whether a session can be started.
-   * Absent while nothing is installed, and when the catalogue or the CLI registry could not be
-   * read: the view then lists none.
-   */
-  harnesses?: readonly LocalModelHarnessRow[];
-}
-
-/** An error code with its sentence, its slots and its one next step. Pure. */
-export function buildInstallError(
-  code: LocalModelErrorCode,
-  extra: {
-    vars?: Record<string, string>;
-    detail?: string;
-    nextModel?: { modelId: string; modelLabel: string };
-    /** The next step in the state the error is shown in, when it is not the code's default. */
-    next?: LocalModelNextStep;
-  } = {}
-): LocalModelInstallError {
-  const next = extra.next ?? LOCAL_MODEL_ERROR_NEXT[code];
-  return {
-    code,
-    message: {
-      text: LOCAL_MODEL_ERROR_LABELS[code],
-      ...(extra.vars && Object.keys(extra.vars).length > 0 ? { vars: extra.vars } : {}),
-    },
-    next,
-    ...(next === 'next-model' && extra.nextModel ? { nextModel: extra.nextModel } : {}),
-    ...(extra.detail ? { detail: extra.detail } : {}),
-  };
-}
-
-/**
- * What blocks a session in state `installed`, found live and never stored: another program
- * on the port, a runtime that keeps stopping, a runtime that did not start, a model that
- * changed. `undefined` when nothing does, which includes a runtime the person stopped. Pure.
- */
-export function installedBlocker(
-  state: LocalModelStateFile,
-  live: InstallLiveFacts
-): LocalModelInstallError | undefined {
-  if (state.state !== 'installed') return undefined;
-  if (!live.running && live.portInUse) {
-    return buildInstallError('port-in-use', { vars: { port: String(state.runtime?.port ?? '') } });
-  }
-  if (!live.running && live.gaveUp) return buildInstallError('runtime-stopped');
-  if (!live.running && live.startFailed) {
-    // Start is the verb an installed model has: it tries the start again.
-    return buildInstallError('runtime-start-failed', {
-      next: 'start',
-      ...(live.startFailed.detail ? { detail: live.startFailed.detail } : {}),
-    });
-  }
-  if (live.digest === 'changed') return buildInstallError('model-changed');
-  return undefined;
-}
-
-/**
- * The models on this Mac, for the view: the checked models of the state file joined with what
- * the running runtime lists. The model in use first, then the other checked models in the
- * order they were checked, then what the runtime lists beside them, by name. Pure.
- *
- * What a row offers:
- *  - `use`: a checked model the runtime does not contradict (`ready`), in a state whose row of
- *    `INSTALL_STATE_TABLE` lists `use`, unless it is the model of the installation (in use
- *    already) or of the stopped job (Resume goes on with that one).
- *  - `delete`: any model the running runtime lists, in a state that lists `delete-model`,
- *    unless it is the model of the installation or of the current job, and unless its name is
- *    not a plain `name:tag` (`LOCAL_MODEL_ID_PATTERN`): the delete route takes no other name.
- *    A checked model the runtime no longer lists (`missing`) can be deleted too: that drops
- *    its entry.
- */
-export function buildLibraryRows(state: LocalModelStateFile, live: InstallLiveFacts): LocalModelLibraryRow[] {
-  if (state.state === 'idle') return [];
-  const stateActions = INSTALL_STATE_TABLE[state.state].actions;
-  const tags = live.running ? live.tags : undefined;
-  const jobModelId = state.model?.id;
-  const canDelete = (id: string): boolean =>
-    stateActions.includes('delete-model') && tags !== undefined && id !== jobModelId && LOCAL_MODEL_ID_PATTERN.test(id);
-  const sized = (bytes: number | undefined): Pick<LocalModelLibraryRow, 'sizeBytes' | 'sizeGb'> =>
-    bytes !== undefined && bytes > 0 ? { sizeBytes: bytes, sizeGb: formatGb(bytes) } : {};
-
-  const rows: LocalModelLibraryRow[] = [];
-  const entries = libraryOf(state);
-  for (const entry of entries) {
-    const tag = tags?.find((listed) => listed.name === entry.id);
-    const active = state.state === 'installed' && entry.id === jobModelId;
-    let status: LocalModelLibraryRow['status'] = 'ready';
-    if (tags !== undefined) {
-      if (!tag) status = 'missing';
-      else if (compareModelDigest(entry.digest, tag.digest) === 'changed') status = 'changed';
-    }
-    // The model in use is compared on its own schedule too: what blocks a session says so here.
-    if (active && live.digest === 'changed') status = 'changed';
-    const actions: LocalModelLibraryAction[] = [];
-    // The model of the installation is in use already, and the model of a stopped job is
-    // what Resume goes on with: a switch is offered to every OTHER checked model.
-    if (stateActions.includes('use') && status === 'ready' && entry.id !== jobModelId) actions.push('use');
-    if (canDelete(entry.id)) actions.push('delete');
-    rows.push({
-      id: entry.id,
-      label: entry.label,
-      context: entry.context,
-      ...sized(tag && tag.size > 0 ? tag.size : entry.bytes),
-      active,
-      verified: true,
-      status,
-      actions,
-    });
-  }
-  rows.sort((a, b) => Number(b.active) - Number(a.active));
-
-  const others = (tags ?? [])
-    .filter((listed) => !entries.some((entry) => entry.id === listed.name))
-    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  for (const listed of others) {
-    rows.push({
-      id: listed.name,
-      label:
-        live.labels?.[listed.name] ?? (listed.name === jobModelId && state.model ? state.model.label : listed.name),
-      ...sized(listed.size),
-      active: false,
-      verified: false,
-      status: 'unverified',
-      actions: canDelete(listed.name) ? ['delete'] : [],
-    });
-  }
-  return rows;
-}
-
-/** What the service remembers of installs of a coding agent beside an installed model. In memory only. */
-export interface AgentInstallMemory {
-  /** The CLI id of the agent whose installer runs right now. */
-  running?: string;
-  /** The agents whose last install failed, by CLI id, with the end of what the installer printed. */
-  failed?: Readonly<Record<string, { detail?: string }>>;
-}
-
-/**
- * The coding agents the model in use can be run with: every catalogue harness that is not
- * gated, has a fact, works at the model's context and accepts its name. The default agent
- * first, then the higher catalogue rank. The default is the agent of the installation
- * (`state.cli`) while it can be started, else the first one that can, so a client that names
- * no agent never starts one that is gone. Rows carry no `start-session` action yet: whether a
- * session can be started at all is the view's knowledge (`buildInstallView()`). Empty unless
- * the state is `installed`. Pure, and it compares no CLI id with a literal.
- */
-export function buildHarnessRows(
-  state: LocalModelStateFile,
-  catalog: Pick<LocalModelCatalog, 'harnesses'>,
-  facts: readonly HarnessFact[],
-  memory: AgentInstallMemory = {}
-): LocalModelHarnessRow[] {
-  if (state.state !== 'installed' || !state.model) return [];
-  const model = state.model;
-  const ranked: Array<{ rank: number; row: LocalModelHarnessRow }> = [];
-  for (const entry of catalog.harnesses) {
-    if (entry.gated) continue;
-    const fact = facts.find((candidate) => candidate.cli === entry.cli);
-    if (!fact || model.context < entry.minContext) continue;
-    let accepts = false;
-    try {
-      accepts = fact.acceptsModelId(model.id);
-    } catch {
-      accepts = false;
-    }
-    if (!accepts) continue;
-
-    const installing = !fact.installed && memory.running === entry.cli;
-    const status: LocalModelHarnessStatus = fact.installed
-      ? 'ready'
-      : installing
-        ? 'installing'
-        : fact.installable
-          ? 'installable'
-          : 'setup-needed';
-    const failure = status === 'installable' ? memory.failed?.[entry.cli] : undefined;
-    const readyMark = entry.readyMark ?? fact.readyMark;
-    ranked.push({
-      rank: entry.rank,
-      row: {
-        cli: entry.cli,
-        cliLabel: fact.label,
-        default: false,
-        status,
-        ...((status === 'installable' || status === 'installing') && fact.installCommand !== undefined
-          ? { installCommand: fact.installCommand }
-          : {}),
-        ...(entry.slowFirstTurn ? { slowFirstTurn: true } : {}),
-        ...(readyMark !== undefined ? { readyMark } : {}),
-        ...(failure
-          ? {
-              error: {
-                message: { text: LOCAL_MODEL_INSTALL_LABELS.errHarnessFailed, vars: { cli: fact.label } },
-                ...(failure.detail ? { detail: failure.detail } : {}),
-              },
-            }
-          : {}),
-        // One installer at a time: while one runs, no other agent is offered for install.
-        actions: status === 'installable' && memory.running === undefined ? ['install'] : [],
-      },
-    });
-  }
-  ranked.sort((a, b) => b.rank - a.rank);
-  const rows = ranked.map((entry) => entry.row);
-  const chosen = state.cli?.id;
-  const fallback =
-    rows.find((row) => row.cli === chosen && row.status === 'ready') ??
-    rows.find((row) => row.status === 'ready') ??
-    rows.find((row) => row.cli === chosen);
-  if (!fallback) return rows;
-  fallback.default = true;
-  return [fallback, ...rows.filter((row) => row !== fallback)];
-}
-
-/**
- * The actions the server accepts right now: the state row's list narrowed by what is live.
- * `rows` is `buildLibraryRows()` of the same two arguments, for a caller that has it. Pure.
- */
-export function allowedActions(
-  state: LocalModelStateFile,
-  live: InstallLiveFacts,
-  rows: readonly LocalModelLibraryRow[] = buildLibraryRows(state, live)
-): LocalModelAction[] {
-  const actions = INSTALL_STATE_TABLE[state.state].actions;
-  const blocked = installedBlocker(state, live) !== undefined;
-  return actions.filter((action) => {
-    if (action === 'use') return rows.some((row) => row.actions.includes('use'));
-    if (action === 'delete-model') return rows.some((row) => row.actions.includes('delete'));
-    if (action === 'install-agent') return (live.harnesses ?? []).some((row) => row.actions.includes('install'));
-    // From idle a Remove only clears what an earlier one kept: offered while there is something.
-    if (state.state === 'idle') return action !== 'remove' || (live.storeBytes ?? 0) > 0;
-    if (state.state !== 'installed') return true;
-    if (action === 'start') return !live.running;
-    if (action === 'stop') return live.running;
-    if (action === 'start-session') {
-      // With the agents known, a session needs one that can be started. Unknown (the registry
-      // could not be read) is not "none": the launch itself says what is missing then.
-      const anAgent = live.harnesses === undefined || live.harnesses.some((row) => row.status === 'ready');
-      return live.running && !blocked && anAgent;
-    }
-    return true;
-  });
-}
-
-/** How far a download is, as the window prints it. Pure. */
-function buildProgress(
-  progress: { completedBytes: number; totalBytes: number },
-  bytesPerSecond: number | undefined
-): LocalModelProgress {
-  const view: LocalModelProgress = {
-    completedBytes: progress.completedBytes,
-    totalBytes: progress.totalBytes,
-    completedGb: formatGb(progress.completedBytes),
-    totalGb: formatGb(progress.totalBytes),
-  };
-  if (bytesPerSecond !== undefined && Number.isFinite(bytesPerSecond) && bytesPerSecond >= 0) {
-    view.bytesPerSecond = Math.round(bytesPerSecond);
-    view.mbPerSecond = String(Math.round(bytesPerSecond / 1_000_000));
-    const left = progress.totalBytes - progress.completedBytes;
-    if (bytesPerSecond > 0 && left >= 0) view.secondsLeft = Math.ceil(left / bytesPerSecond);
-  }
-  return view;
-}
-
-/** The `install` object of the GET. Pure: every size text comes from `formatGb()`, every sentence from `LOCAL_MODEL_INSTALL_LABELS`. */
-export function buildInstallView(state: LocalModelStateFile, live: InstallLiveFacts): LocalModelInstallView {
-  const runtimeDownload = live.runtimeInstalled ? 0 : live.pin.bytes;
-  const library = buildLibraryRows(state, live);
-  const view: LocalModelInstallView = {
-    state: state.state,
-    running: live.running,
-    developerTools: live.developerTools,
-    runtime: {
-      version: live.pin.version,
-      installed: live.runtimeInstalled,
-      downloadBytes: runtimeDownload,
-      downloadGb: formatGb(runtimeDownload),
-      unpackedGb: formatGb(live.pin.unpackedBytes),
-    },
-    folder: live.folder,
-    library,
-    ...(live.storeBytes !== undefined ? { store: { bytes: live.storeBytes, gb: formatGb(live.storeBytes) } } : {}),
-    harnesses: [],
-    actions: allowedActions(state, live, library),
-  };
-  if (state.state === 'idle') return view;
-
-  if (state.model) {
-    view.model = { id: state.model.id, label: state.model.label };
-    view.context = state.model.context;
-  }
-  if (state.cli) {
-    view.cli = state.cli.id;
-    view.cliLabel = state.cli.label;
-  }
-  if (state.runtime) view.port = state.runtime.port;
-
-  if (state.state === 'installed') {
-    if (state.loaded) {
-      view.loaded = {
-        context: state.loaded.context,
-        memoryBytes: state.loaded.sizeBytes,
-        memoryGb: formatGb(state.loaded.sizeBytes),
-        onGpu: state.loaded.sizeVramBytes === state.loaded.sizeBytes,
-      };
-    }
-    if (state.connection) view.endpointId = state.connection.endpointId;
-    const blocker = installedBlocker(state, live);
-    if (blocker) view.error = blocker;
-    // An agent that can be started offers a session exactly when the model does.
-    const canStart = view.actions.includes('start-session');
-    view.harnesses = (live.harnesses ?? []).map((row) =>
-      row.status === 'ready' && canStart ? { ...row, actions: ['start-session', ...row.actions] } : { ...row }
-    );
-    // The default agent is the one a client that names none starts: never one that is gone
-    // while another can be started.
-    const preferred = view.harnesses.find((row) => row.default);
-    if (preferred) {
-      view.cli = preferred.cli;
-      view.cliLabel = preferred.cliLabel;
-    }
-    return view;
-  }
-
-  if (state.step) view.step = state.step;
-  if (state.steps) view.steps = [...state.steps];
-  // A download whose total is not known yet has nothing to show.
-  if (state.progress && state.progress.totalBytes > 0) {
-    view.progress = buildProgress(state.progress, state.state === 'installing' ? live.bytesPerSecond : undefined);
-  }
-  if (state.state === 'failed' && state.error) {
-    view.error = buildInstallError(state.error.code, {
-      vars: state.error.vars,
-      detail: state.error.detail,
-      nextModel: live.nextModel,
-      // A job has no Start verb: what helps there is to run the step again.
-      ...(LOCAL_MODEL_ERROR_NEXT[state.error.code] === 'start' ? { next: 'retry' as const } : {}),
-    });
-  }
-  return view;
-}
-
-/**
- * `recommendation` with every row marked that is a checked model of the library at the row's
- * context (`Candidate.library`): `active` for the model in use, `ready` for one a switch can
- * take. The chooser then says the model is on this Mac and switches without a download. A
- * recommendation with nothing to mark is handed back as it is. Pure.
- */
-export function markLibraryCandidates(recommendation: Recommendation, view: LocalModelInstallView): Recommendation {
-  const mark = (candidate: Candidate): Candidate => {
-    const row = view.library.find(
-      (entry) => entry.verified && entry.id === candidate.modelId && entry.context === candidate.context
-    );
-    if (!row) return candidate;
-    if (row.active) return { ...candidate, library: 'active' };
-    return row.actions.includes('use') ? { ...candidate, library: 'ready' } : candidate;
-  };
-  if (view.library.length === 0 || !recommendation.pick) return recommendation;
-  const pick = mark(recommendation.pick);
-  const alternatives = recommendation.alternatives.map(mark);
-  const changed = pick !== recommendation.pick || alternatives.some((row, i) => row !== recommendation.alternatives[i]);
-  return changed ? { ...recommendation, pick, alternatives } : recommendation;
-}
-
-/** A sentence of the install as plain English text, its slots filled. For an API error message and the log. Pure. */
-export function formatInstallMessage(message: LocalModelInstallMessage): string {
-  const vars = message.vars ?? {};
-  return message.text.replace(/\{([a-zA-Z]+)\}/g, (slot, key: string) =>
-    Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : slot
-  );
-}
-
-// ---------- The service ----------
-
-/** Who asked, for the admin audit entry of the coding agent install. */
-export interface LocalModelActor {
-  username: string;
-  ip?: string;
-}
-
-/** How a verb ended: the view after it, a refusal with its sentence, or a 409 with its conflict. */
-export type LocalModelVerbResult =
-  | { ok: true; view: LocalModelInstallView }
-  /**
-   * 400: the request is not something the server offers. 507: nothing could be started because
-   * the disk is full. 500: the runtime answered a delete with an error.
-   */
-  | { ok: false; status: 400 | 500 | 507; message: LocalModelInstallMessage }
-  | { ok: false; status: 409; conflict: LocalModelConflict };
-
-/**
- * Everything the service calls, so a test spawns, fetches and downloads nothing. Each member
- * defaults to the real module. The members named like a function of another module have
- * exactly that function's signature.
- */
-export interface LocalModelServiceDeps {
-  readHardware: () => Promise<HardwareFacts>;
-  getCatalog: () => LocalModelCatalog;
-  buildHarnessFacts: (catalog: LocalModelCatalog) => Promise<HarnessFact[]>;
-  recommend: (
-    hw: HardwareFacts,
-    catalog: LocalModelCatalog,
-    harnessFacts: readonly HarnessFact[],
-    options?: RecommendOptions
-  ) => Recommendation;
-  /** `modelFitsBudget()` of src/local-model/recommend.ts: the judgement of the `runtime` step, with the measured budget. */
-  modelFitsBudget: (
-    hw: HardwareFacts,
-    catalog: LocalModelCatalog,
-    modelId: string,
-    context: number,
-    options?: RecommendOptions
-  ) => boolean;
-  // src/local-model/runtime.ts
-  isRuntimeInstalled: (pin?: LocalModelRuntimePin, paths?: LocalModelPaths) => Promise<boolean>;
-  ensureRuntimeInstalled: (options?: RuntimeInstallOptions) => Promise<RuntimeInstallResult>;
-  chooseRuntimePort: (options?: ChooseRuntimePortOptions) => Promise<number | undefined>;
-  removeLocalModelFiles: (options: RemoveLocalModelFilesOptions) => Promise<void>;
-  supervisor: RuntimeSupervisor;
-  // src/local-model/ollama-client.ts
-  pullModel: (target: OllamaTarget, modelId: string, options?: PullOptions) => Promise<PullResult>;
-  verifyModel: (target: OllamaTarget, modelId: string, context: number, signal?: AbortSignal) => Promise<VerifyResult>;
-  readModelDigest: (target: OllamaTarget, modelId: string, signal?: AbortSignal) => Promise<string | undefined>;
-  listOpenAiModels: (target: OllamaTarget, signal?: AbortSignal) => Promise<string[]>;
-  listRunning: (target: OllamaTarget, signal?: AbortSignal) => Promise<OllamaPsModel[]>;
-  getRuntimeVersion: (target: OllamaTarget, signal?: AbortSignal) => Promise<string | undefined>;
-  deleteModel: (target: OllamaTarget, modelId: string, signal?: AbortSignal) => Promise<boolean>;
-  /** The models the runtime has on disk, with their sizes and digests: the library's live half. */
-  listTags: (target: OllamaTarget, signal?: AbortSignal) => Promise<OllamaTagModel[]>;
-  /** `removePartialModelBlobs()` of src/local-model/runtime.ts: what an interrupted download left in the model store. Resolves with the bytes freed. */
-  removePartialModelBlobs: (paths?: LocalModelPaths) => Promise<number>;
-  /** `measureModelStore()` of src/local-model/runtime.ts: what the model store takes on disk, in bytes. */
-  measureModelStore: (paths?: LocalModelPaths) => Promise<number>;
-  // src/local-model/developer-tools.ts
-  checkDeveloperTools: () => Promise<LocalModelDeveloperTools>;
-  // src/cli-install-runner.ts
-  stockInstallCommand: (id: string) => string | undefined;
-  tryBeginCliInstall: (id: string) => (() => void) | null;
-  runInstallCommand: (command: string, options?: RunInstallCommandOptions) => Promise<CliInstallResult>;
-  /** Forgets the cached lookups of the CLI's binaries, then says whether its binary is found now. */
-  recheckCliInstalled: (cli: string) => Promise<boolean>;
-  /** Writes one admin audit line (`appendAdminAudit()`). */
-  audit: (entry: { admin: string; action: string; target: string; ip?: string; detail?: unknown }) => Promise<void>;
-  // src/local-model/connect.ts
-  /** What is saved under the reserved id and what the settings flag is, read before the connection is claimed. Writes nothing. */
-  inspectLocalEndpoint: (input: LocalEndpointInput) => Promise<LocalEndpointInspection>;
-  connectLocalModel: (input: ConnectLocalModelInput) => Promise<ConnectResult>;
-  moveLocalEndpoint: (port: number) => Promise<void>;
-  /** Puts our endpoint record back when it is gone (after a config-backup restore). True when it was added. */
-  ensureLocalEndpoint: (input: LocalEndpointInput) => Promise<boolean>;
-  disconnectLocalModel: (input: { flagWasEnabled: boolean }) => Promise<void>;
-  /** Whether a saved endpoint already has the reserved id (asked before a first install, so the answer comes before the download). */
-  isEndpointIdTaken: () => Promise<boolean>;
-  // src/local-model/state-store.ts
-  readState: () => Promise<LocalModelStateFile>;
-  mutateState: (
-    fn: (current: LocalModelStateFile) => LocalModelStateFile | undefined
-  ) => Promise<{ before: LocalModelStateFile; after: LocalModelStateFile | undefined }>;
-  pin: LocalModelRuntimePin;
-  /** Default `localModelPaths(pin.version)`, built when it is first needed. */
-  paths?: LocalModelPaths;
-  /** The clock of the progress throttle and the digest re-read, in milliseconds. */
-  now: () => number;
-}
-
-/** The install as the routes and the server see it. One per process. */
-export interface LocalModelService {
-  /**
-   * The `install` object of the GET. Never throws. `harnessFacts`: the facts a caller already
-   * built for the same answer (the GET builds them for the recommendation), so they are not
-   * built twice; without them the service builds its own.
-   */
-  view(options?: { harnessFacts?: readonly HarnessFact[] }): Promise<LocalModelInstallView>;
-  /**
-   * Whether a session may be started on the saved endpoint `endpointId` right now. `undefined`:
-   * yes, which is also the answer for every endpoint that is not this feature's. Otherwise the
-   * error that refuses the launch. While a job that changes the model in use is running or
-   * stopped (any state but `installed` that holds a connection of ours) it is `job-unfinished`.
-   * While the runtime child ConclaveHub started is not alive (whatever answers on the port then
-   * is not ours), the reason is the one that is known: `port-in-use`, `runtime-stopped`,
-   * `runtime-start-failed`, else `runtime-not-running`.
-   * While it runs, the digest is read again: `model-changed` when it is not the stored one or
-   * the model is gone. Every path that starts a coding agent on the managed endpoint asks
-   * this first (see the file header for the list). Never throws.
-   */
-  launchRefusal(endpointId: string): Promise<LocalModelInstallError | undefined>;
-  /**
-   * `launchRefusal()` as one plain English sentence, plus the one check it does not make: on
-   * the managed endpoint only the model that was installed and checked may be started, so a
-   * model somebody pulled through the runtime's port is not launched. `undefined`: start it.
-   * What the session launch paths call. Never throws.
-   */
-  launchRefusalMessage(endpointId: string, modelId: string): Promise<string | undefined>;
-  /** What the GET passes to `recommend()`: the stored measured total and the runtime download that is still needed. */
-  recommendOptions(): Promise<RecommendOptions>;
-  /**
-   * `POST /api/local-model/install`. Answers once the job is STARTED; the job runs on in the
-   * server. From `installed` it adds a model: the earlier ones stay in the library, and the new
-   * one becomes the model in use when the job ends. `liveSessionNames` as for `remove()`: not
-   * empty answers 409 `sessions-open` while a connection of ours exists.
-   */
-  install(
-    request: LocalModelInstallRequest,
-    actor: LocalModelActor,
-    liveSessionNames?: readonly string[]
-  ): Promise<LocalModelVerbResult>;
-  /**
-   * `POST /api/local-model/use`: switch to a checked model of the library. Answers once the
-   * job (`USE_JOB_STEPS`) is STARTED. Nothing is downloaded. `liveSessionNames` as for
-   * `remove()`.
-   */
-  use(
-    request: LocalModelUseRequest,
-    actor: LocalModelActor,
-    liveSessionNames?: readonly string[]
-  ): Promise<LocalModelVerbResult>;
-  /**
-   * `DELETE /api/local-model/models`: delete one model from the store, through the runtime.
-   * The name must be in the server's own listing (the library or the runtime's tags). Refused
-   * for the model of the installation or of the current job, while a job runs and while the
-   * runtime is down.
-   */
-  deleteLibraryModel(request: LocalModelDeleteRequest, actor?: LocalModelActor): Promise<LocalModelVerbResult>;
-  /**
-   * `POST /api/local-model/agent`: install one more coding agent beside an installed model.
-   * Answers once the installer is STARTED; it runs on in the server, and the view's
-   * `harnesses` says how it stands. Not a job: the state stays `installed` and sessions go on.
-   * The agent must be a row of `harnesses` that offers `install`; one that can already be
-   * started answers with the view as it is. One installer at a time (409 `job-running`).
-   */
-  installAgent(request: LocalModelAgentRequest, actor: LocalModelActor): Promise<LocalModelVerbResult>;
-  /** `POST /api/local-model/cancel`. Answers once the step in flight was interrupted. */
-  cancel(): Promise<LocalModelVerbResult>;
-  /**
-   * `POST /api/local-model/resume`. `liveSessionNames` as for `remove()`: with `newPort` and a
-   * connection of ours, not empty answers 409 `sessions-open`.
-   */
-  resume(
-    request: LocalModelResumeRequest,
-    actor: LocalModelActor,
-    liveSessionNames?: readonly string[]
-  ): Promise<LocalModelVerbResult>;
-  /**
-   * `POST /api/local-model/runtime`. `liveSessionNames` as for `remove()`: Stop and a start on
-   * another port answer 409 `sessions-open` while one of them uses the model, because their
-   * coding agents keep calling the address they were started with.
-   */
-  runtime(request: LocalModelRuntimeRequest, liveSessionNames?: readonly string[]): Promise<LocalModelVerbResult>;
-  /**
-   * `DELETE /api/local-model`. `liveSessionNames` is what `sessionNamesUsingEndpoint()` found:
-   * not empty answers 409 `sessions-open` while a connection of ours exists. Else: stop the
-   * runtime, remove our endpoint record, restore the settings flag when this feature switched
-   * it on and no other endpoint is left, delete the runtime and the private home and (when
-   * asked) the models. The coding agent stays. A refused write of the endpoint store or of the
-   * settings REJECTS, before any file is deleted.
-   */
-  remove(
-    request: LocalModelRemoveRequest,
-    liveSessionNames: readonly string[],
-    actor?: LocalModelActor
-  ): Promise<LocalModelVerbResult>;
-  /**
-   * Called once when the server starts. An interrupted job becomes `paused`. With a model
-   * installed: the saved endpoint record is put back when it is gone, a runtime that was not
-   * stopped is started (an own orphan on the port is adopted or replaced, another listener is
-   * `port-in-use`) and the digest is read again. In every other case a runtime an earlier
-   * server left behind is ended: nothing would use it, and it holds the model's memory.
-   * Never throws, and never keeps the server from starting.
-   */
-  boot(): Promise<void>;
-  /** Called when the server stops, beside `stopDeepSeekWeb()`: aborts a job in flight (it reads `paused` at the next boot) and stops the runtime. */
-  shutdown(): Promise<void>;
-  /** What the runtime supervisor reports through `onChange`: the pid of a child the moment it is spawned, a new pid after a restart, the budget line. Stored, never thrown. */
-  onRuntimeChange(status: RuntimeStatus): void;
-  /** Resolves once no job is in flight and no coding agent is being installed. For `shutdown()` and for tests. */
-  idle(): Promise<void>;
-}
+export {
+  INSTALL_STATE_TABLE,
+  INSTALL_STEP_TABLE,
+  USE_JOB_STEPS,
+  type InstallJobEvent,
+  type InstallJobEventType,
+  INSTALL_TRANSITIONS,
+  libraryOf,
+  upsertLibraryEntry,
+  jobSteps,
+  reduceInstallJob,
+} from './install/state.js';
+export {
+  type InstallLiveFacts,
+  buildInstallError,
+  installedBlocker,
+  buildLibraryRows,
+  buildHarnessRows,
+  allowedActions,
+  buildInstallView,
+  markLibraryCandidates,
+  formatInstallMessage,
+} from './install/view.js';
+export {
+  type LocalModelActor,
+  type LocalModelVerbResult,
+  type LocalModelServiceDeps,
+  type LocalModelService,
+} from './install/service-types.js';
 
 /** How often a download's progress is written to the state file. The window reads the live figure, not the file. */
 const PROGRESS_FLUSH_MS = 5_000;
+
 /** How long a digest read stays good for the view. A session launch always reads it again. */
 const DIGEST_RECHECK_MS = 30_000;
+
 /** How long a read of the runtime's listings may take. */
 const RUNTIME_READ_TIMEOUT_MS = 5_000;
+
 /** How long the runtime's list of models stays good for the view. Every verb and step that changes the store throws it away. */
 const TAGS_RECHECK_MS = 5_000;
+
 /** How long a measurement of the model store stays good for the view. */
 const STORE_RECHECK_MS = 30_000;
+
 /** How long the view waits for the FIRST listing and measurement. Later ones are read in the background. */
 const FIRST_LISTING_WAIT_MS = 300;
+
 /** The window a download speed is measured over when the source reports none. */
 const SPEED_WINDOW_MS = 5_000;
+
 /** How much of an installer's output is kept as the error detail. */
 const INSTALLER_DETAIL_CHARS = 1_000;
 
@@ -1313,6 +312,7 @@ type StepOutcome =
   | { kind: 'fail'; code: LocalModelErrorCode; vars?: Record<string, string>; detail?: string; nextModelId?: string };
 
 const DONE: StepOutcome = { kind: 'done' };
+
 const CANCELLED: StepOutcome = { kind: 'cancelled' };
 
 const baseUrlOf = (port: number): OllamaTarget => ({ baseUrl: `http://127.0.0.1:${port}` });

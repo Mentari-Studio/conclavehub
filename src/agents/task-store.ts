@@ -76,6 +76,12 @@ export interface Task {
   /** Who accepted or rejected a result in review (agent id, or 'human'). */
   checkedBy?: string;
   attempts: number;
+  /** Times the whole priority list was started over after technical failures on every entry. */
+  rounds?: number;
+  /** Models whose CLI was started once more after a technical failure; the next one moves on. */
+  restarted?: string[];
+  /** Times its result was sent back (failed check, rejection). A CLI that died is not the worker's fault. */
+  sentBack?: number;
   dedupeKey: string;
   createdAt: number;
   updatedAt: number;
@@ -100,12 +106,14 @@ export type TaskEvent =
   | { type: 'reject'; reason: string; by?: string; now: number }
   | { type: 'fail'; reason: string; now: number }
   | { type: 'cancel'; reason: string; now: number }
-  | { type: 'hold'; reason: string; now: number }
+  | { type: 'hold'; reason: string; newRound?: boolean; now: number }
   | {
       type: 'requeue';
       reason: string;
       benchCli?: string;
       verifyFeedback?: string;
+      sentBack?: boolean;
+      restarted?: string;
       expectedWorkerSessionId?: string;
       now: number;
     }
@@ -178,7 +186,9 @@ export function reduceTask(t: Task, e: TaskEvent): Task {
     case 'cancel':
       return { ...base, state: 'cancelled', reason: e.reason, endedAt: e.now };
     case 'hold':
-      return { ...base, reason: e.reason };
+      return e.newRound
+        ? { ...base, reason: e.reason, triedClis: [], restarted: [], rounds: (t.rounds ?? 0) + 1 }
+        : { ...base, reason: e.reason };
     case 'requeue':
       if (e.expectedWorkerSessionId !== undefined && t.workerSessionId !== e.expectedWorkerSessionId)
         throw new AgentStoreError(`Task ${t.id} has another worker session`, 'conflict');
@@ -189,6 +199,8 @@ export function reduceTask(t: Task, e: TaskEvent): Task {
         workerSessionId: undefined,
         result: undefined,
         verifyFeedback: e.verifyFeedback,
+        sentBack: (t.sentBack ?? 0) + (e.sentBack ? 1 : 0),
+        restarted: e.restarted ? [...(t.restarted ?? []), e.restarted] : t.restarted,
         triedClis: e.benchCli ? [...new Set([...(t.triedClis ?? []), e.benchCli])] : t.triedClis,
       };
     case 'retry':
@@ -200,6 +212,9 @@ export function reduceTask(t: Task, e: TaskEvent): Task {
         verifyFeedback: undefined,
         checkedBy: undefined,
         endedAt: undefined,
+        sentBack: 0,
+        restarted: [],
+        rounds: 0,
         triedClis: [],
       };
   }

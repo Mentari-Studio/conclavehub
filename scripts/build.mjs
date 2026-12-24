@@ -8,7 +8,7 @@
  *   1. TypeScript compilation
  *   2. Copy static assets (web/public, templates)
  *   3. Build vendor xterm bundles
- *   4. Minify frontend assets (app.js, styles.css, mobile.css)
+ *   4. Join the workspace UI's modules and stylesheets into a few minified files
  *   5. Content-hash cache busting (rename assets, rewrite index.html)
  *   6. Compress with gzip + brotli
  */
@@ -137,14 +137,20 @@ appendFileSync(
     '}\n'
 );
 
-// 4. Minify active ConclaveHub frontend assets
-for (const rel of [
-  'sanitize-html.js',
-  'conclavehub/style.css',
-  'conclavehub/page-layout.css',
-  'ui/tokens.css',
-  'ui/components.css',
-]) {
+// 4. Join and minify the workspace UI. The source is many small modules and stylesheets, which the browser
+// can load as they are (that is what dev does), but one request per file is slow on a phone.
+const UI = 'dist/web/public/conclavehub';
+const UI_ENTRIES = ['app.js', 'terminal.js', 'character/bake-worker.js', 'character/preview-render.js'];
+run(
+  'bundle workspace UI scripts',
+  `npx esbuild ${UI_ENTRIES.map((file) => `${UI}/${file}`).join(' ')} --bundle --splitting --minify --format=esm` +
+    ` --outdir=${UI} --outbase=${UI} --chunk-names=chunks/[name]-[hash] --allow-overwrite --log-level=error`
+);
+run(
+  'bundle workspace UI styles',
+  `npx esbuild ${UI}/styles/index.css --bundle --minify --outfile=${UI}/styles/index.css --allow-overwrite`
+);
+for (const rel of ['sanitize-html.js', 'conclavehub/theme.js', 'ui/tokens.css', 'ui/components.css']) {
   const target = join(ROOT, 'dist/web/public', rel);
   if (existsSync(target)) {
     run(
@@ -158,13 +164,9 @@ for (const rel of [
 console.log('\n[build] content-hash cache busting');
 {
   const distPublic = join(ROOT, 'dist/web/public');
-  const HASHABLE = [
-    'ui/tokens.css',
-    'ui/components.css',
-    'conclavehub/style.css',
-    'conclavehub/page-layout.css',
-    'sanitize-html.js',
-  ].filter((file) => existsSync(join(distPublic, file)));
+  const HASHABLE = ['ui/tokens.css', 'ui/components.css', 'conclavehub/styles/index.css', 'sanitize-html.js'].filter(
+    (file) => existsSync(join(distPublic, file))
+  );
   const manifest = {};
   for (const file of HASHABLE) {
     const filePath = join(distPublic, file);
@@ -230,7 +232,7 @@ console.log('\n[build] content-hash cache busting');
 // 6. Compress with gzip + brotli
 run(
   'compress',
-  `for f in dist/web/public/*.js dist/web/public/conclavehub/*.js dist/web/public/conclavehub/*.css dist/web/public/conclavehub/*.html dist/web/public/ui/*.css dist/web/public/vendor/*.js dist/web/public/vendor/*.css; do` +
+  `for f in dist/web/public/*.js dist/web/public/conclavehub/*.js dist/web/public/conclavehub/chunks/*.js dist/web/public/conclavehub/styles/index.*.css dist/web/public/conclavehub/*.html dist/web/public/ui/*.css dist/web/public/vendor/*.js dist/web/public/vendor/*.css; do` +
     ` [ -f "$f" ] && gzip -9 -k -f "$f" && { brotli -9 -k -f "$f" 2>/dev/null || true; }; done`
 );
 

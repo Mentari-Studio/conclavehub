@@ -402,23 +402,10 @@ describe('No-Auth Server Startup Policy', () => {
     expect(res.status).toBe(200);
   });
 
-  it('starts with a loud warning (not a hard failure) on a non-loopback bind without a password', async () => {
-    // Policy (0.9.0): loopback is the safe default, but opting into a non-loopback
-    // bind without a password no longer refuses to start — it starts and warns,
-    // pointing at how to secure it. See docs/security-architecture.md.
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  it('refuses to start on a non-loopback bind without a password', async () => {
     const networkServer = new WebServer(0, false, true, '0.0.0.0');
-
-    await expect(networkServer.start()).resolves.toBeUndefined();
-    const res = await fetch(`http://localhost:${networkServer.boundPort}/api/status`);
-    expect(res.status).toBe(200);
-
-    const warned = warnSpy.mock.calls.flat().join('\n');
-    expect(warned).toMatch(/non-loopback host|NO password/i);
-    expect(warned).toMatch(/CONCLAVEHUB_PASSWORD/);
-
-    warnSpy.mockRestore();
-    await networkServer.stop();
+    await expect(networkServer.start()).rejects.toThrow(/without a password[\s\S]*CONCLAVEHUB_PASSWORD/);
+    expect(networkServer.boundPort).toBeFalsy();
   });
 
   it('allows non-loopback startup when CONCLAVEHUB_PASSWORD is configured', async () => {

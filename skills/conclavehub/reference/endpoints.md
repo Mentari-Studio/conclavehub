@@ -52,7 +52,7 @@ everything, including the user's browser through a tunnel (tunneled traffic arri
    (`session-cli-builder.ts:167-189`) spawns with `...process.env` and deletes only
    `COLORTERM` and `CLAUDECODE`. Nothing strips the password. (On the tmux path it
    arrives by tmux-server inheritance rather than an explicit export:
-   `buildEnvExports()` in `tmux-manager.ts:1603` never names it, so a tmux server that
+   `buildEnvExports()` in `tmux-manager.ts` never names it, so a tmux server that
    outlived the ConclaveHub process which had the password can leave a pane without it.
    That is what the fallbacks below are for.)
 2. **The data dir's `.env`**, the same fallback the `conclavehub attach` CLI uses. It is
@@ -179,7 +179,7 @@ while `GET /api/v1/sessions/:id` happily returns the session.
 
 **It means** the write did not land. tmux `send-keys` succeeds against a dead pane, so
 the route probes the pane and rewrites `delivered` to false when the worker inside it is
-gone (`session-routes.ts:1284-1293`). Nothing was written, so no turn is coming: the
+gone (`web/routes/sessions/`). Nothing was written, so no turn is coming: the
 server releases its own waiter immediately rather than making you burn the timeout,
 which is what sets `ended:true`, and it rewrites `aborted` back to `false` because you
 are still reading the response. The session object outliving the worker is normal, and
@@ -245,7 +245,7 @@ minutes, never retry the credential.
 flushed slightly *after* the `stop` hook fires, so a read taken the instant the wait
 returns is too early (verified live: empty on the first call, full prose seconds later).
 It is also `""` before the worker's first completed turn, and permanently `""` for
-`shell`, `opencode`, `gemini`, `antigravity`, `pi`, `grok`, `omp`, `copilot` and `jcode`, which write no transcript at
+`shell`, `opencode`, `antigravity`, `pi`, `grok`, `omp`, `copilot` and `jcode`, which write no transcript at
 all. `deepseek` is NOT one of those — it is read from `$DSH_HOME/sessions/**` and lags
 for the same reason claude does (the harness finalizes the assistant message just after
 it reports `idle`), so poll it the same way.
@@ -349,7 +349,7 @@ ESC=$(printf '\033')
 
 `POST /api/v1/quick-start` body (all optional):
 `{"caseName":"worker-1","mode":"claude","sessionName":"auth-worker","effort":"high"}`
-,  `mode` ∈ `claude|shell|opencode|codex|gemini|antigravity|pi|grok|deepseek|omp|copilot|jcode`; response is
+,  `mode` ∈ `claude|shell|opencode|codex|antigravity|pi|grok|deepseek|omp|copilot|jcode`; response is
 `.data.{sessionId, caseName, casePath}`. Creates the case directory (a real directory
 on the user's disk) if missing, do not retry it in a loop, and remember the name.
 
@@ -363,7 +363,7 @@ a soft default the worker can change with `/advisor`. Remote and docker cases re
 ⚠️ A `mode` whose CLI is **not installed on the server** fails the spawn with
 `OPERATION_FAILED`; it never falls back to claude. Probe first whenever you did not pick
 the mode yourself: `GET /api/v1/claude/status`, `GET /api/v1/opencode/status`,
-`GET /api/v1/codex/status`, `GET /api/v1/gemini/status`, `GET /api/v1/antigravity/status`, `GET /api/v1/grok/status`, `GET /api/v1/deepseek/status`,
+`GET /api/v1/codex/status`, `GET /api/v1/status`, `GET /api/v1/antigravity/status`, `GET /api/v1/grok/status`, `GET /api/v1/deepseek/status`,
 `GET /api/v1/pi/status`, `GET /api/v1/omp/status`, `GET /api/v1/copilot/status` and `GET /api/v1/jcode/status` each return `.data.{available, path}` (no session needed).
 Pi's, grok's, OMP's, Copilot's and jcode's also carry `.data.version`, because `pi` is a short generic name,
 `grok` is a name with npm squatters, `omp` is a similarly short name, `copilot` is a generic one, and an
@@ -404,7 +404,7 @@ a directory that is not a case (body takes `workingDir`, `mode`, `name`, `effort
 differences that break copied code:
 
 - The id is at **`.data.session.id`**, not quick-start's `.data.sessionId`
-  (the `POST /api/sessions` handler in `session-routes.ts` returns `{ session: lightState }`).
+  (the `POST /api/sessions` handler in `web/routes/sessions/` returns `{ session: lightState }`).
 - **It spawns no PTY.** The session exists with `pid:null` and nothing running, so
   `wait?until=exit` answers `exit` immediately. Follow it with
   `POST /api/v1/sessions/:id/interactive` (claude and the other agent CLIs) or
@@ -433,9 +433,9 @@ callers send no body at all.
   and the `\r` submits all lines (without `useMux`, multi-line input is written straight
   into the pane). To send a bare Enter (confirm a dialog), send `{"input":"\r"}`.
 - `input` is capped at **65536** characters. ⚠️ **Two caps disagree and the smaller one
-  is the real one**: the Zod schema allows 100000 (`schemas.ts:1035`), so a 65537-to-100000
+  is the real one**: the Zod schema allows 100000 (`web/schemas/`), so a 65537-to-100000
   character body passes validation and *then* 400s at the route against
-  `MAX_INPUT_LENGTH` = `64 * 1024` (`session-routes.ts:1158`, `config/terminal-limits.ts:12`).
+  `MAX_INPUT_LENGTH` = `64 * 1024` (`web/routes/sessions/`, `config/terminal-limits.ts:12`).
   The error message says "bytes" but the check counts JS string length, so it is really
   characters. Either way **nothing is typed** on rejection; it is not a truncation.
   Since the value is one line anyway, a prompt that big means you are pasting a file
@@ -455,7 +455,7 @@ turn and leaves the conversation intact.
 
 `\u001b` is the JSON escape for the ESC byte (`\x1b` is **not** valid JSON and the body
 will 400). It survives to the pane because `sendInput` strips only `\r` and `\n` and
-then `trimEnd()`s (`tmux-manager.ts:2975`, second copy at `:3132`), and `0x1b` is not JS
+then `trimEnd()`s (`tmux-manager.ts`), and `0x1b` is not JS
 whitespace, so an Esc-only body takes the text-without-Enter branch and reaches
 `send-keys -l` intact. In-repo proof: the Approvals deny path sends exactly `'\x1b'`
 this way (`approval-routes.ts:43`).
@@ -463,7 +463,7 @@ this way (`approval-routes.ts:43`).
 - **Send it alone, with no `\r`.** Esc is a keypress, not a line.
 - ⚠️ **`POST /api/sessions/:id/send-key` is NOT this endpoint.** Its allowlist is
   exactly `S-Enter` and `C-Enter`, both mapping to hex `0a`
-  (`session-routes.ts:1490-1499`); anything else is a 400 `INVALID_INPUT: Key not
+  (`web/routes/sessions/`); anything else is a 400 `INVALID_INPUT: Key not
   allowed`. There is no named `Escape` key.
 - ⚠️ **One Esc does not always land** (observed, not guaranteed by this API: what Esc
   does after it reaches the pane is claude's own behavior, not ConclaveHub's). An
@@ -486,7 +486,7 @@ screen.
 Quirks that will bite you:
 
 - ⚠️ **`run-summary` IS enveloped: read `.data.summary`.** The handler returns a bare
-  `{summary}` (`session-routes.ts:997-1012`), but a global `preSerialization` hook
+  `{summary}` (`web/routes/sessions/`), but a global `preSerialization` hook
   (`server.ts:696-711`) wraps every `/api/*` object payload that lacks a `success` key
   into `{success:true,data:payload}`, so the wire shape is
   `{"success":true,"data":{"summary":{…}}}`. Reading `.summary` off the top level gets
@@ -496,7 +496,7 @@ Quirks that will bite you:
 - ⚠️ **`active-tools` proves presence, never absence.** It is fed by the BashToolParser,
   which reads Claude's rendered `● Bash(…)` lines, and `_processExpensiveParsers`
   returns early for every external CLI mode (`session.ts:~2225`), so it is permanently
-  `[]` on `opencode`/`codex`/`gemini`/`antigravity`/`pi`/`grok`/`deepseek`/`omp`/`copilot`/`jcode`. ⚠️ **`shell` is NOT one of those**
+  `[]` on `opencode`/`codex`/`antigravity`/`pi`/`grok`/`deepseek`/`omp`/`copilot`/`jcode`. ⚠️ **`shell` is NOT one of those**
   (`isExternalCliMode` covers only those external CLIs), so the parser does
   run on a shell worker, and `TEXT_COMMAND_PATTERN` (`bash-tool-parser.ts:89`) matches
   bare `tail|cat|head|less|grep|watch|multitail <path>` lines with no `● Bash(` wrapper:

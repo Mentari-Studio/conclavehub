@@ -56,7 +56,7 @@ own head: the worker enforcing the cap is the one who has to be told about it.
 | synchronize on end of turn | HTTP `wait until=stop` (fires for message-initiated turns too, verified live) |
 | liveness / death check | HTTP `wait?until=exit` |
 | interrupt a running turn (break-glass) | HTTP input, a bare `\x1b` with no `\r` |
-| non-claude modes (`shell`/`opencode`/`codex`/`gemini`/`antigravity`/`pi`/`grok`/`deepseek`/`omp`/`copilot`/`jcode`) | HTTP only (no other CLI has messaging) |
+| non-claude modes (`shell`/`opencode`/`codex`/`antigravity`/`pi`/`grok`/`deepseek`/`omp`/`copilot`/`jcode`) | HTTP only (no other CLI has messaging) |
 | delete | HTTP, via SKILL.md's `delete_session` guard |
 
 ## Availability: probe, never assume
@@ -89,9 +89,9 @@ verbatim (verified live):
     msgtest-worker-cf [325aae]  ·  interactive  ·  idle  ·  tmux conclavehub-cfb1b544:@96.%96  ·  started 10s ago
 
 The `tmux` column is the join key: ConclaveHub names a LOCAL worker's tmux session
-`conclavehub-<first 8 chars of the ConclaveHub session id>` (`tmux-manager.ts:1757`), so
+`conclavehub-<first 8 chars of the ConclaveHub session id>` (`tmux-manager.ts`), so
 `conclavehub-cfb1b544` identifies your quick-start's `sessionId`. Docker and remote-SSH
-workers use deliberately different names (`conclavehub-dkr-<id8>`, `tmux-manager.ts:1016`;
+workers use deliberately different names (`conclavehub-dkr-<id8>`, `tmux-manager.ts`;
 `conclavehub-ssh-<id8>`, `:867`), which is one reason a host-side lead never joins to them
 (the other, decisive one, is that they are in another registry entirely: see the pairing
 matrix). The peer NAME (`msgtest-worker-cf`) is assigned by Claude Code, derived from the
@@ -100,7 +100,7 @@ the case name, read it from the listing.
 
 From ConclaveHub 1.16 a LOCAL claude spawn passes `--name <session name>` when the local
 CLI is 2.1.224+ (`buildNameCliArgs`, `session-cli-builder.ts:97-101`, wired in at
-`tmux-manager.ts:797`), so a worker's peer name usually IS its ConclaveHub session name
+`tmux-manager.ts`), so a worker's peer name usually IS its ConclaveHub session name
 (verified live: a quick-start `sessionName` is listed as that exact peer name, and
 the worker's messages arrive tagged `from-name="<that name>"`; a derived-name worker's
 messages carry no `from-name`). Name your workers: a quick-start WITHOUT
@@ -113,7 +113,7 @@ and an auto name are NOT passed (with `pinCliSessionName` off, the default), so 
 `msgtest-worker` rather than `w9-msgtest`. The flag is fail-closed (older/unknown CLI omits it, because an
 unknown flag aborts startup and would kill every spawn) and allowlist-sanitized (a name of
 only unsafe characters is dropped), and the docker/remote builders never see it at all
-(`tmux-manager.ts:782-789`), which is why the `tmux` column stays the canonical join key
+(`tmux-manager.ts`), which is why the `tmux` column stays the canonical join key
 rather than the name.
 
 Scriptable probe + name lookup, against the registry Claude Code maintains (one JSON
@@ -165,8 +165,8 @@ messaging does not bypass it.
   and no `clientId`/`seq`: delivery is exactly-once by construction. There is no
   documented length cap on a message (unverified either way), unlike the HTTP path,
   whose effective cap is **65536 characters**: `SessionInputWithLimitSchema` allows 100000
-  (`schemas.ts:1035`) and the route then rejects anything over `MAX_INPUT_LENGTH`
-  = `64 * 1024` (`session-routes.ts:1158`, `config/terminal-limits.ts:12`), so
+  (`web/schemas/`) and the route then rejects anything over `MAX_INPUT_LENGTH`
+  = `64 * 1024` (`web/routes/sessions/`, `config/terminal-limits.ts:12`), so
   65537..100000 passes validation and *then* 400s. Sizing an HTTP fallback for a message
   that went out fine is where that bites.
 
@@ -342,7 +342,7 @@ starts.
 3. **A documented break-glass, and rehearse the order.** ESC first, over HTTP, to end the
    current turn: `POST /api/v1/sessions/:id/input` with a bare `\x1b` and NO `\r`. That
    survives the write path because it strips only `\r` and `\n` then `trimEnd()`s, and
-   `0x1b` is not JS whitespace (`tmux-manager.ts:2975`; in-repo proof that ESC is sent
+   `0x1b` is not JS whitespace (`tmux-manager.ts`; in-repo proof that ESC is sent
    this way: `approval-routes.ts:43`). `POST /api/sessions/:id/send-key` is NOT this: its
    allowlist is S-Enter/C-Enter only. THEN send a final message: "stop now, reply with
    what you have". The order matters: a message delivered mid-turn is read between tool
@@ -352,7 +352,7 @@ Without a break-glass, a pair with a bad brief is a token bonfire with no off sw
 
 ### Mixed fleets: the pairing matrix
 
-Non-claude workers (`shell`, `opencode`, `codex`, `gemini`, `antigravity`, `pi`, `grok`, `deepseek`, `omp`, `copilot`, `jcode`) cannot be peers
+Non-claude workers (`shell`, `opencode`, `codex`, `antigravity`, `pi`, `grok`, `deepseek`, `omp`, `copilot`, `jcode`) cannot be peers
 at all; no other CLI has this feature. Their tasks route over HTTP, and you never mention
 messaging in their briefs. The claude half of the fleet can use messaging among itself,
 subject to the namespace rule: **messaging works between two sessions that share one
@@ -362,9 +362,9 @@ filesystem and one socket directory**, which is narrower than "same fleet".
 | --- | --- | --- | --- |
 | host-local claude | host-local claude | yes | one registry, one socket dir |
 | host-local claude | in-container claude (docker case) | no | the container has its own filesystem; the workspace bind mount carries neither `~/.claude` nor the socket dir |
-| in-container claude | another worker in the SAME container | yes | same filesystem, and their in-container tmux names are `conclavehub-dkr-<id8>` (`tmux-manager.ts:1016`) |
+| in-container claude | another worker in the SAME container | yes | same filesystem, and their in-container tmux names are `conclavehub-dkr-<id8>` (`tmux-manager.ts`) |
 | in-container claude | a different container | no | separate filesystems |
-| host-local claude | remote-SSH case | no | the agent runs on another machine (`conclavehub-ssh-<id8>`, `tmux-manager.ts:867`); the local socket layer never sees it. Claude Code's cross-machine path (Remote Control) is reply-only and cannot be initiated from here |
+| host-local claude | remote-SSH case | no | the agent runs on another machine (`conclavehub-ssh-<id8>`, `tmux-manager.ts`); the local socket layer never sees it. Claude Code's cross-machine path (Remote Control) is reply-only and cannot be initiated from here |
 | anything | any non-claude mode | no | no messaging in those CLIs; skip the probe entirely |
 
 Two consequences worth internalizing. First, **two workers can be peers to each other and
@@ -372,7 +372,7 @@ unreachable from you**: the same-container row means an in-container pair can co
 while your host-side lead can only reach either of them over HTTP. Second, a host-side
 orchestrator will never find a docker or remote worker in `ListAgents`, and that is the
 expected outcome, not a probe failure to retry. In-container spawns also never carry
-`--name` (the flag is built only in the local spawn path, `tmux-manager.ts:780-788`), so
+`--name` (the flag is built only in the local spawn path, `tmux-manager.ts`), so
 their peer names are always derived.
 
 Not in the matrix because they are not separate sessions: **your own subagents and
@@ -398,7 +398,7 @@ the bypass-to-bypass path is what was verified live here.
    `normal` spawns prompting-class workers, and a bypass lead messaging one gets
    held: in an unattended worker pane nobody answers the dialog and the message dies.
    You CAN read the global setting (`GET /api/v1/settings` returns settings.json verbatim,
-   `system-routes.ts:649-650`, and `claudeMode` is a key in it, `schemas.ts:931`), so read
+   `web/routes/system/`, and `claudeMode` is a key in it, `web/schemas/`), so read
    it to predict the class. What you cannot read is the PER-SESSION effective value:
    `toState()` carries `mode` but no `claudeMode` (`session.ts:1170`), and in multi-user
    mode the value is downgraded per owner (`resolveClaudeModeForUsername`,

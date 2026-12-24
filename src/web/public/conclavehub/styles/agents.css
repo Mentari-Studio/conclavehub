@@ -1,0 +1,665 @@
+/* Agents and one agent. */
+
+/* The Agents page keeps its roomier head. */
+.pg-agents .pg-main:has(> .pg-head) {
+  gap: var(--ui-space-5);
+  padding-top: var(--ui-space-6);
+}
+.pg-agents .pg-main > .pg-head {
+  align-items: flex-end;
+  gap: var(--ui-space-4);
+}
+.pg-agents .pg-main > .pg-head > .pg-head-text {
+  flex-flow: column;
+  align-items: stretch;
+  gap: var(--ui-space-2);
+}
+.pg-agents .pg-main > .pg-head h1 {
+  font-size: 26px;
+}
+/* Sidebar horizontal divider + icon+text utility row (Backup / Import). */
+.pg-nav-hr {
+  border: 0;
+  border-top: 1px solid var(--ui-border);
+  margin: var(--ui-space-2) var(--ui-space-3);
+  width: auto;
+}
+.pg-nav-utils {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ui-space-2);
+  padding: 0 var(--ui-space-3) var(--ui-space-2);
+}
+/* Global & Per-Agent Fallback Priority Chain Editor. */
+.chain-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+}
+.chain-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1.28fr) minmax(120px, 0.72fr) minmax(128px, 0.6fr) auto;
+  align-items: center;
+  gap: var(--ui-space-2);
+  padding: 8px 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-2);
+  transition:
+    opacity 120ms ease,
+    box-shadow 120ms ease;
+}
+.chain-row.is-dragging {
+  opacity: 0.45;
+  border-color: var(--ui-accent);
+}
+.chain-row.is-drag-over-top {
+  box-shadow: 0 -3px 0 0 var(--ui-accent);
+}
+.chain-row.is-drag-over-bottom {
+  box-shadow: 0 3px 0 0 var(--ui-accent);
+}
+.chain-row-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.chain-drag-handle {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: var(--ui-control-h);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-muted);
+  cursor: grab;
+  touch-action: none;
+}
+.chain-drag-handle:hover {
+  background: var(--ui-surface);
+  border-color: var(--ui-border);
+  color: var(--ui-text);
+}
+.chain-drag-handle:active {
+  cursor: grabbing;
+}
+.chain-pick-card {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--ui-control-h);
+  padding: 6px 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease;
+}
+.chain-pick-card {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+}
+.chain-pick-card:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.chain-pick-val {
+  font-size: 13.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.chain-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-surface-3);
+  color: var(--ui-text-2);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.chain-step-num.primary {
+  background: var(--ui-accent);
+  color: var(--ui-accent-ink);
+}
+.chain-row-btns {
+  display: inline-flex;
+  align-items: center;
+}
+.chain-test-result {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.chain-test-result:empty {
+  display: none;
+}
+.chain-test-result.is-failed {
+  color: var(--ui-error-text);
+}
+.chain-row-btns .btn {
+  min-width: 30px;
+  height: var(--ui-control-h);
+  padding: 0 8px;
+}
+@media (max-width: 640px) {
+  .chain-row-btns {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+  }
+}
+.pg-util-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: var(--ui-control-h-sm);
+  padding: 0 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface);
+  color: var(--ui-text-2);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: none;
+  transition:
+    background 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+.pg-util-btn:hover {
+  background: var(--ui-surface-2);
+  border-color: var(--ui-border-strong);
+  color: var(--ui-text);
+}
+/* A field that can be changed looks like the other pickers: a frame and an up-down arrow. */
+.chain-pick-card {
+  position: relative;
+}
+.chain-pick-card:not(:disabled) {
+  padding-inline-end: 34px;
+  border-color: var(--ui-border-strong);
+}
+.chain-pick-card > svg {
+  position: absolute;
+  inset-inline-end: 10px;
+  top: calc(50% - 8px);
+  color: var(--ui-text-2);
+}
+@media (min-width: 641px) {
+  /* Priority steps sit straight in their section: lines between them, no box in a box. */
+  .chain-list {
+    gap: 0;
+    border-block: 1px solid var(--ui-border);
+  }
+  .chain-row {
+    padding: 10px 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+  }
+  .chain-row + .chain-row {
+    border-top: 1px solid var(--ui-border);
+  }
+  .chain-row > :is(.chain-pick-card, .chain-pick-effort) {
+    border-color: transparent;
+    background: none;
+    opacity: 1;
+  }
+  .chain-row > .chain-pick-card:not(:disabled) {
+    border-color: var(--ui-border-strong);
+    background: var(--ui-surface);
+  }
+  .chain-row > .chain-pick-card:hover:not(:disabled) {
+    border-color: var(--ui-accent);
+    background: var(--ui-accent-soft);
+  }
+  .chain-row > .chain-pick-card:disabled {
+    color: var(--ui-text-2);
+    cursor: default;
+  }
+}
+/* Priority row: one Test button, then the three row tools as one joined group. */
+.chain-row-btns {
+  gap: var(--ui-space-2);
+}
+.chain-tools {
+  display: inline-flex;
+  height: var(--ui-control-h);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface);
+  overflow: hidden;
+}
+.chain-tools button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ui-text-2);
+  cursor: pointer;
+}
+.chain-tools .chain-test {
+  gap: 6px;
+  width: auto;
+  padding: 0 12px;
+  color: var(--ui-text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+}
+.chain-tools button + button {
+  border-inline-start: 1px solid var(--ui-border);
+}
+.chain-tools button:hover:not(:disabled) {
+  background: var(--ui-surface-3);
+  color: var(--ui-text);
+}
+.chain-tools .is-remove:hover:not(:disabled) {
+  background: var(--ui-error-bg);
+  color: var(--ui-error-text);
+}
+.chain-tools button:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
+}
+.chain-tools button:disabled {
+  color: var(--ui-gray-300);
+  cursor: default;
+}
+/* Agent page, Activity tab. */
+.agent-rate {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+  margin: 0;
+}
+.agent-rate strong {
+  font-size: 34px;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.agent-split {
+  display: flex;
+  gap: 2px;
+  height: 10px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-surface-3);
+  overflow: hidden;
+}
+.agent-split .is-done,
+.agent-legend .is-done {
+  background: var(--ui-ok);
+}
+.agent-split .is-failed,
+.agent-legend .is-failed {
+  background: var(--ui-error);
+}
+.agent-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-1) var(--ui-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  color: var(--ui-text-2);
+}
+.agent-legend i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-inline-end: 6px;
+  border-radius: 2px;
+  background: var(--ui-gray-300);
+}
+.agent-uses {
+  display: grid;
+  gap: var(--ui-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+.agent-uses li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 36px;
+  align-items: center;
+  gap: var(--ui-space-3);
+}
+.agent-use-bar {
+  height: 8px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-surface-3);
+  overflow: hidden;
+}
+.agent-use-bar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ui-accent);
+}
+.agent-use-n {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-text-2);
+}
+@media (max-width: 640px) {
+  .chain-list {
+    gap: 0;
+    border: 1px solid var(--ui-border);
+    border-radius: var(--ui-radius-lg);
+    overflow: hidden;
+  }
+  .chain-row {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0 var(--ui-space-2);
+    padding: 0 var(--ui-space-2);
+    border: 0;
+    border-radius: 0;
+    background: var(--ui-surface);
+  }
+  .chain-row + .chain-row {
+    border-top: 1px solid var(--ui-border);
+  }
+  .chain-row-lead {
+    gap: 0;
+  }
+  .chain-drag-handle {
+    height: 44px;
+  }
+  .chain-sum {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-space-2);
+    min-height: 60px;
+    padding: 8px 4px;
+    border: 0;
+    background: none;
+    color: var(--ui-text);
+    font: inherit;
+    text-align: start;
+  }
+  .chain-sum-text {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+    gap: 2px;
+  }
+  .chain-sum strong {
+    font-size: 15px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .chain-sum-text > span {
+    font-size: 13px;
+    color: var(--ui-text-2);
+  }
+  .chain-sum svg {
+    flex: none;
+    color: var(--ui-text-2);
+    transition: transform 120ms ease;
+  }
+  .is-open > .chain-sum svg {
+    transform: rotate(180deg);
+  }
+  .chain-row.is-open {
+    row-gap: var(--ui-space-2);
+    padding-bottom: var(--ui-space-3);
+    background: var(--ui-surface-2);
+  }
+  .chain-row .chain-tools {
+    display: flex;
+    flex: 1;
+    height: 44px;
+  }
+  .chain-row .chain-tools button {
+    flex: 1;
+    width: auto;
+  }
+  .chain-row > .chain-test-result:not(:empty) {
+    padding: 0 4px var(--ui-space-2);
+  }
+}
+.st-text .st-fact {
+  margin: 0;
+  color: var(--ui-text);
+}
+.st-fill {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-3);
+  margin-bottom: var(--ui-space-3);
+}
+.agent-stats {
+  display: grid;
+  gap: 12px;
+}
+@media (max-width: 640px) {
+  .agent-stats .stat-card:last-child {
+    grid-column: 1 / -1;
+  }
+}
+.pg-nav-search {
+  flex: none;
+}
+.st-fill .pg-meter {
+  flex: 1 1 auto;
+}
+.st-facts {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: var(--ui-space-2) var(--ui-space-3);
+  margin: 0;
+}
+.st-facts dt {
+  font-weight: 600;
+}
+.st-facts dd {
+  margin: 0;
+}
+.st-more > summary + * {
+  margin-top: var(--ui-space-2);
+}
+.st-more dl,
+.st-more dd {
+  margin: 0;
+}
+.st-more dt {
+  margin-top: var(--ui-space-3);
+  font-weight: 600;
+}
+.st-sheet .st-more,
+.st-sheet p {
+  margin: 0;
+}
+/* One colour per state, used by columns, chips and calendar marks alike. */
+.tb :is(.is-needs, .is-failed),
+.tb-chip.is-failed {
+  --tone: var(--ui-error);
+  --tone-text: var(--ui-error-text);
+  --tone-bg: var(--ui-error-bg);
+}
+.token p {
+  margin: 0;
+}
+fieldset.bare {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.steps button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 14px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.steps button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+.steps .now button {
+  color: var(--text);
+  font-weight: 600;
+}
+@media (min-width: 861px) {
+  .steps button {
+    flex-direction: column;
+    gap: 6px;
+    width: 100%;
+    padding-inline: 2px;
+    font-size: 13px;
+    text-align: center;
+  }
+}
+@media (max-width: 480px) {
+  .steps button {
+    min-width: 36px;
+    justify-content: center;
+    padding-inline: 0;
+  }
+}
+.facts dd {
+  margin: 0;
+}
+.ws-search:has(input:focus-visible) {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.pg-agent-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 8px;
+}
+.pg-agent-head .av {
+  border-radius: 50%;
+}
+.pg-nav-search {
+  margin: 0 16px;
+  height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 4px;
+  font: inherit;
+  font-size: 14px;
+}
+.pg-nav-list a:hover,
+.pg-nav-list button:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ui-white);
+}
+.pg-nav-fill {
+  flex: 1;
+}
+/* Agents: header with an editable face, tabs, and the CLI chain + About you beside the tab body. */
+.pg-av-edit {
+  position: relative;
+  display: block;
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.pg-av-edit span {
+  position: absolute;
+}
+.pg-agent-actions {
+  margin-top: 0;
+}
+@media (max-width: 768px) {
+  .pg-agent-head {
+    flex-wrap: wrap;
+  }
+  .pg-agent-actions {
+    flex: 1 0 100%;
+  }
+  .pg-agents > .pg-nav {
+    max-height: none;
+  }
+  .pg-agents .pg-section-picker {
+    padding: 0 16px;
+  }
+}
+/* Agents */
+.pg-roles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 0;
+}
+.pg-role {
+  padding: 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text);
+  font-size: 13px;
+  text-decoration: none;
+}
+.pg-role:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.pg-av-edit span {
+  right: -4px;
+  bottom: -4px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 2px solid var(--ui-surface);
+  background: var(--accent);
+  color: var(--ui-accent-ink);
+  font-size: 12px;
+}
+@media (min-width: 769px) {
+  .pg-nav-search {
+    border: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .pg-nav-list a:hover,
+  .pg-nav-list button:hover {
+    background: rgba(11, 116, 128, 0.06);
+    color: var(--text);
+  }
+}

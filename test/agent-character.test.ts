@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { createAgent } from '../src/agents/agent-store.js';
 import { HAIR, PRESETS, randomRecipe, recipeForId } from '../src/web/public/conclavehub/character/presets.js';
 import { AGENT_TOKEN_HEADER } from '../src/web/conclavehub-auth.js';
@@ -200,6 +201,28 @@ describe('agent characters', () => {
     } finally {
       await app.close();
     }
+  });
+});
+
+describe('stored meeting avatars', () => {
+  it('are drawn again when the drawing code changes', async () => {
+    const dir = new URL('../src/web/public/conclavehub/', import.meta.url);
+    const hash = createHash('sha256');
+    for (const file of [
+      'maker.js',
+      'body.js',
+      'hair.js',
+      'headwear.js',
+      'clothes.js',
+      'mesh-tools.js',
+      'desk.js',
+      'presets.js',
+    ])
+      hash.update(readFileSync(new URL(`character/${file}`, dir)));
+    const { ART_VERSION } = await import('../src/web/public/conclavehub/character/bake.js');
+    expect(ART_VERSION, 'set ART_VERSION in character/bake.js to the received value').toBe(
+      hash.digest('hex').slice(0, 12)
+    );
   });
 });
 

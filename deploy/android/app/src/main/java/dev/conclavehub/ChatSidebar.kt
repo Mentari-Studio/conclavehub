@@ -120,9 +120,9 @@ private data class DropTarget(val group: String, val before: String?, val bounds
 
 @Composable
 internal fun ChatSidebar(
-    api: Api, ws: Workspace, agents: List<Agent>, channels: List<Channel>, meetings: List<Meeting>, current: String?,
+    api: Api, ws: Workspace, agents: List<Agent>, channels: List<Channel>, current: String?,
     unread: Map<String, Int>, lastTs: Map<String, Long>, prefs: SidebarPrefs, drafts: Set<String>,
-    status: JSONObject, mod: Modifier, onChannel: (String) -> Unit, onMeeting: (String) -> Unit, admin: Boolean,
+    status: JSONObject, mod: Modifier, onChannel: (String) -> Unit, admin: Boolean,
     guest: Boolean = false, onSettings: () -> Unit, onNewChannel: () -> Unit, onBrowse: () -> Unit,
     update: (SidebarPrefs) -> Unit, onAction: (Channel, ChannelAction) -> Unit, ask: (ChatInput) -> Unit,
     save: suspend (SidebarPrefs) -> Unit, threadUnread: Int, saved: Int, openPanel: (String) -> Unit,
@@ -349,34 +349,6 @@ internal fun ChatSidebar(
                     Column(Modifier.padding(start = 12.dp)) {
                         if (!guest) QuietButton(onNewChannel) { Text("＋  Add channel", color = Web.sideText, style = MaterialTheme.typography.bodyMedium) }
                         QuietButton(onBrowse) { Text("⌕  Browse channels", color = Web.sideText, style = MaterialTheme.typography.bodyMedium) }
-                    }
-                }
-            }
-            if (!unreads && admin && meetings.isNotEmpty()) {
-                val folded = "meetings" in prefs.collapsed
-                item {
-                    Row(Modifier.padding(start = 10.dp, top = 8.dp).height(Web.rowHeight), verticalAlignment = Alignment.CenterVertically) {
-                        Row(Modifier.weight(1f).fillMaxHeight()
-                            .clickable { update(prefs.copy(collapsed = prefs.collapsed.toggle("meetings"))) },
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            WebIcon(if (folded) "M9 6l6 6-6 6" else "M6 9l6 6 6-6", Web.sideText, Modifier.size(12.dp))
-                            SideSectionTitle("Meetings")
-                        }
-                    }
-                }
-                if (!folded) {
-                    if ("Demo meeting".contains(search, ignoreCase = true)) item(key = "meeting-demo") {
-                        QuietButton({ onMeeting("demo") }, Modifier.padding(start = 12.dp)) {
-                            Text("◷  Demo meeting", color = Web.sideText, style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
-                    items(meetings.filter { it.topic.contains(search, ignoreCase = true) }.take(8), key = { "meeting-" + it.id }) { m ->
-                        QuietButton({ onMeeting(m.id) }, Modifier.padding(start = 12.dp)) {
-                            Text((if (m.state in setOf("running", "closing")) "●  " else "◷  ") + m.topic,
-                                Modifier.weight(1f, fill = false), color = Web.sideText,
-                                style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (m.state == "paused") Text("  paused", color = Web.sideText, style = webText(11))
-                        }
                     }
                 }
             }

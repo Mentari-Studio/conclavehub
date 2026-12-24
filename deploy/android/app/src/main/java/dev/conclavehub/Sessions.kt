@@ -176,7 +176,7 @@ internal fun SessionActions(api: Api, nav: Nav, session: SessionInfo, closed: ()
 @Composable
 internal fun TerminalScreen(api: Api, session: SessionInfo, onBack: (() -> Unit)?, onSignedOut: () -> Unit,
                             controls: (@Composable () -> Unit)? = null, showHeader: Boolean = true,
-                            meetingStopShare: (() -> Unit)? = null) {
+                            stopShare: (() -> Unit)? = null) {
     val context = LocalContext.current
     val term = remember(session.id) { TermView(context) }
     var ctrl by remember { mutableStateOf(false) }
@@ -281,10 +281,10 @@ internal fun TerminalScreen(api: Api, session: SessionInfo, onBack: (() -> Unit)
             }
         } else if (state != "live") Meta(state)
         AndroidView(factory = { term }, modifier = Modifier.weight(1f).fillMaxWidth())
-        if (meetingStopShare == null) KeyRow(term, ctrl) else {
+        if (stopShare == null) KeyRow(term, ctrl) else {
             Row(Modifier.fillMaxWidth().padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 PrimaryButton({ takingControl = true; term.showKeyboard() }) { Text("Take control") }
-                OutlineButton(meetingStopShare) { Text("Stop sharing") }
+                OutlineButton(stopShare) { Text("Stop sharing") }
             }
             if (takingControl) KeyRow(term, ctrl)
         }

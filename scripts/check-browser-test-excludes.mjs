@@ -15,18 +15,15 @@
  * Two deliberate design choices:
  *
  * 1. **Detection is by CONTENT, not filename.** Matching `*.browser.test.ts`
- *    would miss the browser tests that predate that convention
- *    (`inline-rename`, `opencode-resize`, `webgl-fallback`,
- *    `terminal-copy-shortcut`, `codex-predictive-echo`). What actually makes a
+ *    would miss the browser tests that predate that convention. What actually makes a
  *    file dangerous is importing a browser driver, so that is what is tested.
  *    ⚠️ Only a DIRECT import is seen: a test that reaches playwright through a
- *    helper module (e.g. `test/mobile/helpers/browser.ts`) is not detected, so
+ *    helper module is not detected, so
  *    such a test still has to be added to `BROWSER_TEST_GLOBS` by hand.
  *
  * 2. **The exclusion side is answered by vitest itself**, via
  *    `vitest list --filesOnly`, rather than by re-implementing glob matching
- *    against the config's `exclude` array. Patterns there include `test/mobile/**`
- *    and `perf-*`; a hand-rolled matcher that disagreed with vitest by even one
+ *    against the config's `exclude` array. Patterns there include `perf-*`; a hand-rolled matcher that disagreed with vitest by even one
  *    edge case would report a gap that does not exist, or miss one that does.
  *    Asking the real resolver cannot drift from the real behaviour.
  *

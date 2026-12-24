@@ -28,7 +28,12 @@ const oneLine = (s: string, n: number) => {
 };
 
 /** The recap text. `name` turns an agent id into its display name. */
-export function recapText(tasks: readonly Task[], name: (id: string) => string): string {
+export function recapText(
+  tasks: readonly Task[],
+  name: (id: string) => string,
+  /** A plan's recap lists who did what; the Lead's closing message says what came of it. */
+  plan = false
+): string {
   const done = tasks.filter((t) => t.state === 'done').length;
   const failed = tasks.filter((t) => t.state === 'failed').length;
   const cancelled = tasks.filter((t) => t.state === 'cancelled').length;
@@ -57,11 +62,14 @@ export function recapText(tasks: readonly Task[], name: (id: string) => string):
         : t.state === 'failed'
           ? `Failed${t.reason ? `: ${t.reason}` : t.result?.summary ? `: ${t.result.summary}` : '.'}`
           : 'Stopped.';
-    lines.push(`- **${name(t.to)}** · ${oneLine(t.title, 80)}: ${oneLine(what, 300)}`);
+    lines.push(
+      `- **${name(t.to)}** · ${oneLine(t.title, 80)}${plan && t.state === 'done' ? '' : `: ${oneLine(what, 300)}`}`
+    );
   }
-  const files = [...new Set(tasks.flatMap((t) => t.result?.files ?? []))];
+  // By name: the same file has another path in every step's worktree.
+  const files = [...new Set(tasks.flatMap((t) => t.result?.files ?? []).map((f) => f.split('/').pop()))];
   if (files.length) {
-    const shown = files.slice(0, 12).map((f) => `\`${f.split('/').pop()}\``);
+    const shown = files.slice(0, 12).map((f) => `\`${f}\``);
     lines.push(
       '',
       `Files: ${shown.join(', ')}${files.length > shown.length ? ` and ${files.length - shown.length} more` : ''}`

@@ -7,34 +7,37 @@
  * own login dialog over ours. Server text is rendered as text (htm escapes), never as HTML.
  */
 import './tooltip.js';
+import './button-icons.js';
 import { html, render, useEffect, useState } from './vendor/htm-preact-standalone-3.1.1.js';
 import { api, basic, errorText } from './api.js';
 import { avatarUrl } from './avatar.js';
-import { ProfileStep, Wizard } from './wizard.js';
+import { TaskBoardPage } from './pages/task-board.js';
+import { ProfileStep } from './wizard/profile-step.js';
+import { Wizard } from './wizard/wizard.js';
 import { BASE, currentPath, link, navigate, onNavigate } from './router.js';
 import { PageHead } from './page-controls.js';
-import { Home } from './workspaces.js';
-import { ChatPage, GlobalHeader, TeamBar, useNavBadges } from './chat.js';
-import { MeetingPage } from './meeting.js';
-import { AssistantPage } from './assistant.js';
-import { SupportPage } from './support.js';
-import { SafetyNetPage } from './safety.js';
-import { TracesPage } from './traces-page.js';
+import { Home } from './pages/home.js';
+import { ChatPage } from './chat/chat-page.js';
+import { GlobalHeader } from './shell/global-header.js';
+import { PhoneTabs } from './shell/phone-nav.js';
+import { TeamBar } from './shell/team-bar.js';
+import { useNavBadges } from './shell/nav-badges.js';
+import { AssistantPage } from './pages/assistant.js';
+import { SupportPage } from './pages/support.js';
+import { TracesPage } from './pages/traces.js';
 import { connectEvents } from './events.js';
 import { startNotifications } from './notify.js';
-import { GlobalSearchPalette } from './v2-panels.js';
+import { GlobalSearchPalette } from './search-palette.js';
 import { PageErrorBoundary, installGlobalErrorReporting } from './error-boundary.js';
-import {
-  ActivityPage,
-  AgentsPage,
-  ComputersPage,
-  LearningPage,
-  SessionsPage,
-  SettingsPage,
-  SkillsPage,
-  TaskBoardPage,
-  UsagePage,
-} from './pages.js';
+import { ActivityPage } from './pages/activity.js';
+import { AgentsPage } from './pages/agents.js';
+import { ComputersPage } from './pages/computers.js';
+import { LearningPage } from './pages/learning.js';
+import { SessionsPage } from './pages/sessions.js';
+import { SettingsPage } from './settings/settings-page.js';
+import { SkillsPage } from './pages/skills.js';
+import { UsagePage } from './pages/usage.js';
+import { ModelPrioritySettings } from './settings/model-priority.js';
 
 export { currentPath, navigate };
 
@@ -313,9 +316,9 @@ export function routeFor(path, { needsAdmin, me, setupDone, profile }) {
 }
 
 function workspaceRoute(path) {
-  const match = /^\/w\/([^/]+)(?:\/(settings|code|preview|c|m)(?:\/([^/]+))?)?\/?$/.exec(path);
+  const match = /^\/w\/([^/]+)(?:\/(settings|code|preview|c)(?:\/([^/]+))?)?\/?$/.exec(path);
   const kind = match?.[2];
-  const valid = !!match && (kind === 'c' || kind === 'm' ? !!match[3] : !match[3]);
+  const valid = !!match && (kind === 'c' ? !!match[3] : !match[3]);
   let id;
   try {
     id = decodeURIComponent(path.split('/')[2] ?? '');
@@ -369,7 +372,7 @@ function App() {
   if (!boot) return html`<p class="boot">Loading ConclaveHub…</p>`;
 
   const path = currentPath();
-  const go = routeFor(path, boot);
+  const go = path === '/safety' ? '/settings?tab=Safety' : routeFor(path, boot);
   if (go) {
     queueMicrotask(() => navigate(go, true));
     return html`<p class="boot">Loading ConclaveHub…</p>`;
@@ -417,18 +420,8 @@ function App() {
   if (path === '/w' || path.startsWith('/w/')) {
     const { id, kind, target, valid } = workspaceRoute(path);
     wid = id;
-    if (!valid || (kind === 'm' && target === 'demo' && boot.me.role !== 'admin')) {
+    if (!valid) {
       page = html`<${MissingPage} workspace=${id && '/w/' + encodeURIComponent(id)} />`;
-    } else if (kind === 'm') {
-      page = html`<${MeetingPage}
-        key=${`${id}/${target}`}
-        id=${id}
-        mid=${target}
-        language=${profile.language}
-        me=${boot.me}
-        profile=${profile}
-        avatarUrl=${shell.avatarUrl}
-      />`;
     } else {
       // The chat supplies its own global header and workspace bar.
       return html`<div>
@@ -448,6 +441,7 @@ function App() {
   } else if (path === '/setup')
     page = html`<${Wizard}
       me=${boot.me}
+      PriorityStep=${ModelPrioritySettings}
       onDone=${(profile) => {
         setBoot({ ...boot, setupDone: true, profile });
         navigate('/home', true);
@@ -459,6 +453,7 @@ function App() {
       <${ProfileStep}
         me=${boot.me}
         saveLabel="Save and continue"
+        firstTime
         onSaved=${(profile) => {
           setBoot({ ...boot, profile });
           navigate('/home', true);
@@ -467,7 +462,6 @@ function App() {
     </main>`;
   else if (path === '/assistant') page = html`<${AssistantPage} />`;
   else if (path === '/support') page = html`<${SupportPage} />`;
-  else if (path === '/safety') page = html`<${SafetyNetPage} />`;
   else if (path === '/activity') page = html`<${ActivityPage} />`;
   else if (path === '/tasks') page = html`<${TaskBoardPage} />`;
   else if (path === '/agents') page = html`<${AgentsPage} />`;
@@ -494,6 +488,7 @@ function App() {
         <${PageErrorBoundary} path=${path}>${page}<//>
       </div>
     </div>
+    ${!path.startsWith('/setup') && html`<${PhoneTabs} badges=${badges} />`}
     <${GlobalSearchPalette} />
   </div>`;
 }

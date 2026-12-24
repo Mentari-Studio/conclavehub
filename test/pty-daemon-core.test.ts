@@ -89,7 +89,7 @@ describe('pty-daemon core', () => {
     for (const c of clients) c.close();
     clients.length = 0;
     await server.stop();
-    rmSync(tempDir, { recursive: true, force: true });
+    rmSync(tempDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
   async function connectClient(): Promise<TestDaemonClient> {

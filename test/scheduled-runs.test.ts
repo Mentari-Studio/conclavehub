@@ -213,20 +213,5 @@ describe('Quick Run API', () => {
       }
       // Note: success/failure depends on Claude actually running
     });
-
-    // Skip this test - it runs real Claude CLI which is slow and flaky in CI
-    // The functionality is tested via the first test which uses workingDir: '/tmp'
-    it.skip('should use current directory when workingDir not provided', async () => {
-      const response = await fetch(`${baseUrl}/api/run`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          prompt: 'pwd',
-        }),
-      });
-      const data = await response.json();
-
-      expect(data.sessionId).toBeDefined();
-    }, 60000); // Increase timeout since this runs real Claude CLI
   });
 });

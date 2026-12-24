@@ -17,7 +17,7 @@ import { saveSkill } from './skill-store.js';
 import { isEstopActive } from './estop.js';
 import { canDelegate, readOrg, ORG_ROOT } from './org-store.js';
 import { orgForCase, workspaceForCase } from './workspace-store.js';
-import { benchKey, type LimitVerdict } from './limit-rules.js';
+import { benchKey, FAILURE_LABEL, worthRestart, type LimitVerdict } from './limit-rules.js';
 import { isFreeCloudChoice } from './free-mode.js';
 import { changedInWorktree, leadMustCheck, verifyTaskResult, type VerifyRunResult } from './verify-gate.js';
 import { getCasesDir } from '../config/cases-dir.js';
@@ -66,11 +66,19 @@ export interface DelegationDeps {
   notify(task: Task, change: string): void;
   /** Releases any harness lease held for this task when it finishes, fails, or is cancelled. */
   releaseHarness?(task: Task): void;
+  /** Notes that a running task holds its provider; a restarted Host knows this only from its tasks. */
+  claimHarness?(task: Task): void;
   /**
    * The worker's screen shows a limit (P3 §7b, limit-rules.ts): why, when it resets if the CLI said, and
    * its scope (one model, the task itself, or the source; backoff when no reset is known).
    */
   limitHit?(sessionId: string): (LimitVerdict & { resetAt?: number }) | null;
+  /** Why a session that should have answered did not (limit-rules.ts `diagnoseSilence`); null = session unknown. */
+  whySilent?(sessionId: string): (LimitVerdict & { resetAt?: number }) | null;
+  /** Whether the project folder is a git repository, which a task's own worktree needs. */
+  hasRepository?(caseName: string): Promise<boolean>;
+  /** The session works, or waits for someone's answer. */
+  sessionBusy?(sessionId: string): Promise<boolean>;
   /** Why a worker session ended, when its host said (a member's refusal). */
   endReason?(sessionId: string): string | undefined;
   /** Benches a key (source, or `source#model`) until `until`; undefined = exponential backoff. */
@@ -258,7 +266,8 @@ export async function delegate(
     const hasParallel = tasksSnapshot.some(
       (t) => t.caseName === input.caseName && (t.state === 'blocked' || t.state === 'queued' || t.state === 'running')
     );
-    if (hasParallel) worktree = true;
+    // Without a repository there is no worktree to make, and the task could never start.
+    if (hasParallel && (await deps.hasRepository?.(input.caseName)) !== false) worktree = true;
   }
 
   const r = await createTask(
@@ -310,87 +319,170 @@ export async function delegate(
 }
 
 let pumping: Promise<void> | undefined;
-/** Starts queued tasks while worker slots are free (oldest first). One pump at a time. */
+let pumpAgain = false;
+/** Starts queued tasks while worker slots are free (oldest first). One pump at a time; a call during one adds a pass. */
 export function pump(deps: DelegationDeps): Promise<void> {
+  if (pumping) pumpAgain = true;
   pumping ??= (async () => {
     try {
-      if (await isEstopActive()) return;
-      const org = await readOrg();
-      let all = await listTasks();
-      // Resolve Task DAG dependencies: unblock tasks whose upstream dependencies are all `done`,
-      // and cascade-fail tasks whose upstream dependency failed or was cancelled.
-      const byId = new Map(all.map((t) => [t.id, t]));
-      let dagChanged = false;
-      for (const t of all.filter((x) => x.state === 'blocked')) {
-        const ups = (t.dependsOn ?? []).map((id) => byId.get(id));
-        const bad = ups.find((u) => !u || u.state === 'failed' || u.state === 'cancelled');
-        if (bad || ups.some((u) => !u)) {
-          const reason = bad
-            ? `upstream task ${bad.id} ${bad.state}`
-            : `upstream dependency missing (${(t.dependsOn ?? []).join(', ')})`;
-          deps.notify(await applyTaskEvent(t.id, { type: 'fail', reason, now: now(deps) }), 'failed');
-          dagChanged = true;
-        } else if (ups.every((u) => u?.state === 'done')) {
-          deps.notify(await applyTaskEvent(t.id, { type: 'unblock', now: now(deps) }), 'unblocked');
-          dagChanged = true;
-        }
-      }
-      if (dagChanged) all = await listTasks();
-      let running = all.filter((t) => t.state === 'running').length;
-      for (const t of all.filter((x) => x.state === 'queued').reverse()) {
-        if (running >= org.limits.maxConcurrentWorkers) break;
-        const agent = await getAgent(t.to);
-        if (!agent) {
-          deps.notify(await applyTaskEvent(t.id, { type: 'fail', reason: 'agent deleted', now: now(deps) }), 'failed');
-          continue;
-        }
-        if (t.origin && deps.threadBudgetReached?.(t.origin)) {
-          if (t.reason !== THREAD_TOKEN_LIMIT)
-            deps.notify(
-              await applyTaskEvent(t.id, { type: 'hold', reason: THREAD_TOKEN_LIMIT, now: now(deps) }),
-              'held'
-            );
-          continue;
-        }
-        const choice = await deps.pickCli(t, agent);
-        if ('hold' in choice) {
-          if (choice.exhausted && t.triedClis?.length) {
-            const reason = `${choice.hold}; last: ${t.reason ?? 'no reason'}`.slice(0, 500);
-            deps.notify(await applyTaskEvent(t.id, { type: 'fail', reason, now: now(deps) }), 'failed');
-            continue;
-          }
-          if (t.reason !== choice.hold)
-            deps.notify(await applyTaskEvent(t.id, { type: 'hold', reason: choice.hold, now: now(deps) }), 'held');
-          continue;
-        }
-        try {
-          const started = now(deps);
-          const w = await deps.startWorker(t, agent, choice);
-          const next = await applyTaskEvent(t.id, {
-            type: 'start',
-            sessionId: w.sessionId,
-            cli: choice.cli,
-            model: choice.model,
-            endpoint: choice.endpoint,
-            worktreePath: w.worktreePath,
-            note: choice.skipped
-              ? `rerouted to ${choice.endpoint ?? choice.cli}: ${choice.skipped}`.slice(0, 500)
-              : undefined,
-            now: now(deps),
-          });
-          if (t.origin) deps.trackWorker?.(w.sessionId, t.origin, started);
-          running++;
-          deps.notify(next, choice.skipped ? 'rerouted' : 'started');
-        } catch (err) {
-          const reason = `could not start worker: ${(err as Error).message}`.slice(0, 500);
-          deps.notify(await applyTaskEvent(t.id, { type: 'fail', reason, now: now(deps) }), 'failed');
-        }
-      }
+      do {
+        pumpAgain = false;
+        await pumpOnce(deps);
+      } while (pumpAgain);
     } finally {
       pumping = undefined;
     }
   })();
   return pumping;
+}
+
+async function pumpOnce(deps: DelegationDeps): Promise<void> {
+  if (await isEstopActive()) return;
+  const org = await readOrg();
+  let all = await listTasks();
+  // Resolve Task DAG dependencies: unblock tasks whose upstream dependencies are all `done`,
+  // and cascade-fail tasks whose upstream dependency failed or was cancelled.
+  const byId = new Map(all.map((t) => [t.id, t]));
+  // A failed plan step is handed out again as a new task: the steps after it wait for that one.
+  const current = (u: Task | undefined) =>
+    u?.state === 'failed' && u.planStepId && u.origin
+      ? (all
+          .filter(
+            (n) =>
+              n.planStepId === u.planStepId &&
+              n.createdAt >= u.createdAt &&
+              n.state !== 'failed' &&
+              n.state !== 'cancelled' &&
+              n.origin?.workspace === u.origin!.workspace &&
+              n.origin.thread === u.origin!.thread
+          )
+          .sort((a, b) => b.createdAt - a.createdAt)[0] ?? u)
+      : u;
+  let dagChanged = false;
+  for (const t of all.filter((x) => x.state === 'blocked')) {
+    const ups = (t.dependsOn ?? []).map((id) => current(byId.get(id)));
+    const bad = ups.find((u) => !u || u.state === 'failed' || u.state === 'cancelled');
+    if (bad?.state === 'failed' && bad.planStepId && bad.origin && t.planStepId) continue;
+    if (bad || ups.some((u) => !u)) {
+      const reason = bad
+        ? `upstream task ${bad.id} ${bad.state}`
+        : `upstream dependency missing (${(t.dependsOn ?? []).join(', ')})`;
+      deps.notify(await applyTaskEvent(t.id, { type: 'fail', reason, now: now(deps) }), 'failed');
+      dagChanged = true;
+    } else if (ups.every((u) => u?.state === 'done')) {
+      deps.notify(await applyTaskEvent(t.id, { type: 'unblock', now: now(deps) }), 'unblocked');
+      dagChanged = true;
+    }
+  }
+  if (dagChanged) all = await listTasks();
+  const busy = all.filter((t) => t.state === 'running');
+  for (const t of busy) deps.claimHarness?.(t);
+  let running = busy.length;
+  for (const t of all.filter((x) => x.state === 'queued').reverse()) {
+    if (running >= org.limits.maxConcurrentWorkers) break;
+    const agent = await getAgent(t.to);
+    if (!agent) {
+      deps.notify(await applyTaskEvent(t.id, { type: 'fail', reason: 'agent deleted', now: now(deps) }), 'failed');
+      continue;
+    }
+    if (t.origin && deps.threadBudgetReached?.(t.origin)) {
+      if (t.reason !== THREAD_TOKEN_LIMIT)
+        deps.notify(await applyTaskEvent(t.id, { type: 'hold', reason: THREAD_TOKEN_LIMIT, now: now(deps) }), 'held');
+      continue;
+    }
+    const choice = await deps.pickCli(t, agent);
+    if ('hold' in choice) {
+      if (choice.exhausted && t.triedClis?.length) {
+        // Quotas reset and providers come back: twice more through the list, waiting for whatever still rests. Not
+        // when the entries refused the task itself.
+        if ((t.rounds ?? 0) < 2 && !t.reason?.startsWith('refused on ')) {
+          const reason =
+            `every model failed for a technical reason, waiting to try again; last: ${t.reason ?? ''}`.slice(0, 500);
+          deps.notify(await applyTaskEvent(t.id, { type: 'hold', newRound: true, reason, now: now(deps) }), 'held');
+          pumpAgain = true;
+          continue;
+        }
+        const reason = `${choice.hold}; last: ${t.reason ?? 'no reason'}`.slice(0, 500);
+        deps.notify(await applyTaskEvent(t.id, { type: 'fail', reason, now: now(deps) }), 'failed');
+        continue;
+      }
+      if (t.reason !== choice.hold)
+        deps.notify(await applyTaskEvent(t.id, { type: 'hold', reason: choice.hold, now: now(deps) }), 'held');
+      continue;
+    }
+    try {
+      const started = now(deps);
+      const w = await deps.startWorker(t, agent, choice);
+      const next = await applyTaskEvent(t.id, {
+        type: 'start',
+        sessionId: w.sessionId,
+        cli: choice.cli,
+        model: choice.model,
+        endpoint: choice.endpoint,
+        worktreePath: w.worktreePath,
+        note: choice.skipped
+          ? `rerouted to ${choice.endpoint ?? choice.cli}: ${choice.skipped}`.slice(0, 500)
+          : undefined,
+        now: now(deps),
+      });
+      if (t.origin) deps.trackWorker?.(w.sessionId, t.origin, started);
+      running++;
+      deps.notify(next, choice.skipped ? 'rerouted' : 'started');
+    } catch (err) {
+      const reason = `could not start worker: ${(err as Error).message}`.slice(0, 500);
+      deps.notify(await applyTaskEvent(t.id, { type: 'fail', reason, now: now(deps) }), 'failed');
+    }
+  }
+}
+
+const idleSince = new Map<string, number>();
+/**
+ * Idle for over a minute with its task open, and either reminded twice or with the cause on its screen (an instant
+ * refusal ends the turn before anyone sees it work, so no reminder ever goes out).
+ */
+async function staysSilent(sessionId: string, t0: number, deps: DelegationDeps): Promise<boolean> {
+  if (!deps.sessionBusy || (await deps.sessionBusy(sessionId))) {
+    idleSince.delete(sessionId);
+    return false;
+  }
+  const since = idleSince.get(sessionId) ?? t0;
+  idleSince.set(sessionId, since);
+  const sent = reportNudges.get(sessionId);
+  if (sent && sent.count >= 2 && t0 - sent.at >= 60_000) return true;
+  const kind = t0 - since >= 60_000 ? deps.whySilent?.(sessionId)?.kind : undefined;
+  return !!kind && kind !== 'unknown';
+}
+
+/** The next entry of the chain takes over from a worker that gave nothing back, with the cause on the task. */
+async function rerouteSilent(t: Task, what: string, deps: DelegationDeps): Promise<void> {
+  const sid = t.workerSessionId!;
+  const source = t.endpoint ?? t.cli ?? '';
+  const why = deps.whySilent?.(sid);
+  const key = benchKey(source, t.model, true);
+  // A CLI or connection hiccup: once more on the same model. A cause that stays: rest it, and on to the next.
+  const again = !!why && worthRestart(why) && !t.restarted?.includes(key);
+  if (why && !again && why.kind !== 'unknown' && !why.requestScoped) {
+    const until = why.resetAt ?? (why.backoff ? undefined : now(deps) + (why.cooldownMs ?? 60 * 60_000));
+    await deps.bench?.(benchKey(source, t.model, why.modelScoped), until, why.reason).catch(() => {});
+  }
+  const next = await applyTaskEvent(t.id, {
+    type: 'requeue',
+    reason: why
+      ? `${FAILURE_LABEL[why.kind ?? 'unknown']} on ${key}, not the work itself: ${why.reason}. ${again ? 'Starting it once more' : 'Next model'}`.slice(
+          0,
+          500
+        )
+      : `worker on ${source} ${what}`,
+    ...(again ? { restarted: key } : { benchCli: key }),
+    verifyFeedback: t.verifyFeedback,
+    now: now(deps),
+  });
+  reportNudges.delete(sid);
+  idleSince.delete(sid);
+  // Also when its CLI already stopped: the open tab would keep the worktree from being merged.
+  await deps.stopSession(sid).catch(() => {});
+  deps.releaseHarness?.(t);
+  deps.notify(next, 'rerouted');
 }
 
 /** Watcher pass: deadline, budget, lost worker, e-stop; then start what can start. Returns changed ids. */
@@ -436,18 +528,14 @@ export async function tick(deps: DelegationDeps): Promise<string[]> {
         reason = deps.endReason?.(sid);
         if (!reason) {
           // 9router's empty-response failover: the entry gave nothing back, so the next one tries (not benched).
-          const source = t.endpoint ?? t.cli ?? '';
-          const next = await applyTaskEvent(t.id, {
-            type: 'requeue',
-            reason: `worker on ${source} ended without a result`,
-            benchCli: t.model ? `${source}#${t.model}` : source,
-            now: t0,
-          });
-          deps.releaseHarness?.(t);
-          deps.notify(next, 'rerouted');
+          await rerouteSilent(t, 'ended without a result', deps);
           changed.push(t.id);
           continue;
         }
+      } else if (await staysSilent(sid, t0, deps)) {
+        await rerouteSilent(t, 'did not report', deps);
+        changed.push(t.id);
+        continue;
       } else if (t.deadlineAt && t0 > t.deadlineAt) reason = 'timeout';
       else if (t.budgetUsd !== undefined && (deps.sessionCostUsd(sid) ?? 0) > t.budgetUsd) reason = 'budget';
     }
@@ -516,12 +604,13 @@ export async function reportResult(workerSessionId: string, raw: unknown, deps: 
         // The plan's own command may fail for reasons outside this step: one more try, then the lead looks.
         const planOnly = verify.command === t.verifyCommand;
         const maxRetries = planOnly ? 1 : (deps.maxVerifyRetries ?? 2);
-        if (t.attempts <= maxRetries) {
+        if ((t.sentBack ?? 0) < maxRetries) {
           deps.releaseHarness?.(t);
           const benchCli = await nextChoiceAfter(t, deps);
           const next = await applyTaskEvent(t.id, {
             type: 'requeue',
             ...(benchCli ? { benchCli } : {}),
+            sentBack: true,
             reason: `verify failed (${verify.command}, exit ${verify.exitCode})`,
             verifyFeedback: `Verification failed (${verify.command}, exit ${verify.exitCode}):\n${verify.outputTail}`,
             now: now(deps),
@@ -572,6 +661,7 @@ export async function reportResult(workerSessionId: string, raw: unknown, deps: 
             ).catch(() => {});
           }
           await deps.stopSession(workerSessionId).catch(() => {});
+          deps.releaseHarness?.(t);
           deps.notify(failed, 'failed');
           await pump(deps);
           return failed;
@@ -586,14 +676,22 @@ export async function reportResult(workerSessionId: string, raw: unknown, deps: 
     }
   }
 
+  // Git knows what changed; a worker forgets files or names them by its worktree, which is gone after the merge.
+  const changed = await (deps.changedFiles ?? changedInWorktree)(t);
+  if (changed?.length) result.files = changed.slice(0, 100);
   const endpoints = await readCustomModelHosts(getDataDir()).catch(() => []);
   let needsReview =
     result.status !== 'failed' &&
     (!!reviewWhy || isFreeCloudChoice({ cli: t.cli ?? '', endpoint: t.endpoint, model: t.model }, endpoints));
   // Owner's rule: the lead checks the tests; work that passes tests it did not touch needs nobody's approval.
   if (needsReview && testsPassed && mergesOnDone(t, deps)) {
-    reviewWhy = leadMustCheck(await (deps.changedFiles ?? changedInWorktree)(t));
+    reviewWhy = leadMustCheck(changed);
     needsReview = !!reviewWhy;
+  }
+  // Half-done or stuck is not a finished step, whatever the worker costs.
+  if (t.planStepId && (result.status === 'blocked' || result.status === 'partial')) {
+    needsReview = true;
+    reviewWhy = `the worker reports it as ${result.status}`;
   }
   const mergeFirst = result.status === 'done' && !needsReview && mergesOnDone(t, deps);
   let next = await applyTaskEvent(t.id, {
@@ -635,6 +733,8 @@ export async function reportResult(workerSessionId: string, raw: unknown, deps: 
   if (source && result.status !== 'failed')
     await deps.unbench?.(t.model ? [source, `${source}#${t.model}`] : [source]).catch(() => {});
   await deps.stopSession(workerSessionId).catch(() => {});
+  // Also while it waits for review: its session is closed, so the next agent may use this CLI.
+  deps.releaseHarness?.(t);
   if (next.state === 'done' && t.worktree && t.caseName && deps.cleanupWorktree) {
     const repoCfg = await readRepoConfig(join(getCasesDir(), t.caseName)).catch(() => null);
     if (repoCfg?.worktree?.autoCleanupOnDone) {
@@ -700,9 +800,13 @@ export async function rejectTask(id: string, by: string, reason: string, deps: D
   if (!t) throw new AgentStoreError(`Task ${id} not found`, 'not_found');
   await assertReviewer(t, by);
   // A plan step goes back to its worker with the reason, so the plan does not stop on one rejection.
-  if (t.state === 'review' && t.planStepId && t.attempts <= (deps.maxVerifyRetries ?? 2)) {
+  if (t.state === 'review' && t.planStepId && (t.sentBack ?? 0) < (deps.maxVerifyRetries ?? 2)) {
+    // Sent back once already: the next model of the chain gets its try.
+    const benchCli = t.sentBack ? await nextChoiceAfter(t, deps) : undefined;
     const again = await applyTaskEvent(id, {
       type: 'requeue',
+      sentBack: true,
+      ...(benchCli ? { benchCli } : {}),
       reason: `sent back: ${reason}`.slice(0, 500),
       verifyFeedback: `${by === ORG_ROOT ? 'The user' : 'The lead'} sent it back: ${reason}`,
       now: now(deps),
@@ -717,16 +821,16 @@ export async function rejectTask(id: string, by: string, reason: string, deps: D
   return next;
 }
 
-const reportNudges = new Map<string, number>();
+const reportNudges = new Map<string, { count: number; at: number }>();
 /** A worker whose turn ended without `report_result` is told so (twice at most): its task would wait for the deadline. */
 export async function nudgeIdleWorker(
   sessionId: string,
   send: (sessionId: string, prompt: string) => Promise<void>
 ): Promise<boolean> {
   const t = (await listTasks()).find((x) => x.workerSessionId === sessionId && x.state === 'running');
-  const sent = reportNudges.get(sessionId) ?? 0;
+  const sent = reportNudges.get(sessionId)?.count ?? 0;
   if (!t || sent >= 2) return false;
-  reportNudges.set(sessionId, sent + 1);
+  reportNudges.set(sessionId, { count: sent + 1, at: Date.now() });
   await send(
     sessionId,
     `[ConclaveHub] Task ${t.id} is still open: a chat post does not close it. If the work is finished or you are stuck, call report_result now. If not, carry on.`

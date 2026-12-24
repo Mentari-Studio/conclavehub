@@ -55,7 +55,6 @@ import {
 const SOURCE_MAX_CHARS = 60_000;
 const SOURCE_MAX_FILES = 40;
 const SOURCE_EXTS = new Set(['.md', '.txt', '.rst', '.py', '.ts', '.js', '.json', '.yaml', '.yml', '.toml', '.sh']);
-export const CURATOR_INTERVAL_MS = 24 * 60 * 60_000;
 
 export type LearnSource = { text: string } | { sessionId: string } | { path: string };
 

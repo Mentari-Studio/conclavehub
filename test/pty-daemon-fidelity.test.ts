@@ -107,6 +107,7 @@ describe('PTY daemon input dispatch (unit)', () => {
   });
 });
 
+// Two of these type POSIX shell lines (printf, seq, single quotes) that PowerShell cannot run.
 describe('PTY daemon input & capture fidelity (real daemon)', () => {
   let tempDir: string;
   let endpoint: string;
@@ -124,7 +125,7 @@ describe('PTY daemon input & capture fidelity (real daemon)', () => {
     for (const m of muxes) m.destroy();
     muxes.length = 0;
     await server.stop();
-    rmSync(tempDir, { recursive: true, force: true });
+    rmSync(tempDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
   function makeMux(): PtyDaemonMux {
@@ -133,92 +134,98 @@ describe('PTY daemon input & capture fidelity (real daemon)', () => {
     return mux;
   }
 
-  it('follows live DECSET 2004 state from the headless xterm in sendInput', async () => {
-    const mux = makeMux();
-    const session = await mux.createSession({
-      sessionId: '44444444-aaaa-bbbb-cccc-1234567890ab',
-      workingDir: tempDir,
-      mode: 'shell',
-    });
+  it.skipIf(process.platform === 'win32')(
+    'follows live DECSET 2004 state from the headless xterm in sendInput',
+    async () => {
+      const mux = makeMux();
+      const session = await mux.createSession({
+        sessionId: '44444444-aaaa-bbbb-cccc-1234567890ab',
+        workingDir: tempDir,
+        mode: 'shell',
+      });
 
-    const pty = mux.attach(session.muxName, { cols: 120, rows: 40, cwd: tempDir, env: {} });
-    let captured = '';
-    pty.onData((d) => (captured += d));
+      const pty = mux.attach(session.muxName, { cols: 120, rows: 40, cwd: tempDir, env: {} });
+      let captured = '';
+      pty.onData((d) => (captured += d));
 
-    // Enable bracketed paste in the headless terminal and inspect raw bytes received by node
-    await mux.sendInput(
-      session.sessionId,
-      'node -e \'process.stdout.write("\\x1b[?2004hREADY_" + "2004\\r\\n"); process.stdin.on("data", d => process.stdout.write("HEX:" + Buffer.from(d).toString("hex") + "\\r\\n"));\'\r'
-    );
-    await waitFor(() => captured.includes('READY_2004'));
+      // Enable bracketed paste in the headless terminal and inspect raw bytes received by node
+      await mux.sendInput(
+        session.sessionId,
+        'node -e \'process.stdout.write("\\x1b[?2004hREADY_" + "2004\\r\\n"); process.stdin.on("data", d => process.stdout.write("HEX:" + Buffer.from(d).toString("hex") + "\\r\\n"));\'\r'
+      );
+      await waitFor(() => captured.includes('READY_2004'));
 
-    await mux.sendInput(session.sessionId, 'paste me\r');
-    // \x1b[200~ = 1b5b3230307e, \x1b[201~ = 1b5b3230317e
-    await waitFor(() => captured.includes('1b5b3230307e') && captured.includes('1b5b3230317e'));
+      await mux.sendInput(session.sessionId, 'paste me\r');
+      // \x1b[200~ = 1b5b3230307e, \x1b[201~ = 1b5b3230317e
+      await waitFor(() => captured.includes('1b5b3230307e') && captured.includes('1b5b3230317e'));
 
-    pty.kill();
-    await mux.killSession(session.sessionId);
-  });
-
-  it('captures SGR text, fullHistory, alternate screen, and replays into xterm cleanly', async () => {
-    const mux = makeMux();
-    const session = await mux.createSession({
-      sessionId: '55555555-aaaa-bbbb-cccc-1234567890ab',
-      workingDir: tempDir,
-      mode: 'shell',
-    });
-
-    // Blank pane before output produces empty fullHistory capture
-    await mux.refreshCapture(session.muxName);
-
-    await mux.sendInput(
-      session.sessionId,
-      'printf "\\033[31mRED_LINE\\033[0m\\r\\n"; for i in $(seq 1 45); do echo "SCROLL_$i"; done\r'
-    );
-    await new Promise((r) => setTimeout(r, 300));
-    await mux.refreshCapture(session.muxName);
-
-    const plain = mux.capturePaneText(session.muxName);
-    const styled = mux.capturePaneText(session.muxName, undefined, { styles: true });
-    expect(plain).toContain('SCROLL_45');
-    expect(plain).not.toContain('\x1b[');
-    expect(styled).toContain('SCROLL_45');
-
-    const visibleOpts: PaneCaptureOptions = {};
-    const visibleBuf = mux.captureActivePaneBuffer(session.muxName, visibleOpts);
-    expect(visibleBuf).toBeTruthy();
-    expect(visibleOpts.capturedGeometry).toEqual({ cols: 120, rows: 40 });
-    expect(visibleOpts.capturedAlternateOn).toBe(false);
-    expect(visibleBuf).toContain('\x1b[1;1H');
-
-    // Replay visible capture into a fresh headless Terminal and verify content matches
-    const replayTerm = new Terminal({ cols: 120, rows: 40, allowProposedApi: true });
-    await new Promise<void>((resolve) => replayTerm.write(visibleBuf!, () => resolve()));
-    const replayedLines: string[] = [];
-    for (let y = 0; y < 40; y++) {
-      replayedLines.push(replayTerm.buffer.active.getLine(y)?.translateToString(true) ?? '');
+      pty.kill();
+      await mux.killSession(session.sessionId);
     }
-    expect(replayedLines.join('\n')).toContain('SCROLL_45');
-    replayTerm.dispose();
+  );
 
-    const fullOpts: PaneCaptureOptions = { fullHistory: true };
-    const fullBuf = mux.capturePaneBuffer(session.muxName, undefined, fullOpts);
-    expect(fullBuf).toBeTruthy();
-    expect(fullOpts.capturedHistoryLines).toBeGreaterThan(0);
-    expect(fullBuf).toContain('RED_LINE');
-    expect(fullBuf).toContain('\r\n');
-    expect(fullBuf).toContain('\x1b[0m');
+  it.skipIf(process.platform === 'win32')(
+    'captures SGR text, fullHistory, alternate screen, and replays into xterm cleanly',
+    async () => {
+      const mux = makeMux();
+      const session = await mux.createSession({
+        sessionId: '55555555-aaaa-bbbb-cccc-1234567890ab',
+        workingDir: tempDir,
+        mode: 'shell',
+      });
 
-    // Enter alternate screen and verify capturedAlternateOn
-    await mux.sendInput(session.sessionId, 'printf "\\033[?1049hALT_SCREEN_TEXT"\r');
-    await new Promise((r) => setTimeout(r, 200));
-    await mux.refreshCapture(session.muxName);
+      // Blank pane before output produces empty fullHistory capture
+      await mux.refreshCapture(session.muxName);
 
-    const altOpts: PaneCaptureOptions = { fullHistory: true };
-    const altBuf = mux.capturePaneBuffer(session.muxName, undefined, altOpts);
-    expect(altOpts.capturedAlternateOn).toBe(true);
-    expect(altBuf).toContain('ALT_SCREEN_TEXT');
+      await mux.sendInput(
+        session.sessionId,
+        'printf "\\033[31mRED_LINE\\033[0m\\r\\n"; for i in $(seq 1 45); do echo "SCROLL_$i"; done\r'
+      );
+      await new Promise((r) => setTimeout(r, 300));
+      await mux.refreshCapture(session.muxName);
 
-    await mux.killSession(session.sessionId);
-  });
+      const plain = mux.capturePaneText(session.muxName);
+      const styled = mux.capturePaneText(session.muxName, undefined, { styles: true });
+      expect(plain).toContain('SCROLL_45');
+      expect(plain).not.toContain('\x1b[');
+      expect(styled).toContain('SCROLL_45');
+
+      const visibleOpts: PaneCaptureOptions = {};
+      const visibleBuf = mux.captureActivePaneBuffer(session.muxName, visibleOpts);
+      expect(visibleBuf).toBeTruthy();
+      expect(visibleOpts.capturedGeometry).toEqual({ cols: 120, rows: 40 });
+      expect(visibleOpts.capturedAlternateOn).toBe(false);
+      expect(visibleBuf).toContain('\x1b[1;1H');
+
+      // Replay visible capture into a fresh headless Terminal and verify content matches
+      const replayTerm = new Terminal({ cols: 120, rows: 40, allowProposedApi: true });
+      await new Promise<void>((resolve) => replayTerm.write(visibleBuf!, () => resolve()));
+      const replayedLines: string[] = [];
+      for (let y = 0; y < 40; y++) {
+        replayedLines.push(replayTerm.buffer.active.getLine(y)?.translateToString(true) ?? '');
+      }
+      expect(replayedLines.join('\n')).toContain('SCROLL_45');
+      replayTerm.dispose();
+
+      const fullOpts: PaneCaptureOptions = { fullHistory: true };
+      const fullBuf = mux.capturePaneBuffer(session.muxName, undefined, fullOpts);
+      expect(fullBuf).toBeTruthy();
+      expect(fullOpts.capturedHistoryLines).toBeGreaterThan(0);
+      expect(fullBuf).toContain('RED_LINE');
+      expect(fullBuf).toContain('\r\n');
+      expect(fullBuf).toContain('\x1b[0m');
+
+      // Enter alternate screen and verify capturedAlternateOn
+      await mux.sendInput(session.sessionId, 'printf "\\033[?1049hALT_SCREEN_TEXT"\r');
+      await new Promise((r) => setTimeout(r, 200));
+      await mux.refreshCapture(session.muxName);
+
+      const altOpts: PaneCaptureOptions = { fullHistory: true };
+      const altBuf = mux.capturePaneBuffer(session.muxName, undefined, altOpts);
+      expect(altOpts.capturedAlternateOn).toBe(true);
+      expect(altBuf).toContain('ALT_SCREEN_TEXT');
+
+      await mux.killSession(session.sessionId);
+    }
+  );
 });

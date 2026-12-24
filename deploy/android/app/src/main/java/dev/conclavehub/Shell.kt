@@ -283,8 +283,6 @@ internal fun Shell(
     val workspace = when (screen) {
         is Screen.Space -> screen.ws
         is Screen.WorkspaceSettings -> screen.ws
-        is Screen.MeetingRoom -> screen.ws
-        is Screen.NewMeeting -> screen.ws
         else -> null
     }
     val handleKey by rememberUpdatedState<(KeyEvent) -> Boolean> { event ->
@@ -303,7 +301,7 @@ internal fun Shell(
                 if (shown[next].id != workspace?.id) nav.push(Screen.Space(shown[next]))
                 true
             }
-            ready && (screen is Screen.Space || screen is Screen.WorkspaceSettings || screen is Screen.MeetingRoom) -> nav.workspaceKeys?.invoke(event) == true
+            ready && (screen is Screen.Space || screen is Screen.WorkspaceSettings) -> nav.workspaceKeys?.invoke(event) == true
             else -> false
         }
     }
@@ -666,9 +664,8 @@ internal fun HomeScreen(api: Api, name: String, workspaces: List<Workspace>?, er
     var host by remember { mutableStateOf<String?>(null) }
     var agents by remember { mutableStateOf<Map<String, Agent>>(emptyMap()) }
     var cases by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    val liveMeetings = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
     val uri = androidx.compose.ui.platform.LocalUriHandler.current
-    LaunchedEffect(api, workspaces, admin) {
+    LaunchedEffect(api, admin) {
         if (!admin) return@LaunchedEffect
         apiAttempt(nav, {}) { JSONObject(api.get("api/member")) }?.let {
             if (it.optBoolean("configured")) host = it.str("hostUrl")
@@ -679,13 +676,6 @@ internal fun HomeScreen(api: Api, name: String, workspaces: List<Workspace>?, er
             apiAttempt(nav, {}) {
                 JSONArray(api.get("api/cases")).objects { it }.associate { it.optString("name") to it.optString("path") }
             }?.let { cases = it }
-        }
-        workspaces.orEmpty().forEach { ws ->
-            launch {
-                apiAttempt(nav, {}) { Parse.meetings(api.get("api/workspaces/${enc(ws.id)}/meetings")) }?.let {
-                    liveMeetings[ws.id] = it.any { meeting -> meeting.state in setOf("running", "paused") }
-                }
-            }
         }
     }
     val hostUrl = host
@@ -742,7 +732,6 @@ internal fun HomeScreen(api: Api, name: String, workspaces: List<Workspace>?, er
                                     }
                                     Text("opened $whenOpened", color = Web.muted, style = MaterialTheme.typography.bodySmall)
                                 }
-                                if (liveMeetings[ws.id] == true) Text("Meeting live", color = Web.accent)
                                 val count = unread[ws.id] ?: 0
                                 if (count > 0) Text("$count unread", color = Web.accent)
                                 Row(horizontalArrangement = Arrangement.spacedBy((-8).dp)) {

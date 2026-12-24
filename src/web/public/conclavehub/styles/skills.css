@@ -1,0 +1,130 @@
+/* Skills. */
+
+/* App-store-style Skill Hub cards. */
+.hub-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+}
+.hub-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-4);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-surface);
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    transform 120ms ease;
+}
+.hub-card:hover {
+  border-color: var(--ui-accent);
+  box-shadow: var(--ui-elevation-1);
+  transform: translateY(-1px);
+}
+.hub-card-summary {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ui-text-2);
+  flex: 1 1 auto;
+}
+.hub-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  padding-top: var(--ui-space-2);
+  border-top: 1px solid var(--ui-border);
+  margin-top: auto;
+}
+.hub-live {
+  height: var(--ui-control-h-sm);
+  padding: 0 10px;
+}
+.pg-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.pg-table th,
+.pg-table td {
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+.pg-table-scroll {
+  /* Positioned, so absolutely placed children (the sr-only column labels) stay inside it.
+     No overflow: the table fits (minor columns drop on phones) and a row's ⋯ menu must not be clipped. */
+  position: relative;
+  max-width: 100%;
+}
+.pg-table .pg-actions {
+  margin: 0;
+}
+.pg-table .linkish {
+  min-height: 28px;
+  text-align: start;
+}
+.pg-skill-waiting {
+  align-items: start;
+}
+.pg-skill-review {
+  min-width: 0;
+}
+/* Tables: numbers right-aligned in their own column, row actions in one ⋯ menu at the end. */
+.pg-table th {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.pg-table td {
+  vertical-align: middle;
+}
+.pg-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pg-table .row-end {
+  width: 1%;
+  white-space: nowrap;
+  text-align: right;
+}
+/* The name column takes what the others leave, and its description truncates to one line. */
+.pg-table td:first-child {
+  width: 100%;
+  max-width: 0;
+}
+.pg-table .meta.block {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 768px) {
+  .pg-table .opt {
+    display: none;
+  }
+}
+/* A skill opened from the library: the clicked row and its detail row read as one block. */
+.pg-table tr.open > td,
+.pg-table .skill-detail-row > td {
+  background: var(--surface-2);
+}
+.pg-table tr.open > td {
+  border-bottom: 0;
+}
+.pg-table .skill-detail-row > td {
+  padding: 0 12px 12px;
+  white-space: normal;
+}
+.pg-table .skill-detail-row .pg-box {
+  margin: 0;
+  background: var(--surface);
+}

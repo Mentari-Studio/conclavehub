@@ -434,7 +434,7 @@ describe('install.sh --ai-cli answers the menu up front', () => {
   });
 
   it('takes the same answer from CONCLAVEHUB_AI_CLI', () => {
-    expect(drive([], { CONCLAVEHUB_AI_CLI: 'gemini' }).ran).toEqual(['gemini']);
+    expect(drive([], { CONCLAVEHUB_AI_CLI: 'opencode' }).ran).toEqual(['opencode']);
   });
 
   it('a CLI this host cannot install warns and carries on, never installing another', () => {

@@ -24,7 +24,6 @@ class MainSyncFeaturesTest {
         assertEquals(listOf(Destination.Activity, Destination.Settings), visibleDestinations(admin = false))
         assertEquals(Destination.entries, visibleDestinations(admin = true))
         assertEquals(listOf("Your profile", "Appearance", "Notifications", "App updates"), visibleSettingsTabs(admin = false))
-        assertFalse("Meetings" in visibleSettingsTabs(admin = true))
         assertTrue("Appearance" in visibleSettingsTabs(admin = true))
     }
 

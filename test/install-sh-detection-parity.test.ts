@@ -3,7 +3,7 @@
  *
  * PR B replaces nine hand-written `*_SEARCH_PATHS` arrays in `install.sh` with one block
  * generated from `STOCK_CLIS`. The arrays are NOT uniform — claude alone has
- * `~/.claude/local`, opencode alone has `~/go/bin`, opencode/codex/gemini/pi/omp have
+ * `~/.claude/local`, opencode alone has `~/go/bin`, opencode/codex/pi/omp have
  * `~/.bun/bin` while dsh/grok/agy do not, and omp's `~/.omp/bin` sits SECOND rather than
  * first — so "generate them from the registry" is a claim that has to be proved, not
  * assumed. If the generated list silently narrows, a user with that CLI installed stops
@@ -66,14 +66,6 @@ const LITERAL_SEARCH_PATHS: Record<string, string[]> = {
     '$HOME/.npm-global/bin/codex',
     '$HOME/bin/codex',
   ],
-  GEMINI: [
-    '$HOME/.gemini/bin/gemini',
-    '$HOME/.local/bin/gemini',
-    '/usr/local/bin/gemini',
-    '$HOME/.bun/bin/gemini',
-    '$HOME/.npm-global/bin/gemini',
-    '$HOME/bin/gemini',
-  ],
   PI: ['$HOME/.local/bin/pi', '/usr/local/bin/pi', '$HOME/.bun/bin/pi', '$HOME/.npm-global/bin/pi', '$HOME/bin/pi'],
   DSH: ['$HOME/.local/bin/dsh', '/usr/local/bin/dsh', '$HOME/.npm-global/bin/dsh', '$HOME/bin/dsh'],
   GROK: ['$HOME/.grok/bin/grok', '$HOME/.local/bin/grok', '/usr/local/bin/grok', '$HOME/bin/grok'],
@@ -103,7 +95,6 @@ const ARRAY_PREFIX_TO_CLI_ID: Record<string, string> = {
   CLAUDE: 'claude',
   OPENCODE: 'opencode',
   CODEX: 'codex',
-  GEMINI: 'gemini',
   PI: 'pi',
   DSH: 'deepseek',
   GROK: 'grok',

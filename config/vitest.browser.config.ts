@@ -7,14 +7,7 @@ const root = resolve(import.meta.dirname, '..');
 /**
  * The Playwright-driven suite `npm test` skips — `npm run test:browser`.
  *
- * Needs chromium and, for most of these, a live ConclaveHub server on a real port;
- * codex-predictive-echo also needs a real codex binary. Expect failures where
- * the machine cannot provide those, and read them as "not runnable here", not
- * as a regression.
- *
- * The mobile suite is NOT here: it needs per-machine PNG baselines, serial
- * execution and the `pretest:mobile` vendor step, so it keeps its own config
- * (test/mobile/vitest.config.ts) behind `npm run test:mobile`.
+ * Needs chromium; workspace-pages also starts a live ConclaveHub server on a real port.
  *
  * fileParallelism stays off for the same reason as every other config in this
  * directory: these bind real ports and drive real tmux sessions, and two files
@@ -29,6 +22,8 @@ export default defineConfig({
     setupFiles: ['./test/setup.ts'],
     fileParallelism: false,
     testTimeout: 60000,
+    // Only a tab that Chromium itself killed is tried again; any other failure stands.
+    retry: { count: 1, condition: /crashed/ },
     teardownTimeout: 60000,
   },
 });

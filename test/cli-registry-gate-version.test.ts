@@ -37,19 +37,19 @@ describe('launch gates read the gated CLI version', () => {
   it("does not pass codex's gate on claude's version", () => {
     versions.claude = '2.1.316';
     versions.codex = '0.161.0';
-    expect(codexCommand()).toBe('codex');
+    expect(codexCommand()).toBe('codex --config check_for_update_on_startup=false');
     expect(launchGatePasses('codex', 'noDaemonFlag')).toBe(false);
   });
 
   it("passes codex's gate on codex's own version", () => {
     versions.codex = '0.162.0';
-    expect(codexCommand()).toBe('codex --no-daemon');
+    expect(codexCommand()).toBe('codex --no-daemon --config check_for_update_on_startup=false');
     expect(launchGatePasses('codex', 'noDaemonFlag')).toBe(true);
   });
 
   it('fails closed when the codex version is unknown', () => {
     versions.claude = '2.1.316';
-    expect(codexCommand()).toBe('codex');
+    expect(codexCommand()).toBe('codex --config check_for_update_on_startup=false');
   });
 
   it("still measures claude's gates on claude's version", () => {

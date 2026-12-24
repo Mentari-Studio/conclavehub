@@ -364,6 +364,8 @@ export function registerWorktreeRoutes(
       deleteAfter?: boolean;
       autoCommit?: boolean;
       commitMessage?: string;
+      /** Merge beside the user's own open edits; git still refuses when they touch the same files. */
+      allowDirty?: boolean;
     };
     const resolved = await caseRepository(req, reply, name);
     if (!resolved.ok) return resolved.fail;
@@ -375,6 +377,24 @@ export function registerWorktreeRoutes(
       isPathWithin(s.dir, target.path)
     );
     if (inUse) return failWith(reply, ApiErrorCode.OPERATION_FAILED, 'Stop live sessions in this worktree first.');
+    // The abort below must only ever undo our own merge, never one the user is still resolving.
+    const userMerging = await execGit('git', [
+      '-C',
+      resolved.repo.repoRoot,
+      'rev-parse',
+      '-q',
+      '--verify',
+      'MERGE_HEAD',
+    ])
+      .then(() => true)
+      .catch(() => false);
+    if (userMerging) {
+      return failWith(
+        reply,
+        ApiErrorCode.OPERATION_FAILED,
+        'The main repository is in the middle of a merge; finish or abort it first.'
+      );
+    }
     try {
       const wtDirty = (await execGit('git', ['-C', target.path, 'status', '--porcelain'])).stdout.trim();
       let autoCommitted = false;
@@ -417,7 +437,7 @@ export function registerWorktreeRoutes(
       const mainDirty = (
         await execGit('git', ['-C', resolved.repo.repoRoot, 'status', '--porcelain', '--untracked-files=no'])
       ).stdout.trim();
-      if (mainDirty) {
+      if (mainDirty && !body.allowDirty) {
         return failWith(
           reply,
           ApiErrorCode.OPERATION_FAILED,

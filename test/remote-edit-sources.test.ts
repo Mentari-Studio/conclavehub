@@ -816,6 +816,6 @@ describe('never wakes a host', () => {
     expect(reached).toContain(join('web', 'edit-history-sync.ts'));
     // `config/remote-wake-limits.ts` (the MAC-count constant of the host schema) may be reached; it wakes nothing.
     expect(reached).not.toContain('remote-wake.ts');
-    expect(reached).not.toContain(join('web', 'routes', 'session-routes.ts'));
+    expect(reached.filter((f) => /^web\/routes\/session(s\/|-routes)/.test(f))).toEqual([]);
   });
 });

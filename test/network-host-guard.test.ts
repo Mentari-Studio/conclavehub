@@ -18,9 +18,10 @@ const loopback: HostPolicy = { bindHost: '127.0.0.1', allowedHosts: [], tunnelHo
 
 describe('defaultWebHost', () => {
   it.each([
-    [undefined, undefined, '0.0.0.0'],
-    [undefined, '0', '127.0.0.1'],
-    [true, '0', '0.0.0.0'],
+    // Community Edition has no accounts, so nothing here may open the network by default.
+    [undefined, undefined, '127.0.0.1'],
+    [undefined, '1', '127.0.0.1'],
+    [true, '1', '127.0.0.1'],
     [false, undefined, '127.0.0.1'],
   ])('flag %s, CONCLAVEHUB_MULTIUSER %s binds %s', (flag, env, host) => {
     const old = process.env.CONCLAVEHUB_MULTIUSER;

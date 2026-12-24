@@ -91,55 +91,6 @@ internal fun SettingsScreen(api: Api, nav: Nav, account: Account, focused: Boole
     }
 }
 
-private data class MeetingLimit(val key: String, val label: String, val default: Int, val range: IntRange, val unit: String)
-
-private val meetingLimits = listOf(
-    MeetingLimit("maxRounds", "Rounds", 3, 1..10, "at most"),
-    MeetingLimit("maxChars", "Turn length", 2000, 200..8000, "characters"),
-    MeetingLimit("turnTimeoutSec", "Skip a turn after", 300, 30..1800, "seconds"),
-    MeetingLimit("maxMinutes", "End the meeting after", 60, 1..240, "minutes"),
-)
-
-internal fun Api.meetingDefaults(): JSONObject {
-    val stored = deviceText("meetingDefaults")?.let { runCatching { JSONObject(it) }.getOrNull() }
-    val result = json("leadModerates" to (stored?.optBoolean("leadModerates", true) ?: true))
-    meetingLimits.forEach { field ->
-        val value = stored?.optInt(field.key, field.default)?.takeIf { it in field.range } ?: field.default
-        result.put(field.key, value)
-    }
-    return result
-}
-
-@Composable
-private fun MeetingSettings(api: Api) {
-    val stored = remember { api.meetingDefaults() }
-    val values = remember { mutableStateMapOf(*meetingLimits.map { it.key to stored.optString(it.key) }.toTypedArray()) }
-    var lead by remember { mutableStateOf(stored.optBoolean("leadModerates")) }
-    var saved by remember { mutableStateOf(false) }
-    Meta("What a new meeting starts with. You can still change each meeting when you start it.")
-    WorkGrid(meetingLimits) { field, modifier ->
-        WorkBox(modifier) {
-            Text(field.label)
-            WebField(values[field.key].orEmpty(), { values[field.key] = it.filter(Char::isDigit).take(4); saved = false },
-                Modifier.fillMaxWidth().semantics { contentDescription = field.label }, singleLine = true,
-                isError = values[field.key]?.toIntOrNull()?.let { it !in field.range } ?: true,
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number))
-            Meta(field.unit)
-        }
-    }
-    CheckLabel("The workspace lead moderates when it takes part", lead) { lead = it; saved = false }
-    val valid = meetingLimits.all { field -> values[field.key]?.toIntOrNull()?.let { it in field.range } == true }
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        WorkButton("Save", primary = true, enabled = valid) {
-            val body = json("leadModerates" to lead)
-            meetingLimits.forEach { body.put(it.key, values.getValue(it.key).toInt()) }
-            api.saveDeviceText("meetingDefaults", body.toString())
-            saved = true
-        }
-        if (saved) Meta("Saved on this device. The next meeting starts with these defaults.")
-    }
-}
-
 @Composable
 private fun SafetySettings(api: Api, nav: Nav, admin: Boolean) {
     val agents = if (admin) workData(nav, api) { api.get("api/agents").rows() } else null
@@ -223,7 +174,7 @@ private fun SafetySettings(api: Api, nav: Nav, admin: Boolean) {
                 }
             }
         }
-        if (confirm) ConfirmWork("Stop every agent now? Meetings pause and no new work starts until you turn it off.",
+        if (confirm) ConfirmWork("Stop every agent now? No new work starts until you turn it off.",
             "Emergency stop", { confirm = false }) { stop(true) }
     }
 }
@@ -315,9 +266,6 @@ private fun AppearanceSettings(api: Api, focused: Boolean) {
     var collapse by remember { mutableStateOf(api.deviceInt("collapseImages") == 1) }
     var previews by remember { mutableStateOf(api.deviceText("linkPreviews") != "0") }
     var quality by remember { mutableStateOf(api.deviceText("characterQuality") ?: "high") }
-    var sound by remember { mutableStateOf(api.deviceText("meetingMuted") == "0") }
-    var voice by remember { mutableStateOf(api.deviceText("meetingVoice") ?: "babble") }
-    var volume by remember { mutableFloatStateOf(api.deviceText("meetingVolume")?.toFloatOrNull()?.coerceIn(0f, 1f) ?: .6f) }
     var face by remember { mutableStateOf(api.deviceText("avatarStyle") ?: avatarStyles.first()) }
     val reduced = remember(focused) { !ValueAnimator.areAnimatorsEnabled() }
     var saved by remember { mutableStateOf(false) }
@@ -350,19 +298,6 @@ private fun AppearanceSettings(api: Api, focused: Boolean) {
                     saved = true; api.setAppearance("characterQuality", it)
                 }
                 if (reduced) Meta("Reduced motion is on.")
-        } },
-        { modifier -> WorkBox(modifier) {
-                Strong("Meeting sound")
-                CheckLabel("Play meeting sound", sound) { sound = it; saved = true; api.setAppearance("meetingMuted", if (it) "0" else "1") }
-                Choice("Voice", voice, listOf("babble" to "Babble", "browser" to "Browser (local)")) {
-                    voice = it
-                    saved = true; api.setAppearance("meetingVoice", it)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Volume")
-                    Slider(volume, { volume = it }, Modifier.widthIn(max = 320.dp).semantics { contentDescription = "Volume" },
-                        onValueChangeFinished = { saved = true; api.setAppearance("meetingVolume", volume.toString()) }, steps = 19)
-                }
         } },
     )
     WorkGrid(cards) { card, modifier -> card(modifier) }

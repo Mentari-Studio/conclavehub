@@ -1,0 +1,314 @@
+/* Settings. */
+
+.pg-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--ui-space-3);
+  align-items: stretch;
+}
+.runtime-stat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border: 1px solid var(--ui-border-soft);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-bg-2);
+}
+.runtime-stat-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ui-text-3);
+}
+.runtime-stat-value {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ui-text);
+  overflow-wrap: anywhere;
+}
+/* Fancy License / Upgrade showcase cards. */
+.license-compare-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-surface);
+}
+.license-compare {
+  width: 100%;
+  min-width: 620px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.license-compare th,
+.license-compare td {
+  padding: 11px 14px;
+  text-align: left;
+  border-bottom: 1px solid var(--ui-border);
+  vertical-align: top;
+}
+.license-compare tbody tr:last-child th,
+.license-compare tbody tr:last-child td {
+  border-bottom: 0;
+}
+.license-compare thead th {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ui-text);
+  background: var(--ui-surface-2);
+  white-space: nowrap;
+}
+.license-compare tbody th {
+  font-weight: 600;
+  color: var(--ui-text);
+  width: 31%;
+}
+.license-compare td {
+  color: var(--ui-text-2);
+}
+.license-compare .col-featured {
+  background: color-mix(in srgb, var(--ui-accent-soft) 48%, var(--ui-surface));
+  color: var(--ui-text);
+}
+.license-compare thead th.col-featured {
+  background: color-mix(in srgb, var(--ui-accent-soft) 80%, var(--ui-surface-2));
+  color: var(--ui-accent-text);
+}
+.license-check {
+  color: var(--ui-accent);
+  font-weight: 700;
+}
+.license-dash {
+  color: var(--ui-text-3);
+}
+.pg-check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  cursor: pointer;
+}
+@media (max-width: 1179px) {
+  .pg-grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 639px) {
+  .pg-form-grid,
+  .pg-form-grid-3,
+  .pg-grid-3,
+  .pg-grid-4 {
+    grid-template-columns: 1fr;
+  }
+}
+.prio-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+}
+.prio-toolbar-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+}
+.prio-tier-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--ui-surface-3);
+  color: var(--ui-muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+.prio-tier-tab.active .prio-tier-count {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+.prio-tier-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ui-warn);
+}
+@media (max-width: 640px) {
+  .prio-toolbar-actions {
+    width: 100%;
+  }
+}
+/* Settings sidebar: icons, and rows tight enough to scan every section. */
+.pg-nav-group .pg-nav-list button {
+  min-height: 34px;
+  padding-block: 4px;
+}
+.pg-nav-group .pg-nav-list li {
+  padding: 0;
+}
+.pg-nav-group .pg-nav-heading {
+  padding-inline: 20px;
+}
+.pg-nav-ico {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.prio-save {
+  justify-content: flex-end;
+}
+@media (max-width: 640px) {
+  /* Priority list: one line per step. Tapping it opens the step's settings below the line. */
+  .prio-toolbar {
+    display: contents;
+  }
+  .prio-toolbar-actions {
+    order: 1;
+  }
+  .prio-toolbar-actions .btn {
+    width: 100%;
+    height: 44px;
+  }
+}
+.st-row-code {
+  padding: 0 var(--ui-space-4) var(--ui-space-4);
+}
+:is(.st-control, .st-section-head, .st-run) select {
+  width: auto;
+  min-width: 150px;
+  max-width: 100%;
+  height: 36px;
+  padding: 4px 10px;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  font: inherit;
+  font-size: 14px;
+}
+.st-clip {
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.st-run {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+  padding-top: var(--ui-space-3);
+  border-top: 1px solid var(--ui-border);
+}
+.st-history {
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-lg);
+}
+.st-history li + li {
+  border-top: 1px solid var(--ui-border);
+}
+.st-history summary {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--ui-space-3);
+  min-height: 44px;
+  padding: 0 var(--ui-space-4);
+  cursor: pointer;
+}
+.st-history summary:hover {
+  background: var(--ui-hover);
+}
+.st-history strong {
+  font-weight: 500;
+}
+.st-history details > :not(summary) {
+  margin: 0 var(--ui-space-4) var(--ui-space-3);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  /* A row with more than a switch puts its controls under the text. */
+  .st-row:has(.st-control > :nth-child(2), .st-control > select, .st-control > .st-clip) {
+    flex-wrap: wrap;
+  }
+  .st-row:has(.st-control > :nth-child(2), .st-control > select, .st-control > .st-clip) .st-text {
+    flex-basis: 100%;
+  }
+  .st-row:has(.st-control > :nth-child(2), .st-control > select, .st-control > .st-clip) .st-control {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .st-control select {
+    flex: 1 1 auto;
+    height: 44px;
+    font-size: 16px;
+  }
+  .st-history summary {
+    grid-template-columns: 76px minmax(0, 1fr);
+    padding-block: 8px;
+  }
+  .st-history summary .meta {
+    grid-column: 2;
+  }
+}
+.ses-bar > select {
+  flex: none;
+  width: auto;
+  max-width: 200px;
+  height: 32px;
+  min-height: 0;
+  padding: 0 8px;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  font: inherit;
+  font-size: 13px;
+}
+.pg-nav-group + .pg-nav-group {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.pg-nav-heading {
+  padding: 0 10px 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.52);
+}
+.pg-box select {
+  width: 100%;
+  height: var(--ui-control-h);
+  min-height: var(--ui-control-h);
+  padding: 0 var(--ui-space-3);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.25;
+  box-sizing: border-box;
+}
+.pg-graph-picker select {
+  width: 100%;
+}
+@media (max-width: 768px) {
+  .pg-section-picker select {
+    width: 100%;
+  }
+}
+.pg-nav-list.plain button {
+  min-height: 38px;
+}

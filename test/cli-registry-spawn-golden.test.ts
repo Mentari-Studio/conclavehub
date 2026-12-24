@@ -154,47 +154,59 @@ describe('codex', () => {
     render({ mode: 'codex', sessionId: SID, codexConfig });
 
   it('spawns bare by default', () => {
-    expect(cx()).toBe('codex');
+    expect(cx()).toBe('codex --config check_for_update_on_startup=false');
   });
 
   it('emits the bypass flag only when asked', () => {
-    expect(cx({ dangerouslyBypassApprovals: true })).toBe('codex --dangerously-bypass-approvals-and-sandbox');
-    expect(cx({ dangerouslyBypassApprovals: false })).toBe('codex');
+    expect(cx({ dangerouslyBypassApprovals: true })).toBe(
+      'codex --config check_for_update_on_startup=false --dangerously-bypass-approvals-and-sandbox'
+    );
+    expect(cx({ dangerouslyBypassApprovals: false })).toBe('codex --config check_for_update_on_startup=false');
   });
 
   it('sends animations as an explicit true/false config pair', () => {
-    expect(cx({ animations: true })).toBe('codex --config tui.animations=true');
-    expect(cx({ animations: false })).toBe('codex --config tui.animations=false');
+    expect(cx({ animations: true })).toBe(
+      'codex --config check_for_update_on_startup=false --config tui.animations=true'
+    );
+    expect(cx({ animations: false })).toBe(
+      'codex --config check_for_update_on_startup=false --config tui.animations=false'
+    );
   });
 
   it('resumes with a POSITIONAL subcommand, not a flag', () => {
-    expect(cx({ model: 'gpt-5', resumeSessionId: 'roll_42' })).toBe('codex --model gpt-5 resume roll_42');
+    expect(cx({ model: 'gpt-5', resumeSessionId: 'roll_42' })).toBe(
+      'codex --config check_for_update_on_startup=false --model gpt-5 resume roll_42'
+    );
   });
 
   it('carries an Ollama-style `qwen3:32b` model id, and still drops a leading-flag shape', () => {
     // `model-plain-colon`: the custom-model feature forces the selected id onto this param,
     // and ids like `qwen3:32b` carry a colon. The leading-alphanumeric rule is what keeps a
     // flag from riding the flag, so `:x` and `-x` must still drop out.
-    expect(cx({ model: 'qwen3:32b' })).toBe('codex --model qwen3:32b');
-    expect(cx({ model: ':leading' })).toBe('codex');
-    expect(cx({ model: '-yolo' })).toBe('codex');
+    expect(cx({ model: 'qwen3:32b' })).toBe('codex --config check_for_update_on_startup=false --model qwen3:32b');
+    expect(cx({ model: ':leading' })).toBe('codex --config check_for_update_on_startup=false');
+    expect(cx({ model: '-yolo' })).toBe('codex --config check_for_update_on_startup=false');
   });
 
   it('sends reasoning effort as one model_reasoning_effort config value, for every level', () => {
     for (const level of CODEX_REASONING_EFFORTS) {
-      expect(cx({ reasoningEffort: level })).toBe(`codex --config model_reasoning_effort=${level}`);
+      expect(cx({ reasoningEffort: level })).toBe(
+        `codex --config check_for_update_on_startup=false --config model_reasoning_effort=${level}`
+      );
     }
   });
 
   it('keeps reasoning effort ahead of the resume subcommand', () => {
     expect(cx({ model: 'gpt-5', reasoningEffort: 'high', resumeSessionId: 'roll_42' })).toBe(
-      'codex --model gpt-5 --config model_reasoning_effort=high resume roll_42'
+      'codex --config check_for_update_on_startup=false --model gpt-5 --config model_reasoning_effort=high resume roll_42'
     );
   });
 
   it('emits the sandbox network-access config only when asked', () => {
-    expect(cx({ networkAccess: true })).toBe('codex --config sandbox_workspace_write.network_access=true');
-    expect(cx({ networkAccess: false })).toBe('codex');
+    expect(cx({ networkAccess: true })).toBe(
+      'codex --config check_for_update_on_startup=false --config sandbox_workspace_write.network_access=true'
+    );
+    expect(cx({ networkAccess: false })).toBe('codex --config check_for_update_on_startup=false');
   });
 
   it('never pairs network access with a sandbox mode (owner decision, 2026-11-06)', () => {
@@ -218,15 +230,15 @@ describe('codex', () => {
     render({ mode: 'codex', sessionId: SID, codexConfig, claudeCliVersion: version });
 
   it('runs without the shared app-server daemon from 0.162.0, and fails closed below or unknown', () => {
-    expect(cxv('0.162.0')).toBe('codex --no-daemon');
-    expect(cxv('0.166.0')).toBe('codex --no-daemon');
-    expect(cxv('0.161.9')).toBe('codex');
-    expect(cxv(null)).toBe('codex');
+    expect(cxv('0.162.0')).toBe('codex --no-daemon --config check_for_update_on_startup=false');
+    expect(cxv('0.166.0')).toBe('codex --no-daemon --config check_for_update_on_startup=false');
+    expect(cxv('0.161.9')).toBe('codex --config check_for_update_on_startup=false');
+    expect(cxv(null)).toBe('codex --config check_for_update_on_startup=false');
   });
 
   it('keeps every flag ahead of the resume subcommand with the daemon flag on', () => {
     expect(cxv('0.162.0', { dangerouslyBypassApprovals: true, networkAccess: true, resumeSessionId: 'roll_42' })).toBe(
-      'codex --no-daemon --dangerously-bypass-approvals-and-sandbox ' +
+      'codex --no-daemon --config check_for_update_on_startup=false --dangerously-bypass-approvals-and-sandbox ' +
         '--config sandbox_workspace_write.network_access=true resume roll_42'
     );
   });

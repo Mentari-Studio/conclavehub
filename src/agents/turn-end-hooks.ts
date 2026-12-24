@@ -13,7 +13,7 @@ import { writeFileAtomic } from './agent-store.js';
 
 export const AGY_HOOK_NAME = 'conclavehub-turn-end';
 export const OPENCODE_PLUGIN_FILE = 'conclavehub-turn-end.js';
-export const COPILOT_ACTIVITY_HOOK_FILE = 'conclavehub-meeting-activity.json';
+export const COPILOT_ACTIVITY_HOOK_FILE = 'conclavehub-live-room-activity.json';
 const PLUGIN_MARKER = '// conclavehub-turn-end (written by ConclaveHub ConclaveHub; safe to delete)';
 
 /** lstat every component below `root`: false when any existing one is not a plain directory. */

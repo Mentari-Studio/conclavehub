@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { deleteDoc, listDocs, putDoc } from '../agents/conclavehub-db.js';
 import type { TaskOrigin } from '../agents/task-store.js';
 import { recordThreadTokens, threadTokens } from '../agents/thread-tokens.js';
-import { createActivityReader, resolveActivitySource, type TranscriptSession } from './meeting-activity-readers.js';
+import { createActivityReader, resolveActivitySource, type TranscriptSession } from './live-room-activity-readers.js';
 
 interface Mark {
   at: number;

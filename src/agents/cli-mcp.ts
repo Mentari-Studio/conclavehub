@@ -5,6 +5,7 @@
  * `<file>.conclavehub-bak` first, and `off` runs the CLI's `mcp remove`. Outside a ConclaveHub pane the server
  * finds no CONCLAVEHUB_API_URL and only reports that it is not configured.
  */
+import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -16,12 +17,12 @@ import { ALL_CONCLAVEHUB_MCP_TOOL_NAMES } from '../mcp-server.js';
 import { writeFileAtomic } from './agent-store.js';
 
 export const AGENT_MCP_NAME = 'conclavehub';
+/** Its name before the rename of 2026-12-17. */
+const OLD_MCP_NAME = 'conclave';
 
-function expand(argv: string[]): string[] {
+function expand(argv: string[], server = AGENT_MCP_NAME): string[] {
   const s = agentMcpServer();
-  return argv.flatMap((a) =>
-    a === '{serverArgv}' ? [s.command, ...s.args] : a === '{server}' ? [AGENT_MCP_NAME] : [a]
-  );
+  return argv.flatMap((a) => (a === '{serverArgv}' ? [s.command, ...s.args] : a === '{server}' ? [server] : [a]));
 }
 
 function setup(mode: string) {
@@ -33,16 +34,48 @@ function setup(mode: string) {
   return { reg, bin, file: caps.mcpConfig ? join(homedir(), caps.mcpConfig.path) : undefined };
 }
 
-/** Whether the CLI's config already lists the conclavehub server (unreadable = false). */
-export async function cliMcpRegistered(mode: string): Promise<boolean> {
+async function mcpServersOf(mode: string): Promise<Record<string, unknown>> {
   const file = getCli(mode)?.capabilities.mcpConfig?.path;
-  if (!file) return false;
+  if (!file) return {};
   try {
     const j = JSON.parse(await fs.readFile(join(homedir(), file), 'utf-8')) as { mcpServers?: Record<string, unknown> };
-    return !!j.mcpServers && Object.hasOwn(j.mcpServers, AGENT_MCP_NAME);
+    return j.mcpServers ?? {};
   } catch {
-    return false;
+    return {};
   }
+}
+
+/** Whether the CLI's config already lists the conclavehub server (unreadable = false). */
+export const cliMcpRegistered = async (mode: string): Promise<boolean> =>
+  Object.hasOwn(await mcpServersOf(mode), AGENT_MCP_NAME);
+
+/** An agent in this CLI could not post or report: its tools need the user's consent, and that was not given. */
+export const cliLacksTools = async (mode: string): Promise<boolean> =>
+  !!getCli(mode)?.capabilities.agentMcpRegister && !(await cliMcpRegistered(mode));
+
+/** Our entry (also under its old name) whose script is gone: the install was moved or renamed. */
+export function brokenRegistration(servers: Record<string, unknown>): string | undefined {
+  return [AGENT_MCP_NAME, OLD_MCP_NAME].find((name) => {
+    const args = (servers[name] as { args?: string[] } | undefined)?.args;
+    return Array.isArray(args) && args.length > 1 && args.at(-1) === 'mcp' && !existsSync(args.at(-2)!);
+  });
+}
+
+/** The user agreed to these tools before, so a registration that points nowhere is written again. */
+export async function repairCliMcp(modes: string[]): Promise<string[]> {
+  const fixed: string[] = [];
+  for (const mode of modes) {
+    if (!getCli(mode)?.capabilities.agentMcpRegister) continue;
+    const name = brokenRegistration(await mcpServersOf(mode));
+    if (!name) continue;
+    await setCliMcp(mode, true);
+    if (name === OLD_MCP_NAME) {
+      const { reg, bin } = setup(mode);
+      await runHeadless(bin, expand(reg.remove, name), { cwd: homedir(), env: { ...process.env }, timeoutMs: 30_000 });
+    }
+    fixed.push(mode);
+  }
+  return fixed;
 }
 
 /** `settings` with the conclavehub tools added to (on) or removed from (off) `permissions.allow`; other entries kept. */
@@ -53,7 +86,10 @@ export function withAgentAllow(settings: Record<string, unknown>, entry: string,
   const perms = (
     settings.permissions && typeof settings.permissions === 'object' ? settings.permissions : {}
   ) as Record<string, unknown>;
-  const kept = (Array.isArray(perms.allow) ? perms.allow : []).filter((e) => !ours.includes(e as string));
+  const kept = (Array.isArray(perms.allow) ? perms.allow : []).filter(
+    (e) =>
+      !ours.includes(e as string) && !String(e).startsWith(entry.split('{tool}')[0].replace('{server}', OLD_MCP_NAME))
+  );
   return { ...settings, permissions: { ...perms, allow: on ? [...kept, ...ours] : kept } };
 }
 

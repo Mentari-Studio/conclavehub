@@ -11,7 +11,7 @@ import {
   notifyReason,
   pendingRepliers,
   textBlocks,
-} from '../src/web/public/conclavehub/chat-text.js';
+} from '../src/web/public/conclavehub/chat/chat-text.js';
 
 describe('chat rendering helpers', () => {
   it('splits text into paragraphs, lists and fenced code', () => {

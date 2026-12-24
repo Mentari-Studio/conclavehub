@@ -1077,7 +1077,7 @@ function addWebLaunchOptions(cmd: Command): Command {
   return cmd
     .option(
       '-H, --host <host>',
-      'Host to bind to (env: CONCLAVEHUB_HOST; default 0.0.0.0, or 127.0.0.1 with accounts off)',
+      'Host to bind to (env: CONCLAVEHUB_HOST; default 127.0.0.1, or 0.0.0.0 when accounts guard it)',
       process.env.CONCLAVEHUB_HOST || undefined
     )
     .option(
@@ -1102,7 +1102,7 @@ function addWebLaunchOptions(cmd: Command): Command {
     )
     .option(
       '--multiuser',
-      'Named user accounts with a login page (the default; users in ~/.conclavehub/users.json; env: CONCLAVEHUB_MULTIUSER)'
+      'Pro: named user accounts with a login page (the default there; users in ~/.conclavehub/users.json; env: CONCLAVEHUB_MULTIUSER)'
     )
     .option('--no-multiuser', 'Classic single-user mode: no accounts (CONCLAVEHUB_PASSWORD Basic auth only)');
 }
@@ -1143,18 +1143,18 @@ function toWebLaunchOptions(options: {
 }
 
 /**
- * The server prints this itself, but into a log file nobody reads when it is
- * detached or supervised. Repeat it where the operator is actually looking.
+ * The server refuses this itself, but a detached or supervised one says so in a log file nobody reads. Say it where
+ * the operator is looking.
  */
-function warnIfUnauthenticatedNetwork(launch: WebLaunchOptions): void {
+function refuseUnauthenticatedNetwork(launch: WebLaunchOptions): void {
   if (isLoopbackBindHost(launch.host) || accountsOn(launch.multiuser)) return;
   if (isUnauthenticatedNetworkAcknowledged(launch.allowUnauthenticatedNetwork)) return;
-  console.log(
-    palette.warn(
-      `⚠ Binding ${launch.host} without CONCLAVEHUB_PASSWORD: anyone who can reach this port gets terminal control.`
-    )
+  console.error(
+    palette.err(`✗ Not listening on ${launch.host} without a password: anyone who can reach it gets terminal control.`)
   );
-  console.log(palette.warn('  Set CONCLAVEHUB_PASSWORD, or bind 127.0.0.1 and front it with tailscale serve.'));
+  console.error(palette.warn('  Set CONCLAVEHUB_PASSWORD, or keep 127.0.0.1 and front it with tailscale serve.'));
+  console.error(palette.warn('  To accept the risk: --allow-unauthenticated-network'));
+  process.exit(1);
 }
 
 // Web interface command
@@ -1166,7 +1166,7 @@ const webCmd = addWebLaunchOptions(program.command('web').description('Start the
 webCmd.action(async (options) => {
   // The flag is surfaced to the rest of the process via the env var so
   // isMultiUserMode() has a single source of truth (see config/multiuser.ts).
-  // ConclaveHub: accounts are on unless turned off (flag or CONCLAVEHUB_MULTIUSER=0).
+  // Where the edition has accounts, they are on unless turned off (flag or CONCLAVEHUB_MULTIUSER=0).
   if (options.multiuser === false) process.env.CONCLAVEHUB_MULTIUSER = '0';
   else process.env.CONCLAVEHUB_MULTIUSER ??= '1';
   const launch = toWebLaunchOptions(options);
@@ -1205,7 +1205,7 @@ webCmd.action(async (options) => {
   }
 
   if (options.daemon) {
-    warnIfUnauthenticatedNetwork(launch);
+    refuseUnauthenticatedNetwork(launch);
     // The start polls /api/status for up to 30s; without this the shell just sits there.
     const result = await withSpinner('Starting ConclaveHub in the background, waiting for it to answer...', () =>
       startDaemon(launch)
@@ -1297,7 +1297,7 @@ addWebLaunchOptions(
   serviceCmd.command('install').description('Install and start the service, then verify it answers')
 ).action(async (options) => {
   const launch = toWebLaunchOptions(options);
-  warnIfUnauthenticatedNetwork(launch);
+  refuseUnauthenticatedNetwork(launch);
 
   // Install polls the new unit's /api/status for up to 30s before it can honestly
   // report success, so the wait needs a visible heartbeat.
@@ -1315,7 +1315,7 @@ addWebLaunchOptions(
   if (process.env.CONCLAVEHUB_PASSWORD) {
     console.log(
       palette.warn(
-        '  Note: CONCLAVEHUB_PASSWORD was NOT copied into the unit file. Add it there yourself if the service needs auth.'
+        '  Note: CONCLAVEHUB_PASSWORD was NOT copied into the unit file. Add it there yourself; without it the service only starts on 127.0.0.1.'
       )
     );
   }

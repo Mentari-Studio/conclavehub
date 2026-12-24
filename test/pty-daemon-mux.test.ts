@@ -94,7 +94,7 @@ describe('PtyDaemonMux (real daemon integration)', () => {
     for (const m of muxes) m.destroy();
     muxes.length = 0;
     await server.stop();
-    rmSync(tempDir, { recursive: true, force: true });
+    rmSync(tempDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
   function makeMux(): PtyDaemonMux {

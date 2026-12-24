@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { HarnessLeaseManager } from '../src/agents/harness-lease.js';
-import { createPickCli } from '../src/agents/auto-router.js';
+import { createPickCli, providerOf } from '../src/agents/auto-router.js';
 import type { AgentProfile } from '../src/agents/agent-store.js';
 import type { Task } from '../src/agents/task-store.js';
 
@@ -53,6 +53,15 @@ describe('HarnessLeaseManager & auto-router fallback', () => {
     expect(mgr.tryAcquire('opencode', 'agent-b', { agentName: 'Bob', taskId: 't2' }).acquired).toBe(true);
   });
 
+  it('is per provider: other providers in the same CLI are free, other models of one provider are not', () => {
+    const key = (model?: string, endpoint?: string) => providerOf({ cli: 'opencode', model, endpoint });
+    expect(key('opencode/deepseek-free')).toBe(key('opencode/qwen-free'));
+    expect(key()).toBe(key('opencode/qwen-free'));
+    expect(key('openrouter/meta/llama')).not.toBe(key('opencode/qwen-free'));
+    expect(key('meta/llama', 'nvidia-free')).toBe('nvidia-free');
+    expect(providerOf({ cli: 'claude', model: 'opus' })).toBe('claude');
+  });
+
   it('auto-router skips leased harness and falls back to free model', async () => {
     const mgr = new HarnessLeaseManager();
     mgr.tryAcquire('opencode', 'agent-a', { agentName: 'Alice', taskId: 't1' });
@@ -69,8 +78,7 @@ describe('HarnessLeaseManager & auto-router fallback', () => {
       undefined,
       undefined,
       (c, _task, agent) => {
-        const key = c.endpoint ?? c.cli;
-        const holder = mgr.getHolder(key);
+        const holder = mgr.getHolder(providerOf(c));
         return holder && holder.holderId !== agent.id ? `leased by ${holder.agentName ?? holder.holderId}` : undefined;
       }
     );

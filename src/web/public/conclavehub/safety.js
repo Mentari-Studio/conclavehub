@@ -1,8 +1,10 @@
 import { html, useEffect, useState } from './vendor/htm-preact-standalone-3.1.1.js';
 import { ActionDot } from './action-dot.js';
 import { api } from './api.js';
-import { BASE, link } from './router.js';
-import { LoadStatus, PageHead } from './page-controls.js';
+import { BASE, link, markSaved } from './router.js';
+import { uiConfirm } from './modal.js';
+import { ActionStatus, actionRequest, LoadStatus, usePageAction } from './page-controls.js';
+import { MarkList, SettingList, SettingRow, SettingSection, Sheet, State, Toggle } from './settings-ui.js';
 
 function ShieldIcon({ size = 14 }) {
   return html`<svg
@@ -58,7 +60,13 @@ export function SafetyNetPill() {
     ? `Safety Net active (${state.count} CLI wrappers verified, fail-closed startup gate ON)`
     : 'Safety Net needs attention — click to inspect and repair';
 
-  return html`<a class=${cls} href=${BASE + 'safety'} onClick=${link('/safety')} title=${title} aria-label=${title}>
+  return html`<a
+    class=${cls}
+    href=${BASE + 'settings?tab=Safety'}
+    onClick=${link('/settings?tab=Safety')}
+    title=${title}
+    aria-label=${title}
+  >
     ${!state.loading && !state.active
       ? html`<${ActionDot} />`
       : html`<span class="g-safety-dot" aria-hidden="true"></span>`}
@@ -67,233 +75,253 @@ export function SafetyNetPill() {
   </a>`;
 }
 
-/** Native ConclaveHub `/safety` page using standard `.page.wide`, `.pg-head`, `.pg-box`, `.btn`, `.badge`. */
-export function SafetyNetPage() {
+/** What the guards stop, in plain words. The exact rules come from the server and sit under "Exact rules". */
+const PLAIN = {
+  fs: 'Deleting your home folder or a whole disk',
+  db: 'Wiping a database',
+  cloud: 'Destroying cloud servers and services',
+  git: 'Force-pushing, or throwing away Git work',
+  writes: 'Changing SSH keys, cloud logins and .env files',
+  secrets: 'Showing known passwords and keys in agent output',
+  ssrf: 'Running a script straight from the internet',
+  startup: 'Starting an agent while this protection is broken',
+};
+
+/** Settings → Safety (also `/safety`, where the header's shield leads). Members only see the state. */
+export function SafetySettings({ admin }) {
   const [data, setData] = useState(null);
-  const [busy, setBusy] = useState('');
-  const [err, setErr] = useState('');
-  const [pattern, setPattern] = useState('');
-  const [reason, setReason] = useState('');
-  const [isRegex, setIsRegex] = useState(false);
+  const [agents, setAgents] = useState([]);
+  const [stopped, setStopped] = useState(null);
+  const [loadError, setLoadError] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [rule, setRule] = useState({ pattern: '', reason: '', isRegex: false });
+  const action = usePageAction();
 
-  async function load(deep = false) {
-    setBusy(deep ? 'Running deep scan…' : 'Checking Safety Net…');
-    setErr('');
-    try {
-      const r = await api(`api/security/status${deep ? '?deep=1' : ''}`);
-      if (!r.ok || !r.json?.data) throw new Error(r.json?.error?.message || 'Could not load Safety Net status.');
-      setData(r.json.data);
-    } catch (e) {
-      setErr(e.message || 'Could not load Safety Net status.');
-    } finally {
-      setBusy('');
-    }
-  }
-
-  async function repair() {
-    setBusy('Verifying & repairing Safety Net…');
-    setErr('');
-    try {
-      const r = await api('api/security/repair', { method: 'POST', body: {} });
-      if (!r.ok || !r.json?.data) throw new Error(r.json?.error?.message || 'Repair failed.');
-      setData(r.json.data);
-    } catch (e) {
-      setErr(e.message || 'Repair failed.');
-    } finally {
-      setBusy('');
-    }
-  }
-
-  async function addRule(e) {
-    e.preventDefault();
-    if (!pattern.trim()) return;
-    setBusy('Adding custom rule across all CLI agents…');
-    setErr('');
-    try {
-      const r = await api('api/security/rules', {
-        method: 'POST',
-        body: { pattern: pattern.trim(), reason: reason.trim(), isRegex },
-      });
-      if (!r.ok || !r.json?.data) throw new Error(r.json?.error?.message || 'Could not add rule.');
-      setData(r.json.data);
-      setPattern('');
-      setReason('');
-      setIsRegex(false);
-    } catch (ex) {
-      setErr(ex.message || 'Could not add rule.');
-    } finally {
-      setBusy('');
-    }
-  }
-
-  async function removeRule(id) {
-    setBusy('Removing custom rule…');
-    setErr('');
-    try {
-      const r = await api(`api/security/rules/${encodeURIComponent(id)}`, { method: 'DELETE' });
-      if (!r.ok || !r.json?.data) throw new Error(r.json?.error?.message || 'Could not remove rule.');
-      setData(r.json.data);
-    } catch (ex) {
-      setErr(ex.message || 'Could not remove rule.');
-    } finally {
-      setBusy('');
-    }
-  }
-
+  const loadControls = async () => {
+    const [a, e] = await Promise.all([actionRequest('api/agents'), actionRequest('api/agents/estop')]);
+    setAgents(a.json.data);
+    setStopped(!!e.json.data.active);
+  };
   useEffect(() => {
-    load(false);
-  }, []);
+    const fail = (err) => setLoadError(err.message);
+    actionRequest('api/security/status')
+      .then((r) => setData(r.json.data))
+      .catch(fail);
+    if (admin) loadControls().catch(fail);
+  }, [admin]);
 
-  const active = Boolean(data?.active);
-  const wrappers = data?.health?.wrappers ?? [];
-  const findings = data?.audit?.findings ?? [];
-  const customRules = data?.customBlocklist ?? [];
+  /** Every Safety Net call answers with the whole new state. */
+  const net = (label, done, path, options) =>
+    action.run(label, async () => {
+      setData((await actionRequest(path, options)).json.data);
+      return done;
+    });
+  const setStop = async (on) => {
+    if (on && !(await uiConfirm('Stop every agent now? No new work starts until you turn it off.'))) return markSaved();
+    action.run(on ? 'Stopping…' : 'Resuming…', async () => {
+      await actionRequest('api/agents/estop', { method: 'POST', body: { on } }, 'Try again.');
+      await loadControls();
+      return on ? 'All agents are stopped.' : 'Agents can work again.';
+    });
+  };
+  const setHold = (on) =>
+    action.run('Saving…', async () => {
+      const bad = [];
+      for (const a of agents) {
+        try {
+          await actionRequest(`api/agents/${encodeURIComponent(a.id)}`, {
+            method: 'PATCH',
+            body: { permissions: { ...a.permissions, autoApproveSkills: !on } },
+          });
+        } catch {
+          bad.push(a.name);
+        }
+      }
+      await loadControls();
+      if (bad.length) throw new Error(`Not saved for ${bad.join(', ')}. Try saving again.`);
+      return on
+        ? 'Saved. New skills wait under Skills → Waiting for OK.'
+        : 'Saved. New skills can be used immediately.';
+    });
+  const addRule = async (e) => {
+    e.preventDefault();
+    const body = { pattern: rule.pattern.trim(), reason: rule.reason.trim(), isRegex: rule.isRegex };
+    if (!(await net('Adding…', 'Blocked for every agent.', 'api/security/rules', { method: 'POST', body }))) return;
+    setRule({ pattern: '', reason: '', isRegex: false });
+    setAdding(false);
+  };
 
-  return html`<main class="page wide safety-page">
-    <${PageHead}
-      title="Safety Net"
-      lead="Automatic fail-closed protection across every CLI agent — Claude, Codex, Gemini, OpenCode, Copilot, Antigravity, and more."
-    >
-      <div class="pg-actions" role="group" aria-label="Safety Net actions">
-        <button class="btn" type="button" disabled=${Boolean(busy)} onClick=${() => load(true)}>
-          Run deep scan
-        </button>
-        <button class="btn primary" type="button" disabled=${Boolean(busy)} onClick=${repair}>
-          Verify & repair
-        </button>
+  if (!data) return html`<${LoadStatus} value=${null} error=${loadError} />`;
+  const active = !!data.active;
+  const protections = data.protections ?? [];
+  const plain = (p) => PLAIN[p.id] ?? p.label;
+  const broken = protections.filter((p) => !p.active);
+  const findings = data.audit?.findings ?? [];
+  const rules = data.customBlocklist ?? [];
+  const holdSkills = agents.length > 0 && agents.every((a) => a.permissions?.autoApproveSkills === false);
+
+  return html`<${LoadStatus} error=${loadError} />
+    <section class=${'st-hero ' + (active ? 'is-good' : 'is-warn')} aria-live="polite">
+      <span class="st-hero-icon"><${ShieldIcon} size=${26} /></span>
+      <div class="grow">
+        <h2>${active ? 'You are protected' : 'Protection needs a repair'}</h2>
+        <p class="meta">
+          ${active
+            ? 'Safety Net checks every command your agents run and stops the dangerous ones.'
+            : data.health?.error || 'Some guards did not pass their check. Agents will not start until this is fixed.'}
+        </p>
       </div>
-    </${PageHead}>
+      <div class="pg-actions">
+        <button
+          type="button"
+          class="btn small"
+          disabled=${!!action.busy}
+          onClick=${() => net('Checking…', 'Check finished.', 'api/security/status?deep=1')}
+        >
+          Check now
+        </button>
+        ${admin &&
+        !active &&
+        html`<button
+          type="button"
+          class="btn small primary"
+          disabled=${!!action.busy}
+          onClick=${() => net('Repairing…', 'Repaired.', 'api/security/repair', { method: 'POST', body: {} })}
+        >
+          Repair
+        </button>`}
+      </div>
+    </section>
+    <${ActionStatus} action=${action} />
 
-    ${busy && html`<p class="hint" role="status">${busy}</p>`}
-    <${LoadStatus} error=${err} />
+    ${findings.length > 0 &&
+    html`<${SettingSection} title="Worth fixing">
+      <${SettingList}>
+        ${findings.map(
+          (f) =>
+            html`<${SettingRow}
+              key=${`${f.id}:${f.message}`}
+              title=${f.message}
+              text=${f.remediation}
+              state=${html`<${State} tone=${['critical', 'high'].includes(f.severity) ? 'bad' : 'warn'}
+                >${f.severity}<//
+              >`}
+            />`
+        )}
+      <//>
+    <//>`}
+    ${admin &&
+    html`<${SettingList}>
+      <${SettingRow}
+        title="Stop all agents"
+        state=${stopped && html`<${State} tone="bad">Stopped<//>`}
+        text="An emergency brake. Nothing runs until you turn it off."
+      >
+        <${Toggle}
+          label="Stop all agents"
+          checked=${!!stopped}
+          onChange=${setStop}
+          disabled=${stopped === null || !!action.busy}
+        />
+      <//>
+      <${SettingRow} title="Ask me before a new skill is used" text="Skills that agents write wait for your OK first.">
+        <${Toggle}
+          label="Ask me before a new skill is used"
+          checked=${holdSkills}
+          onChange=${setHold}
+          disabled=${!agents.length || !!action.busy}
+        />
+      <//>
+    <//>`}
 
-    ${
-      data &&
-      html`<div class="stack">
-        <section class=${`pg-box safety-banner ${active ? 'is-active' : 'is-warn'}`} aria-live="polite">
-          <div class="safety-banner-row">
-            <div class="safety-banner-title">
-              <${ShieldIcon} size=${18} />
-              <strong>
-                ${active
-                  ? 'Safety Net is active — your workspace and production systems are protected.'
-                  : 'Safety Net needs attention — some guards failed verification.'}
-              </strong>
-            </div>
-            <span class=${`badge ${active ? 'good' : 'warn'}`}>
-              ${active ? `${wrappers.length} CLI guards verified` : 'Action needed'}
-            </span>
-          </div>
-          <p class="meta">
-            ${active
-              ? 'Fail-closed startup doctor is ON: if any wrapper is missing or damaged, ConclaveHub refuses to launch the CLI unprotected.'
-              : data.health?.error || 'Click "Verify & repair" to restore all Safety Net wrappers immediately.'}
-          </p>
-        </section>
-
-        <section class="safety-section">
-          <h2 class="safety-heading">Active protection layers</h2>
-          <div class="safety-grid">
-            ${(data.protections ?? []).map(
+    <${SettingSection} title="Always blocked" text="On for every agent. You do not need to do anything.">
+      <div class="pg-box st-columns">
+        ${broken.length > 0 && html`<${MarkList} items=${broken.map((p) => `Not working now: ${plain(p)}`)} />`}
+        <${MarkList}
+          yes=${true}
+          items=${[...protections.filter((p) => p.active).map(plain), 'Handing work to agents outside the org chart']}
+        />
+        <details class="st-more">
+          <summary>Exact rules</summary>
+          <dl>
+            ${protections.map(
               (p) =>
-                html`<article class="pg-box safety-item" key=${p.id}>
-                  <div class="safety-item-head">
-                    <strong>${p.label}</strong>
-                    <span class=${`badge ${p.active ? 'good' : 'warn'}`}>${p.active ? 'Active' : 'Check'}</span>
-                  </div>
-                  <p class="meta">${p.detail}</p>
-                </article>`
+                html`<dt>${p.label}</dt>
+                  <dd class="meta">${p.detail}</dd>`
             )}
-          </div>
-        </section>
+          </dl>
+        </details>
+      </div>
+    <//>
 
-        <section class="safety-section">
-          <h2 class="safety-heading">Doctor & audit findings (${data.audit?.deep ? 'Deep scan' : 'Standard'})</h2>
-          ${findings.length === 0
-            ? html`<div class="pg-box safety-ok">
-                <strong>All checks passed.</strong> No critical, high, or medium findings detected.
-              </div>`
-            : html`<div class="pg-grid-2 fill-last">
-                ${findings.map(
-                  (f) =>
-                    html`<div class="pg-box safety-finding" key=${`${f.id}:${f.message}`}>
-                      <div class="safety-item-head">
-                        <strong>${f.id}</strong>
-                        <span class=${`badge ${f.severity === 'critical' || f.severity === 'high' ? 'bad' : 'warn'}`}>
-                          ${f.severity}
-                        </span>
-                      </div>
-                      <p class="meta">${f.message}</p>
-                      ${f.remediation && html`<p class="meta"><strong>Fix:</strong> ${f.remediation}</p>`}
-                    </div>`
-                )}
-              </div>`}
-        </section>
-
-        <section class="safety-section">
-          <h2 class="safety-heading">Custom blocked commands (all CLI agents)</h2>
-          <form class="pg-box safety-rule-form" onSubmit=${addRule}>
-            <div class="safety-rule-fields">
-              <label class="field">
-                <span>Command or pattern</span>
-                <input
-                  type="text"
-                  value=${pattern}
-                  placeholder="e.g. helm uninstall, rsync --delete, stripe delete"
-                  onInput=${(e) => setPattern(e.currentTarget.value)}
-                  disabled=${Boolean(busy)}
-                  required
-                />
-              </label>
-              <label class="field">
-                <span>Reason (optional)</span>
-                <input
-                  type="text"
-                  value=${reason}
-                  placeholder="e.g. Protect production releases"
-                  onInput=${(e) => setReason(e.currentTarget.value)}
-                  disabled=${Boolean(busy)}
-                />
-              </label>
-            </div>
-            <div class="safety-rule-bar">
-              <label class="safety-check">
-                <input
-                  type="checkbox"
-                  checked=${isRegex}
-                  onChange=${(e) => setIsRegex(e.currentTarget.checked)}
-                  disabled=${Boolean(busy)}
-                />
-                <span>Treat as regex</span>
-              </label>
-              <button class="btn primary" type="submit" disabled=${Boolean(busy) || !pattern.trim()}>
-                Add blocked command
-              </button>
-            </div>
-          </form>
-          ${customRules.length > 0 &&
-          html`<div class="stack safety-rules-list">
-            ${customRules.map(
+    <${SettingSection}
+      title="Your own blocked commands"
+      text="Add a command that no agent may ever run."
+      action=${admin &&
+      html`<button type="button" class="btn small" onClick=${() => (action.clear(), setAdding(true))}>
+        Block a command
+      </button>`}
+    >
+      ${rules.length
+        ? html`<${SettingList}>
+            ${rules.map(
               (r) =>
-                html`<div class="pg-box safety-rule-row" key=${r.id}>
-                  <div>
-                    <code class="mono">${r.pattern}</code>
-                    ${r.isRegex && html` <span class="badge">regex</span>`}
-                    ${r.reason && html`<p class="meta">${r.reason}</p>`}
-                  </div>
-                  <button
-                    class="btn small danger"
+                html`<${SettingRow} key=${r.id} title=${html`<code class="mono">${r.pattern}</code>`} text=${r.reason}>
+                  ${admin &&
+                  html`<button
+                    class="btn small"
                     type="button"
-                    disabled=${Boolean(busy)}
-                    onClick=${() => removeRule(r.id)}
+                    disabled=${!!action.busy}
+                    onClick=${() =>
+                      net('Removing…', 'Removed.', `api/security/rules/${encodeURIComponent(r.id)}`, {
+                        method: 'DELETE',
+                      })}
                   >
                     Remove
-                  </button>
-                </div>`
+                  </button>`}
+                <//>`
             )}
-          </div>`}
-        </section>
-      </div>`
-    }
-  </main>`;
+          <//>`
+        : html`<p class="pg-none">None yet.</p>`}
+    <//>
+    ${adding &&
+    html`<${Sheet} title="Block a command" onClose=${() => setAdding(false)}>
+      <form class="stack" onSubmit=${addRule}>
+        <label class="field">
+          <span>Command</span>
+          <input
+            type="text"
+            class="mono"
+            required
+            placeholder="helm uninstall"
+            value=${rule.pattern}
+            onInput=${(e) => setRule({ ...rule, pattern: e.currentTarget.value })}
+          />
+        </label>
+        <label class="field">
+          <span>Why (optional)</span>
+          <input
+            type="text"
+            placeholder="It would take the live site down"
+            value=${rule.reason}
+            onInput=${(e) => setRule({ ...rule, reason: e.currentTarget.value })}
+          />
+        </label>
+        <details class="st-more">
+          <summary>Advanced</summary>
+          <label class="pg-check">
+            <input
+              type="checkbox"
+              checked=${rule.isRegex}
+              onChange=${(e) => setRule({ ...rule, isRegex: e.currentTarget.checked })}
+            />
+            <span>This is a pattern (regex)</span>
+          </label>
+        </details>
+        <${ActionStatus} action=${action} />
+        <div class="pg-actions">
+          <button class="btn primary" disabled=${!!action.busy || !rule.pattern.trim()}>Block it</button>
+        </div>
+      </form>
+    <//>`}`;
 }

@@ -12,7 +12,7 @@ const root = resolve(import.meta.dirname, '..');
  * or per-machine PNG baselines this config fails ~87 tests on a clean master,
  * which makes it useless as a pass/fail signal: the default gate is
  * config/vitest.ci.config.ts, and the suites it leaves out each have their own
- * runner (`test:browser`, `test:perf`, `test:mobile`). See config/test-suites.ts.
+ * runner (`test:browser`, `test:perf`). See config/test-suites.ts.
  */
 export default defineConfig({
   test: {

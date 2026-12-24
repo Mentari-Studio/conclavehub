@@ -963,6 +963,8 @@ describe('wake wiring guard', () => {
     // `host-routes.ts` wakes a member computer only from its human-only "Wake" button route.
     const allowed = new Set([
       join('web', 'routes', 'session-routes.ts'),
+      ...['input', 'lifecycle', 'quick-start', 'run'].map((n) => join('web', 'routes', 'sessions', `${n}-routes.ts`)),
+      join('web', 'routes', 'sessions', 'shared.ts'),
       join('web', 'routes', 'host-routes.ts'),
       join('web', 'server.ts'),
     ]);
@@ -1002,7 +1004,11 @@ describe('wake wiring guard', () => {
     // source tree, so a future caller has to come through this test.
     // `remote-wake.ts` names itself: that is the definition, not a caller, and the
     // import guard above already pins the file to the route.
-    const allowed = new Set([join('web', 'routes', 'session-routes.ts'), 'remote-wake.ts']);
+    const allowed = new Set([
+      join('web', 'routes', 'sessions', 'lifecycle-routes.ts'),
+      join('web', 'routes', 'sessions', 'quick-start-routes.ts'),
+      'remote-wake.ts',
+    ]);
     const callers = walkTs(SRC)
       .filter((full) => /ensureHostAwake\s*\(/.test(readFileSync(full, 'utf-8')))
       .map((full) => relative(SRC, full));

@@ -1,0 +1,481 @@
+/* Sidebar menus, channel switcher, channel header, info panel and link cards. */
+
+/* C4: sidebar rows, menus, filter, browse, switcher, archived. */
+
+.side-row {
+  position: relative;
+}
+
+.side-row .row-menu-wrap {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.side-row:hover .count {
+  visibility: hidden;
+}
+
+.side-row.muted a {
+  opacity: 0.55;
+}
+
+.side-row.muted a.unread,
+.side-row.muted a:has(.count) {
+  font-weight: 400;
+}
+
+.row-pop,
+.side-pop {
+  top: calc(100% + 2px);
+  right: 0;
+  min-width: 210px;
+  color: var(--text);
+}
+
+.sub-menu {
+  border-left: 3px solid var(--border);
+  margin: 0 0 4px 12px;
+}
+
+.side-empty {
+  padding: 4px 20px;
+  font-size: 12px;
+  color: var(--side-text);
+  opacity: 0.7;
+}
+
+/* People and agents, told apart inside "Direct messages". */
+
+.side-kind {
+  padding: 6px 20px 2px;
+  font-size: 11px;
+  color: var(--side-text);
+}
+
+.side-find {
+  display: flex;
+  gap: 6px;
+}
+
+.unreads-btn {
+  flex: none;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--side-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.unreads-btn.on {
+  background: var(--ui-white);
+  color: var(--text);
+  font-weight: 700;
+}
+
+.browse-tools {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.browse-tools input[type='search'] {
+  flex: 1;
+}
+
+/* Archived filter: a small icon toggle button, pressed while archived channels are shown. */
+
+.browse-archived {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.browse-archived:hover {
+  background: var(--ui-hover);
+  color: var(--text);
+}
+
+.browse-archived[aria-pressed='true'] {
+  background: var(--ui-accent-soft);
+  color: var(--accent);
+}
+
+.browse-archived svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+
+/* The switcher's rows: no rules between them, a light wash under the pointer. */
+
+.browse-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  max-height: 56vh;
+  overflow-y: auto;
+}
+
+.browse-list li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 48px;
+  padding: 6px 12px;
+  border-radius: 4px;
+}
+
+.browse-list li:hover {
+  background: var(--ui-hover);
+}
+
+.browse-list .meta {
+  display: block;
+  font-size: 12px;
+}
+
+dialog.switcher input {
+  width: 100%;
+  font-size: 16px;
+  padding: 8px 10px;
+}
+
+.switch-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+
+/* Mattermost's channel switcher rows: 40px, an 18px icon or avatar, a light wash on the selected one. */
+
+.switch-list li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.switch-list li.on {
+  background: var(--ui-hover);
+}
+
+.switch-list .hash {
+  display: inline-flex;
+  width: 20px;
+  justify-content: center;
+}
+
+.switch-list li.unread {
+  font-weight: 700;
+}
+
+.switch-hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+}
+
+.archived-note {
+  margin: 8px 16px 16px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--ui-hover);
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+/* C5: channel header, info panel, intro. */
+
+.ch-name-btn {
+  border: 0;
+  background: none;
+  padding: 2px 4px;
+  margin-left: -4px;
+  border-radius: 4px;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.ch-name-btn:hover,
+.ch-name-btn[aria-expanded='true'] {
+  background: var(--ui-hover-strong);
+}
+
+.ch-name-btn span {
+  font-size: 0.8em;
+  color: var(--muted);
+}
+
+.name-pop {
+  left: 0;
+  right: auto;
+  min-width: 220px;
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.ch-info .ch-topic {
+  white-space: normal;
+}
+
+.ch-info {
+  padding: 12px 16px;
+  overflow-y: auto;
+}
+
+.ch-info h3 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.ch-info h4 {
+  margin: 16px 0 6px;
+  font-size: 12px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.ch-intro {
+  margin: auto 20px 16px;
+  padding-top: 24px;
+}
+
+.ch-intro h2 {
+  margin: 0 0 6px;
+  font-size: 22px;
+}
+
+@media (min-width: 769px) {
+  /* C6: Threads view and a thread opened full width. */
+  .chat.with-thread.thread-wide {
+    grid-template-columns: var(--lhs) minmax(0, 1fr);
+  }
+  .chat.thread-wide .chat-main,
+  .chat.thread-wide .resizer.right {
+    display: none;
+  }
+}
+
+.thread-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.thread-tabs [role='tab'] {
+  border: 0;
+  background: none;
+  padding: 6px 10px;
+  border-radius: 4px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  color: var(--muted);
+}
+
+.thread-tabs [role='tab'].on {
+  color: var(--accent);
+  background: rgba(28, 88, 217, 0.08);
+  font-weight: 600;
+}
+
+.new-count {
+  min-width: 18px;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: var(--ui-hover-strong);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.side-link .new-count {
+  background: rgba(255, 255, 255, 0.2);
+  color: var(--ui-white);
+}
+
+.thread-avs {
+  display: inline-flex;
+}
+
+.thread-avs > * + * {
+  margin-left: -4px;
+}
+
+.search-suggest {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 30;
+  list-style: none;
+  margin: 0;
+  padding: 4px 0;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+}
+
+.search-suggest li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.search-suggest li.on,
+.search-suggest li:hover {
+  background: rgba(28, 88, 217, 0.08);
+}
+
+.file-filter {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 12px;
+}
+
+/* C9: task lists, link cards, image toggle. */
+
+.msg-text ul.task-list,
+.msg-text ol.task-list {
+  list-style: none;
+  padding-left: 4px;
+}
+
+.task-item {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+
+.task-item input {
+  margin: 0;
+}
+
+.link-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 520px;
+  margin: 6px 0 2px;
+  padding: 8px 12px;
+  border-left: 4px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.link-card strong {
+  color: var(--accent);
+}
+
+.link-card:hover strong {
+  text-decoration: underline;
+}
+
+.link-card-desc {
+  font-size: 13px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.img-toggle {
+  display: block;
+  margin-top: 4px;
+}
+
+.pg-nav-list a,
+.pg-nav-list button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 16px 6px 20px;
+  border: 0;
+  background: none;
+  color: var(--side-text);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.pg-nav-list .on {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ui-white);
+}
+
+.pg-nav-list .av {
+  flex: none;
+  border-radius: 8px;
+  background: var(--ui-white);
+}
+
+.pg-nav-list .grow {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.pg-nav > .pg-actions .btn {
+  background: transparent;
+  border-color: rgba(255, 255, 255, 0.32);
+  color: var(--ui-white);
+}
+
+.pg-av-edit .av {
+  display: block;
+  border-radius: 16px;
+  background: var(--ui-avatar-bg);
+}
+
+.pg-chips button.on {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.pg-feed .grow {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}

@@ -41,10 +41,13 @@ export const PRE_PUSH_MARKER = '# conclavehub-managed-hook: pre-push v1';
  * .github/workflows/ci.yml (test/git-hooks.test.ts pins that every script exists).
  */
 export const PRE_PUSH_CHECKS = [
+  ['check:workflows'],
   ['check:lockfile'],
   ['generate:cli-catalog', '--', '--check'],
   ['check:browser-excludes'],
   ['check:frontend-syntax'],
+  ['check:frontend-names'],
+  ['check:frontend-dead'],
   ['check:css-tokens'],
   ['format:check'],
   ['lint'],
@@ -60,7 +63,8 @@ export const PRE_PUSH_CHECKS = [
  * package.json + package-lock.json (check:lockfile), install.sh (generate:cli-catalog
  * --check diffs its generated block), tsconfig.json (typecheck, and
  * config/tsconfig.scripts.json extends it) and .prettierignore + .editorconfig
- * (format:check; the Prettier CLI honours .editorconfig by default).
+ * (format:check; the Prettier CLI honours .editorconfig by default) and .github/workflows
+ * (check:workflows).
  */
 export const PRE_PUSH_WATCHED_PATHS = [
   'src',
@@ -73,6 +77,7 @@ export const PRE_PUSH_WATCHED_PATHS = [
   'tsconfig.json',
   '.prettierignore',
   '.editorconfig',
+  '.github/workflows',
 ];
 
 /**

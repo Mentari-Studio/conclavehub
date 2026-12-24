@@ -41,7 +41,7 @@ function About({ agent, ws, agents }) {
   return html`<dl class="facts">
     <dt>Role</dt>
     <dd>${agent.role || '—'}</dd>
-    <dt>AI engine</dt>
+    <dt>Model</dt>
     <dd>
       ${quota &&
       html`<${EngineList}
@@ -53,8 +53,8 @@ function About({ agent, ws, agents }) {
       />`}
       <span class="meta block">
         ${from === 'own' || from === 'agent'
-          ? 'Own order'
-          : `Team default, ${from === 'lead' ? 'Lead' : 'Worker'} order`}
+          ? `Only ${agent.name}`
+          : `${from === 'lead' ? 'Lead' : 'Worker'} priority from Settings`}
         ·${' '}<a href=${`${BASE}agents/${enc(agent.id)}`} onClick=${link(`/agents/${enc(agent.id)}`)}>Change</a>
       </span>
     </dd>

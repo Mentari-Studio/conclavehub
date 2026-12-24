@@ -92,7 +92,7 @@ describe('agent-image build args: the .mjs and the TS mirror agree', () => {
     // The regex is duplicated rather than shared (the .mjs side cannot import the .ts side, the
     // whole reason this file exists), so pin the literal PATTERN text is identical between the
     // two source files rather than trusting the comment that says so.
-    const tsSource = readFileSync(fileURLToPath(new URL('../src/docker-hosts.ts', import.meta.url)), 'utf-8');
+    const tsSource = readFileSync(fileURLToPath(new URL('../src/docker/agent-image.ts', import.meta.url)), 'utf-8');
     const mjsSource = readFileSync(fileURLToPath(new URL('../scripts/lib/cli-catalog.mjs', import.meta.url)), 'utf-8');
     const extract = (source: string, file: string): string => {
       // Non-greedy to `/;` deliberately: the pattern itself contains a `/` (inside the
@@ -101,7 +101,7 @@ describe('agent-image build args: the .mjs and the TS mirror agree', () => {
       expect(m, `could not find the SAFE_PACKAGE regex literal in ${file}`).toBeDefined();
       return m![1];
     };
-    expect(extract(tsSource, 'docker-hosts.ts')).toBe(extract(mjsSource, 'cli-catalog.mjs'));
+    expect(extract(tsSource, 'agent-image.ts')).toBe(extract(mjsSource, 'cli-catalog.mjs'));
   });
 });
 

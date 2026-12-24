@@ -51,9 +51,35 @@ export function canSeeChannel(_viewer: ChatViewer, _wsId: string, _channel: stri
   return true;
 }
 
-/** The non-admin users who receive one channel's live events. */
-export function channelAudience(wsId: string, _channel: string): string[] {
-  return workspaceAudience(wsId);
+/**
+ * A private conversation between two people of a workspace (Pro). Its channel id is `dm--…`, which no agent id and
+ * no ordinary channel can produce. Its messages and files are stored under `peopleDmSpace(ws)`, not under the
+ * workspace's own id, so whatever reads a workspace's chat (agents, search, prompts, bots) finds nothing there
+ * unless it asks for a participant's conversations first.
+ */
+export interface PeopleDm {
+  id: string;
+  /** The other person. */
+  username: string;
+  /** False once the other person left: the history stays, read-only. */
+  canPost: boolean;
+  /** This user opened the conversation (the other one sees it from the first message on). */
+  mine: boolean;
+}
+export const isPeopleDm = (channel: string): boolean => channel.startsWith('dm--');
+const SPACE = '~dm';
+export const peopleDmSpace = (wsId: string): string => wsId + SPACE;
+/** The workspace id behind a storage id (the id itself for an ordinary workspace). */
+export const workspaceOfSpace = (id: string): string => (id.endsWith(SPACE) ? id.slice(0, -SPACE.length) : id);
+
+/** The people DMs `username` may open in a workspace; nobody else, admins included, gets them. */
+export function peopleDms(_wsId: string, _username: string): PeopleDm[] {
+  return [];
+}
+
+/** The non-admin users who receive one channel's live events; for a people DM, all who do (no admin is added). */
+export function channelAudience(wsId: string, channel: string): string[] {
+  return isPeopleDm(channel) ? [] : workspaceAudience(wsId);
 }
 
 /** The workspace's private channels (Pro), to mark them in the channel list. */

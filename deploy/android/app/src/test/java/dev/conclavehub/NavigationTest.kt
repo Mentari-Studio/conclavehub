@@ -24,19 +24,19 @@ class NavigationTest {
     }
 
     @Test
-    fun backReturnsToChannelAfterMeetingAndSkipsReplacedForm() {
+    fun backReturnsToChannelAfterSettingsAndSkipsReplacedForm() {
         val nav = Nav {}
         val ws = Workspace("w", "Workspace", null, emptyList(), false)
         val general = Screen.Space(ws)
         val channel = Screen.Space(ws, "design")
-        val form = Screen.NewMeeting(ws, "design")
-        val meeting = Screen.MeetingRoom(ws, "meeting")
+        val form = Screen.NewWorkspace
+        val settings = Screen.WorkspaceSettings(ws, "design")
         nav.push(general)
         nav.push(channel)
         nav.push(channel)
         nav.push(form)
-        nav.replace(meeting)
-        assertEquals(meeting, nav.current)
+        nav.replace(settings)
+        assertEquals(settings, nav.current)
         nav.pop()
         assertEquals(channel, nav.current)
         nav.pop()

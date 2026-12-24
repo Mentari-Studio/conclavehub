@@ -85,6 +85,3 @@ export const freeModeApplies = (ws: Workspace | undefined, agentId: string): ws 
 export function freeChain(agent: AgentProfile, ws: Workspace, endpoints: FreeEndpoint[]): CliChoice[] {
   return chainOf(agent).filter((c) => isFreeChoice(c, endpoints, ws.freeSources));
 }
-
-export const noFreeOptionMessage = (agentName: string) =>
-  `Free mode: ${agentName} has no $0 option. Add a free model to its CLI list, or mark one of its CLIs as free in the workspace settings.`;

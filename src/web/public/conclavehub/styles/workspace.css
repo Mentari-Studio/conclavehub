@@ -1,0 +1,493 @@
+/* Workspace settings and organisation chart. */
+
+/* Wrapping multi-column checkbox/chip grid & compact toggle cards. */
+.pg-check-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--ui-space-2);
+}
+.picker-card .ws-icon {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  font-size: 14px;
+}
+.phone-menu li > a > :is(svg, .ws-icon) {
+  flex: none;
+  width: 22px;
+}
+.phone-menu li > a > .ws-icon {
+  height: 22px;
+  font-size: 12px;
+}
+.tb-ws .ws-icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  font-size: 10px;
+}
+/* Workspace settings: one line of a work copy's changes; pressing it adds a note. */
+.ws-diff-line {
+  flex: none;
+  width: max-content;
+  min-width: 100%;
+  padding: 1px 8px;
+  border: 0;
+  background: none;
+  color: var(--ui-text);
+  font-size: 12px;
+  line-height: 20px;
+  text-align: start;
+  white-space: pre;
+  cursor: pointer;
+}
+.ws-diff-line:hover {
+  background: var(--ui-surface-2);
+}
+.ws-diff-line.is-add {
+  color: var(--ui-ok);
+}
+.ws-diff-line.is-del {
+  color: var(--ui-error);
+}
+.ws-diff {
+  display: flex;
+  flex-direction: column;
+  max-height: 50vh;
+  overflow: auto;
+}
+.ws-diff-stat {
+  margin: 0;
+  overflow-x: auto;
+  font-size: 12px;
+}
+/* The pop-up's own title says it. */
+.st-sheet .ws-logo-picker legend {
+  position: absolute;
+  clip-path: inset(50%);
+}
+@media (max-width: 768px) {
+  .ws-settings .pg-tabs {
+    flex-wrap: nowrap;
+    gap: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .ws-settings .pg-tabs button {
+    flex: 1 0 auto;
+    padding: 8px 4px;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  /* A row with several buttons gives them their own line, so its title keeps the width. */
+  .ws-settings .st-row:has(.pg-actions) {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .ws-settings .st-control:has(.pg-actions) {
+    max-width: none;
+  }
+  .ws-settings .st-control > .pg-actions {
+    flex: 1;
+  }
+  .ws-settings .st-add:has(input + input, .btn + .btn) {
+    flex-wrap: wrap;
+  }
+  .ws-settings .st-add:has(input + input, .btn + .btn) input {
+    flex: 1 1 100%;
+  }
+}
+.ws-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 4px;
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 700;
+  font-size: 18px;
+  flex: none;
+}
+.ws-icon svg {
+  width: 60%;
+  height: 60%;
+}
+.ws-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+}
+.ws-logo-rail {
+  background: transparent;
+  border-radius: 8px;
+  font: inherit;
+}
+.ws-logo-side {
+  width: 24px;
+  height: 24px;
+  font-size: 13px;
+}
+.bare.ws-logo-picker {
+  gap: 8px;
+}
+.ws-logo-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ws-logo-option {
+  display: grid;
+  place-items: center;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+.ws-logo-option[aria-pressed='true'] {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.ws-logo-option:focus-visible {
+  outline-color: var(--text);
+}
+.ws-logo-swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+}
+/* A checklist, one agent per row: the role's title only (its description is on the agent page). */
+.agent-picks {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--card-radius);
+}
+.pick-agent {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-4);
+  min-height: 48px;
+}
+.pick-agent + .pick-agent {
+  border-top: 1px solid var(--border);
+}
+.pick-agent .meta {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.picker-head,
+.picker-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+}
+.picker-head {
+  border-bottom: 1px solid var(--border);
+}
+.picker-foot {
+  border-top: 1px solid var(--border);
+}
+.picker-path {
+  overflow-x: auto;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.picker-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+.picker-list button {
+  width: 100%;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+.picker-list button:hover,
+.picker-list button:focus-visible {
+  background: var(--surface);
+}
+.picker-list .hint {
+  padding: 10px;
+}
+.ws-logo-mini {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  font-size: 8px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.24);
+  color: var(--ui-white);
+}
+.ws-logo-mini svg {
+  width: 10px;
+  height: 10px;
+}
+.team-ws-item .ws-logo-side {
+  flex: none;
+  background: var(--ui-surface-3);
+  color: var(--ui-text);
+  border-radius: 6px;
+}
+/* Workspace settings: org chart as one wrapping card grid per manager. */
+.org-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-5);
+}
+.org-group-title {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.org-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.org-grid .org-card {
+  width: 100%;
+  height: 100%;
+}
+.org-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 200px;
+  max-width: 100%;
+  min-height: 68px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.org-card-avatar {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--ui-avatar-bg);
+  color: var(--accent);
+}
+.org-card-avatar img {
+  object-fit: cover;
+}
+.org-card-info {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.org-card-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+}
+.org-card {
+  position: relative;
+}
+.org-card-add {
+  border-style: dashed;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.org-card-add:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.org-card-add .org-card-avatar {
+  font-size: 22px;
+}
+dialog.add-agents {
+  width: min(620px, 94vw);
+  padding: 0;
+}
+dialog.add-agents form {
+  display: flex;
+  flex-direction: column;
+  max-height: min(80dvh, 720px);
+}
+.aa-head {
+  padding: 20px 24px 12px;
+}
+.aa-head h2 {
+  margin: 0 0 4px;
+  font-size: 20px;
+}
+.aa-head .meta {
+  margin: 0;
+}
+.aa-search {
+  margin: 0 24px 12px;
+  height: var(--ui-control-h);
+  padding: 0 var(--ui-space-3);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-bg);
+  color: var(--ui-text);
+  font: inherit;
+  font-size: 14px;
+}
+.aa-grid {
+  list-style: none;
+  margin: 0;
+  padding: 4px 24px 16px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 10px;
+  overflow-y: auto;
+}
+.aa-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 64px;
+  padding: 10px 36px 10px 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.aa-card:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+}
+.aa-card[aria-pressed='true'] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.aa-info {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.aa-info strong,
+.aa-info .meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.aa-card .tag {
+  flex: none;
+}
+.aa-tick {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ui-accent-ink);
+}
+.aa-card[aria-pressed='true'] .aa-tick {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.aa-none {
+  grid-column: 1 / -1;
+  padding: 16px 0;
+  text-align: center;
+}
+.aa-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 4px 24px 16px;
+}
+.aa-empty p {
+  margin: 0;
+}
+dialog.add-agents .error {
+  margin: 0 24px 8px;
+}
+.aa-foot .btn {
+  white-space: nowrap;
+}
+.aa-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 24px;
+  border-top: 1px solid var(--border);
+}
+.org-card .org-card-lead {
+  color: var(--accent);
+  background: var(--surface-2);
+}
+.pg-nav .hint,
+.pg-nav .error {
+  margin: 0;
+  padding: 0 16px;
+  color: var(--side-text);
+}
+.org-box {
+  container-type: inline-size;
+}
+.org-box {
+  margin: 0;
+  border: 0;
+  background: var(--surface-2);
+}
+@media (min-width: 769px) {
+  .pg-nav-heading,
+  .pg-nav .hint,
+  .pg-nav > .pg-actions .meta {
+    color: var(--muted);
+  }
+}
+
+/* The running app of the workspace, inside the Advanced tab. */
+.ws-app-frame {
+  width: 100%;
+  height: 380px;
+  border: 1px solid var(--ui-border);
+}

@@ -1,0 +1,683 @@
+/* Control bar, View and More menus, captions, and rooms with little space. */
+
+/* The mini room stays available when the meeting view is closed. */
+.live-pip {
+  position: fixed;
+  right: 20px;
+  bottom: 96px;
+  z-index: 900;
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+  max-width: min(360px, calc(100vw - 32px));
+  padding: 6px;
+  border: 1px solid var(--ui-border);
+  border-left: 4px solid var(--ui-cobalt);
+  border-radius: 8px;
+  background: var(--ui-surface);
+  box-shadow: var(--ui-shadow-pop);
+}
+.live-pip.st-failed {
+  border-left-color: var(--ui-error);
+}
+.live-pip-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--ui-text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.live-pip-main:hover {
+  background: var(--ui-hover);
+}
+.live-pip-main:focus-visible {
+  outline: 2px solid var(--ui-cobalt);
+}
+.live-pip-head {
+  overflow: hidden;
+  font-size: 13px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.live-pip-agents {
+  display: flex;
+  gap: 6px;
+}
+.live-pip-agent .av {
+  display: block;
+  border-radius: 50%;
+  background: var(--ui-avatar-bg);
+  box-shadow:
+    0 0 0 2px var(--ui-surface),
+    0 0 0 4px var(--ui-border);
+}
+.live-pip-agent.st-working .av {
+  box-shadow:
+    0 0 0 2px var(--ui-surface),
+    0 0 0 4px var(--ui-working);
+}
+.live-pip-agent.st-needs .av,
+.live-pip-agent.st-failed .av {
+  box-shadow:
+    0 0 0 2px var(--ui-surface),
+    0 0 0 4px var(--ui-warn);
+}
+@media (max-width: 768px) {
+  .live-pip {
+    right: 12px;
+    bottom: 84px;
+  }
+}
+/* Meeting held sideways on a phone: too short for the tiles, so it asks to be held upright
+   (meeting.js / live-meeting.js also lock portrait where the browser allows). */
+.meet-rotate {
+  display: none;
+}
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 950px) {
+  .meeting > .meet-rotate {
+    position: fixed;
+    inset: 0;
+    z-index: 1250;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 8px;
+    padding: 24px;
+    background: var(--ui-chrome);
+    color: var(--ui-white);
+    text-align: center;
+  }
+}
+/* Grid pages (live-room/room-logic.js gridPageSize): tiles stop at a minimum height; the rest wait on further
+   pages, reached by a sideways swipe or the arrows. The pager sits in the gallery's bottom padding. */
+.gallery.fit.grid-paged:not(.small, .call-focus) {
+  position: relative;
+  box-sizing: border-box;
+  padding-bottom: 38px; /* GRID_PAGER_H: the 34px pill and a 4px gap above it */
+}
+.grid-pager {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  justify-content: center;
+  list-style: none;
+}
+.grid-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+}
+.grid-dots i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.35);
+}
+.grid-dots i.on {
+  background: var(--ui-white);
+}
+/* Meeting toolbar, grouped as Google Meet does: the view on the left (Layout and avatars, named, as
+   Zoom's View), what you do to the room in the middle (round controls, then End in red), the side panels
+   on the right (plain icons, lit when open), and the emergency stop last, set apart. Every control says
+   what it is under its icon, as Zoom does; the circle carries the state, the button itself stays clear. */
+.meeting .meet-bar :is(.meet-bar-mid, .meet-bar-end) .mbtn {
+  display: grid;
+  grid-auto-flow: column;
+  justify-items: center;
+  align-content: start;
+  row-gap: 4px;
+  min-width: 52px;
+  border-radius: 0;
+  background: none;
+  color: rgb(var(--calls-btn) / 0.9);
+  list-style: none;
+}
+.meeting .meet-bar :is(.meet-bar-mid, .meet-bar-end) .mbtn::-webkit-details-marker {
+  display: none;
+}
+.meeting .meet-bar :is(.meet-bar-mid, .meet-bar-end) .mbtn .mbtn-ic {
+  border-radius: 50%;
+  background: rgb(var(--calls-btn) / 0.12);
+}
+.meeting .meet-bar .meet-bar-end .mbtn .mbtn-ic {
+  background: none;
+}
+.meeting .meet-bar :is(.meet-bar-mid, .meet-bar-end) .mbtn:hover:not(:disabled),
+.meeting .meet-bar :is(.meet-bar-mid, .meet-bar-end) .mpop[open] > .mbtn {
+  background: none;
+  color: var(--ui-white);
+}
+.meeting .meet-bar :is(.meet-bar-mid, .meet-bar-end) .mbtn:hover:not(:disabled) .mbtn-ic,
+.meeting .meet-bar :is(.meet-bar-mid, .meet-bar-end) .mpop[open] > .mbtn .mbtn-ic {
+  background: rgb(var(--calls-btn) / 0.22);
+}
+.meeting .meet-bar :is(.meet-bar-mid, .meet-bar-end) .mbtn:is(.on, .go) {
+  background: none;
+  color: var(--ui-online);
+}
+.meeting .meet-bar .meet-bar-mid .mbtn:is(.on, .go) .mbtn-ic {
+  background: rgb(61 184 135 / 0.2);
+}
+.meeting .meet-bar .meet-bar-end .mbtn.on {
+  color: var(--ui-white);
+}
+.meeting .meet-bar .meet-bar-end .mbtn.on .mbtn-ic {
+  background: rgb(var(--calls-btn) / 0.18);
+}
+/* The label: under the icon, never a tooltip, so a first-time user reads what each one does. */
+.meeting .meet-bar :is(.meet-bar-mid, .meet-bar-end) .mbtn .mbtn-l {
+  grid-row: 2;
+  grid-column: 1 / -1;
+  position: static;
+  opacity: 1;
+  padding: 0;
+  transform: none;
+  background: none;
+  color: rgb(var(--calls-btn) / 0.72);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 14px;
+}
+.meeting .meet-bar :is(.meet-bar-mid, .meet-bar-end) .mbtn:is(:hover, .on, .armed) .mbtn-l {
+  color: inherit;
+}
+/* People: the count sits in the circle's pill. */
+.meeting .meet-bar .mbtn:has(.mbtn-n) .mbtn-ic {
+  border-radius: 22px 0 0 22px;
+}
+.meeting .meet-bar .mbtn-n {
+  display: grid;
+  place-items: center;
+  height: 44px;
+  margin: 0;
+  padding-inline-end: 12px;
+  border-radius: 0 22px 22px 0;
+}
+.meeting .meet-bar .mbtn:hover:not(:disabled) .mbtn-n,
+.meeting .meet-bar .mbtn.on .mbtn-n {
+  background: rgb(var(--calls-btn) / 0.18);
+}
+/* End: the one red control. */
+.meeting .meet-bar .meet-bar-mid .mbtn.end {
+  margin-inline-start: 8px;
+  background: none;
+  color: var(--ui-error-on-dark);
+}
+.meeting .meet-bar .meet-bar-mid .mbtn.end .mbtn-ic {
+  width: 64px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-error);
+  color: var(--ui-white);
+}
+.meeting .meet-bar .meet-bar-mid .mbtn.end:hover:not(:disabled) .mbtn-ic {
+  background: var(--ui-error-strong);
+}
+.meeting .meet-bar .meet-bar-end .mbtn.warn {
+  background: none;
+  color: var(--ui-error-on-dark);
+}
+.meeting .meet-bar .meet-bar-end .mbtn.warn .mbtn-ic {
+  box-shadow: inset 0 0 0 1px rgb(var(--calls-btn) / 0.22);
+}
+.meeting .meet-bar .meet-bar-end .mbtn.warn.armed .mbtn-ic {
+  background: var(--ui-error);
+  color: var(--ui-white);
+}
+.meet-bar-rule {
+  align-self: start;
+  width: 1px;
+  height: 28px;
+  margin: 8px 4px 0;
+  background: rgb(var(--calls-btn) / 0.18);
+}
+.meet-bar-rule:last-child {
+  display: none;
+}
+.meeting .meet-bar :is(.meet-bar-start, .meet-bar-mid, .meet-bar-end) {
+  align-items: start;
+}
+@media (max-height: 560px) and (min-width: 641px) {
+  /* Short windows keep the room: the labels go back to tooltips. */
+  .meeting .meet-bar :is(.meet-bar-mid, .meet-bar-end) .mbtn .mbtn-l {
+    position: absolute;
+    opacity: 0;
+  }
+}
+/* View: an icon with the current layout's name and a caret, opening Layout and Avatars switches. */
+.meeting .meet-bar .meet-view-btn {
+  padding-inline-end: 14px;
+  border-radius: var(--ui-radius-pill);
+  background: none;
+  box-shadow: inset 0 0 0 1px rgb(var(--calls-btn) / 0.18);
+  color: rgb(var(--calls-btn) / 0.9);
+  list-style: none;
+}
+.meeting .meet-bar .meet-view-btn::-webkit-details-marker {
+  display: none;
+}
+.meeting .meet-bar .meet-view-btn .mbtn-ic {
+  width: 38px;
+}
+.meet-view-name {
+  font-size: 14px;
+  font-weight: 600;
+}
+.meet-view-name::after {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-inline-start: 8px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  rotate: 45deg;
+  translate: 0 -3px;
+}
+.mpop-menu.meet-view-menu {
+  left: 0;
+  transform: none;
+  display: grid;
+  gap: 8px;
+}
+.meet-view-h {
+  color: var(--ui-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.meet-seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 3px;
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-hover);
+}
+.meet-seg button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: none;
+  color: var(--ui-text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.meet-seg button[aria-pressed='true'] {
+  background: var(--ui-surface);
+  box-shadow: var(--ui-shadow-card);
+  font-weight: 600;
+}
+.meet-view-key {
+  color: var(--ui-muted);
+  font-size: 12px;
+}
+@media (max-width: 1024px) and (orientation: portrait), (max-width: 900px) {
+  .meet-view {
+    display: none;
+  }
+}
+.mpop-menu.meet-view-menu {
+  min-width: 280px;
+  padding: 12px 14px;
+  white-space: nowrap;
+}
+.meeting .meet-bar .mpop[open] > .mbtn .mbtn-l {
+  opacity: 0;
+}
+@media (max-width: 1024px) and (orientation: portrait), (max-width: 900px) {
+  .meet-bar-rule {
+    display: none;
+  }
+  /* Tablets and phones: no View chip (Layout lives in More), so the room controls and the panels sit as
+   one centred row; replay controls, when shown, wrap onto their own line above. */
+  .meeting .meet-bar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    column-gap: 14px;
+  }
+  .meeting .meet-bar-start:not(:has(> :not(.meet-view))) {
+    display: none;
+  }
+}
+@media (max-width: 400px) {
+  .meeting .meet-bar {
+    column-gap: 6px;
+    padding-inline: 8px;
+  }
+}
+/* More carries Share and Reactions on every screen now that the bar does not. */
+.meet-pop-mobile-share {
+  display: flex;
+}
+.meet-pop-mobile-react {
+  display: grid;
+}
+/* The View menu is a small panel, not a list of rows: it keeps its own inset. */
+.meeting .meet-bar .mpop-menu.meet-view-menu {
+  gap: 6px;
+  min-width: 280px;
+  padding: 14px 16px 12px;
+}
+.meeting .meet-bar .meet-view-menu .meet-view-h:not(:first-child) {
+  margin-top: 8px;
+}
+.meeting .meet-bar .meet-view-menu .meet-view-key {
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ui-border);
+}
+/* More, top to bottom: a quick row of reactions, then what to put on stage, then the menu rows. */
+.meeting .meet-controls-pop .meet-react-grid.meet-pop-mobile-react {
+  order: -1;
+  display: flex;
+  justify-content: space-between;
+  gap: 2px;
+  padding: 0 10px 8px;
+  border-bottom: 1px solid rgb(63 67 80 / 0.12);
+}
+.meeting .meet-controls-pop .meet-pop-mobile-react .meet-react-btn {
+  width: 34px;
+  height: 34px;
+  font-size: 19px;
+}
+.meeting .meet-controls-pop .meet-pop-mobile-share {
+  padding: 8px 16px 0;
+}
+@media (max-width: 1024px) and (orientation: portrait), (max-width: 900px) {
+  /* Tablets and phones: the labelled buttons above must still leave out what lives in More there. */
+  .meeting .meet-bar .mbtn.mbtn-desk-only {
+    display: none;
+  }
+}
+@media (max-width: 640px) {
+  /* Phones: one row of six (Sound, Captions, More, Leave, People, Thread), the Log and Stop are in More. */
+  .meeting .meet-bar .mbtn.meet-log-control {
+    display: none;
+  }
+  .meeting .meet-bar {
+    column-gap: 4px;
+    padding-inline: 6px;
+  }
+  .meeting .meet-bar :is(.meet-bar-mid, .meet-bar-end) {
+    gap: 2px;
+  }
+  .meeting .meet-bar :is(.meet-bar-mid, .meet-bar-end) .mbtn {
+    min-width: 46px;
+  }
+  .meeting .meet-bar .meet-bar-mid .mbtn.end {
+    margin-inline: 2px;
+  }
+  .meeting .meet-bar .meet-bar-mid .mbtn.end .mbtn-ic {
+    width: 52px;
+  }
+  .meeting .meet-bar .mbtn-n {
+    padding-inline-end: 8px;
+  }
+}
+@media (max-width: 380px) {
+  .meeting .meet-bar :is(.meet-bar-mid, .meet-bar-end) .mbtn {
+    min-width: 40px;
+  }
+  .meeting .meet-bar :is(.meet-bar-mid, .meet-bar-end) .mbtn .mbtn-ic {
+    width: 40px;
+    height: 40px;
+  }
+  .meeting .meet-bar .meet-bar-mid .mbtn.end .mbtn-ic {
+    width: 48px;
+  }
+  .meeting .meet-bar .mbtn-n {
+    display: none;
+  }
+  .meeting .meet-bar .mbtn:has(.mbtn-n) .mbtn-ic {
+    border-radius: 50%;
+  }
+  .meeting .meet-bar :is(.meet-bar-mid, .meet-bar-end) .mbtn .mbtn-l {
+    font-size: 10.5px;
+  }
+}
+@media (max-width: 768px) {
+  /* A two-tile page of a bigger room (gridPageSize) sits side by side on a phone, not stacked. */
+  .gallery.fit.grid-paged.n2:not(.small, .call-focus) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: minmax(0, 1fr);
+  }
+}
+/* Menus that open from the bar (More, View) lie over the caption and the tiles. */
+.meeting .meet-bar {
+  position: relative;
+  z-index: 30;
+}
+/* Captions on: one fixed slot under the tiles holds the line, empty or not, so the tiles never move when
+   someone starts or stops talking; the bubbles inside the tiles give way to it. Off: the bubbles speak. */
+.meeting.captions-on .call-bubble[aria-hidden='true'] {
+  display: none;
+}
+/* Captions: one "now speaking" card, avatar, name and role, then two lines of what is said. It keeps one
+   fixed height, empty or not, so nothing above or below it moves. */
+:is(.live-meeting-caption) :is(.cap-av, .cap-role) {
+  display: none;
+}
+.chat-thread.is-live .meeting.captions-on .live-meeting-caption:not([hidden]) {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  column-gap: 8px;
+  row-gap: 0;
+  align-content: start;
+  width: min(680px, 100%);
+  /* 6 + 16 (name) + 2 x 18 (two lines) + 6: exactly two lines, never a cut third. */
+  height: 64px;
+  margin-top: 4px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgb(var(--calls-btn) / 0.1);
+  text-align: start;
+  overflow: hidden;
+}
+:is(.live-meeting-caption) .cap-av {
+  display: block;
+  grid-row: 1 / 3;
+  width: 28px;
+  height: 28px;
+  margin-top: 2px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+:is(.live-meeting-caption) .cap-who {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+:is(.live-meeting-caption) .cap-who strong {
+  flex: none;
+  margin: 0;
+  color: var(--brand);
+}
+:is(.live-meeting-caption) .cap-role {
+  display: inline;
+  overflow: hidden;
+  color: var(--ui-muted);
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+:is(.live-meeting-caption) .cap-line {
+  grid-column: 2;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 18px;
+}
+@media (max-width: 768px), (hover: none) and (orientation: portrait) {
+  .chat-thread.is-live .live-meeting-caption:not([hidden]) {
+    width: 100%;
+  }
+}
+/* Captions on hide the tile's caption, so the name gets its whole width back. */
+.meeting.captions-on .tile-bar:has(.call-bubble[aria-hidden='true']) :is(.tile-who, .name, .badge) {
+  flex: 0 1 auto;
+  max-width: none;
+}
+/* Tight room: the tiles take every pixel the header and toolbar leave; the pager, the caption card and
+   the toolbar sit close under them with small, even gaps. */
+.meeting .meet-main {
+  gap: 6px;
+  padding-bottom: 6px;
+}
+.gallery.call-focus {
+  --focus-gap: 8px;
+}
+/* The name bar hugs the tile's bottom corners as the badges hug the top ones: 8px from the outer edge,
+   which is 6px inside the tile's 2px border. */
+.meeting .gallery .tile .tile-bar {
+  left: 6px;
+  right: 6px;
+  bottom: 6px;
+  padding: 0;
+}
+@media (max-width: 640px) {
+  /* Phones in speaker view: the spotlight is not held to 16:9; it fills the height the strip leaves. */
+  .gallery.call-focus:not(.n1) {
+    grid-template-rows: minmax(0, 1fr) var(--focus-strip) var(--focus-pager-track,);
+  }
+  .gallery.call-focus .tile.spotlight {
+    width: 100%;
+    aspect-ratio: auto;
+  }
+}
+/* Tile text at the badges' scale: the name one step above the 11px chips, the caption at the chips' own
+   11px, so more of the line fits in the bar. */
+.meeting .gallery .tile .tile-bar .name {
+  /* One height with the caption chip (21px), star or not, so the two sit on one row. */
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 21px;
+  min-height: 0;
+  padding: 0 8px;
+  font-size: 12.5px;
+  line-height: 1;
+}
+.meeting .gallery .tile .tile-bar .name .mod-star {
+  width: 15px;
+  height: 15px;
+  margin-inline-end: 5px;
+}
+@container (max-width: 300px) {
+  .meeting .gallery .tile .tile-bar .name {
+    height: 18px;
+    padding: 0 6px;
+    font-size: 11px;
+  }
+  .meeting .gallery .tile .tile-bar .name .mod-star {
+    width: 13px;
+    height: 13px;
+  }
+  .meeting .gallery .tile .tile-bar .call-bubble > span {
+    padding: 0 6px;
+    font-size: 9.5px;
+    line-height: 18px;
+  }
+  /* No room for the role chip: the name opens it in a popover instead. */
+  .tile .hud-role {
+    display: none;
+  }
+}
+/* The role, short, in the top-left corner. */
+.hud-role {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  background: rgb(0 0 0 / 0.55);
+  font-weight: 500;
+  line-height: 21px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.meeting .tile .tile-who {
+  position: relative;
+}
+.tile-role-pop {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  z-index: 5;
+  display: grid;
+  gap: 4px;
+  width: max-content;
+  max-width: min(260px, 100cqw - 16px); /* the tile clips: stay inside it */
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--ui-chrome);
+  box-shadow: var(--ui-shadow-card);
+  color: var(--ui-white);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: normal;
+}
+.tile-role-pop > span {
+  color: rgb(var(--calls-btn) / 0.75);
+}
+.tile-role-pop .btn {
+  justify-self: start;
+  min-height: 0;
+  padding: 3px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: rgb(var(--calls-btn) / 0.16);
+  color: var(--ui-white);
+  font-size: 12px;
+}
+/* The state pill over the name and the test result over the host float above the bar's row, so the row
+   is only name, caption, host and the caption centres between exactly those two. */
+.meeting .gallery .tile .tile-bar:has(.call-bubble) .tile-who > .tile-state {
+  position: absolute;
+  bottom: calc(100% + 3px);
+  left: 0;
+}
+.meeting .gallery .tile .tile-bar:has(.call-bubble) .tile-net {
+  position: relative;
+}
+.meeting .gallery .tile .tile-bar:has(.call-bubble) .tile-net > :not(.net-row) {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  right: 0;
+  white-space: nowrap;
+}
+.code-match > .mono {
+  color: var(--ui-muted);
+  font-size: 12px;
+}
+.code-tab.on {
+  margin-bottom: -1px;
+  border-top-color: var(--ui-accent);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+}
+.code-status .grow > * {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+}

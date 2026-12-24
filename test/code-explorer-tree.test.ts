@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error browser module without types
-import { explorerRows } from '../src/web/public/conclavehub/monaco-editor.js';
+import { explorerRows } from '../src/web/public/conclavehub/workspace/code-editor.js';
 
 const files = [{ path: 'src/b.ts' }, { path: 'README.md' }, { path: 'src/lib/a.ts' }, { path: 'docs/x.md' }];
 const names = (rows: { name: string; depth: number }[]) => rows.map((r) => `${r.depth}:${r.name}`);
@@ -26,7 +26,7 @@ describe('code explorer tree', () => {
 });
 
 describe('resolveWorkspacePath', async () => {
-  const { resolveWorkspacePath } = await import('../src/web/public/conclavehub/chat-format.js');
+  const { resolveWorkspacePath } = await import('../src/web/public/conclavehub/chat/chat-format.js');
   const paths = ['docs/DESIGN.md', '.claude/x/y/DESIGN.md', 'README.md', 'src/index.html'];
   it('keeps an exact path, finds a file by its tail, shallowest first', () => {
     expect(resolveWorkspacePath(paths, 'README.md')).toBe('README.md');

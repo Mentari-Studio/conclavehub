@@ -3,7 +3,13 @@ import fs from 'node:fs/promises';
 import { firstThreatMessage, redactSecrets, scanThreats } from '../src/agents/text-safety.js';
 import { createAgent, updateAgent } from '../src/agents/agent-store.js';
 import { MEMORY_CAPS, memoryFilePath, mutateMemory, readMemory, writeSoul } from '../src/agents/memory-store.js';
-import { buildSnapshot, existingSnapshotPath, firstPromptText, writeSnapshot } from '../src/agents/snapshot.js';
+import {
+  WORK_RULES,
+  buildSnapshot,
+  existingSnapshotPath,
+  firstPromptText,
+  writeSnapshot,
+} from '../src/agents/snapshot.js';
 import { cliReadsSnapshotFile, deliverSnapshotIfNeeded } from '../src/agents/agent-launch.js';
 import { getCli } from '../src/config/cli-registry/index.js';
 import { buildSpawnCommandFromRegistry } from '../src/session-cli-registry-bridge.js';
@@ -95,6 +101,9 @@ describe('snapshot', () => {
     const agent = (await import('../src/agents/agent-store.js')).getAgent;
     const s = await buildSnapshot({ agent: (await agent('snap'))!, caseName: 'proj' });
     expect(s).toMatch(/^<conclavehub-context agent="snap">/);
+    // The rules hold for every agent and stand above what the user wrote.
+    for (const rule of WORK_RULES) expect(s.indexOf(rule)).toBeGreaterThan(-1);
+    expect(s.indexOf(WORK_RULES[0])).toBeLessThan(s.indexOf('Be terse.'));
     expect(s).toContain('Be terse.');
     expect(s).toContain('- Fact A');
     expect(s).toContain('User is in Jakarta');

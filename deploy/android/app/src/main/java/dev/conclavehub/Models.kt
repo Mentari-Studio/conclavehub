@@ -41,44 +41,6 @@ data class Message(
     val replyPeople: List<ChatAuthor> = emptyList(),
 )
 
-data class Turn(val by: String, val round: Int, val text: String, val pass: Boolean, val skipped: String?, val ts: Long = 0)
-
-data class Meeting(
-    val id: String,
-    val workspace: String,
-    val channel: String,
-    val topic: String,
-    val mode: String,
-    val participants: List<String>,
-    val moderator: String?,
-    val state: String,
-    val round: Int,
-    val maxRounds: Int,
-    val waiting: List<String>,
-    val turns: List<Turn>,
-    val summary: String,
-    val decisions: List<String>,
-    val endedReason: String?,
-    val queue: List<String> = emptyList(),
-    val notes: List<String> = emptyList(),
-    val shared: String? = null,
-    val nextPick: String? = null,
-    val createdAt: Long = 0,
-    val startedAt: Long? = null,
-    val updatedAt: Long = 0,
-    val startAt: Long? = null,
-)
-
-val MEETING_MODES = listOf(
-    "standup" to "Standup",
-    "brainstorm" to "Brainstorm",
-    "review" to "Technical review",
-    "research" to "Research",
-    "planning" to "Planning",
-    "debate" to "Debate",
-    "free" to "Free",
-)
-
 internal fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else (0 until length()).map { getString(it) }
 internal fun <T> JSONArray?.objects(f: (JSONObject) -> T): List<T> =
     if (this == null) emptyList() else (0 until length()).map { f(getJSONObject(it)) }
@@ -147,34 +109,4 @@ object Parse {
 
     /** `{ messages: [...] }` of the messages route. */
     fun messages(json: String) = JSONObject(json).optJSONArray("messages").objects(::message)
-
-    fun meeting(o: JSONObject) = Meeting(
-        id = o.getString("id"),
-        workspace = o.optString("workspace"),
-        channel = o.optString("channel"),
-        topic = o.optString("topic"),
-        mode = o.optString("mode"),
-        participants = o.optJSONArray("participants").strings(),
-        moderator = o.str("moderator"),
-        state = o.optString("state"),
-        round = o.optInt("round"),
-        maxRounds = o.optJSONObject("limits")?.optInt("maxRounds") ?: 0,
-        waiting = o.optJSONArray("waiting").strings(),
-        turns = o.optJSONArray("turns").objects {
-            Turn(it.optString("by"), it.optInt("round"), it.optString("text"), it.optBoolean("pass"), it.str("skipped"), it.optLong("ts"))
-        },
-        summary = o.optString("summary"),
-        decisions = o.optJSONArray("decisions").strings(),
-        endedReason = o.str("endedReason"),
-        queue = o.optJSONArray("queue").strings(),
-        notes = o.optJSONObject("notes")?.keys()?.asSequence()?.toList().orEmpty(),
-        shared = o.str("shared"),
-        nextPick = o.str("nextPick"),
-        createdAt = o.optLong("createdAt"),
-        startedAt = if (o.isNull("startedAt")) null else o.optLong("startedAt"),
-        updatedAt = o.optLong("updatedAt"),
-        startAt = if (o.isNull("startAt")) null else o.optLong("startAt"),
-    )
-
-    fun meetings(json: String) = JSONArray(json).objects(::meeting)
 }

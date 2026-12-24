@@ -8,13 +8,9 @@ random[8] = (random[8] & 0x3f) | 0x80;
 const hex = Array.from(random, (byte) => byte.toString(16).padStart(2, '0')).join('');
 export const eventClientId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 const connectionListeners = new Set();
-// Dev layout lab (meeting-lab.html, `?lab=`): no stream, since ten frames would take all six of the
-// browser's connections to this host; the page counts as connected so its feeds still load.
-const lab = typeof location !== 'undefined' && new URLSearchParams(location.search).has('lab');
-
 export function onEventConnection(fn) {
   connectionListeners.add(fn);
-  fn(lab || es?.readyState === EventSource.OPEN);
+  fn(es?.readyState === EventSource.OPEN);
   return () => connectionListeners.delete(fn);
 }
 
@@ -42,24 +38,6 @@ function handler(name) {
 
 /** Opens the stream with exponential backoff + jitter (1s–30s) and reports 'live' / 'offline'. Returns a closer. */
 export function connectEvents(stateFn) {
-  if (lab) {
-    stateFn('live');
-    // The meeting lab's room talks on a timer instead (meeting-lab-data.js).
-    let stop = () => {};
-    let closedLab = false;
-    import('./meeting-lab-data.js')
-      .then(({ labTalk }) =>
-        labTalk(Number(new URLSearchParams(location.search).get('lab')), (name, data) => {
-          for (const fn of listeners.get(name) ?? []) fn(data);
-        })
-      )
-      .then((s) => (closedLab ? s() : (stop = s)))
-      .catch(() => {});
-    return () => {
-      closedLab = true;
-      stop();
-    };
-  }
   onState = stateFn;
   closed = false;
   backoffMs = 1000;

@@ -113,8 +113,6 @@ fun Bar(title: String, sub: String?, onBack: (() -> Unit)?, actions: @Composable
     HorizontalDivider()
 }
 
-fun modeLabel(mode: String) = MEETING_MODES.firstOrNull { it.first == mode }?.second ?: mode
-
 @Composable
 fun Initial(name: String, color: Color) {
     Box(Modifier.size(32.dp).background(color, CircleShape), contentAlignment = Alignment.Center) {

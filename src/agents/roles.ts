@@ -191,8 +191,7 @@ export function roleItems(agent: AgentProfile): string[] {
     `You produce: ${r.produces}`,
     `Done means: ${r.done}`,
     'Write answers, files and messages in English, whatever language the user writes in, unless they ask for another.',
-    'Open the files a task names before you answer about them. ' +
-      'Report only what you ran or read. Say "not checked" for the rest.',
+    'Open the files a task names before you answer about them.',
     'End every task with: Goal, Result, Changed, Evidence, Not checked, Open, Next.',
   ];
 }

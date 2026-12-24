@@ -46,7 +46,9 @@ describe('file picker roots when the server runs as root', () => {
   it('navigation reuses the same narrowed list the roots were chosen with', () => {
     // Handing the raw trees to navigation would admit a root and then refuse
     // every path inside it — a picker that opens and then does nothing.
-    const src = readFileSync(new URL('../src/web/routes/file-routes.ts', import.meta.url), 'utf8');
+    const src = ['shared.ts', 'picker-routes.ts']
+      .map((f) => readFileSync(new URL(`../src/web/routes/files/${f}`, import.meta.url), 'utf8'))
+      .join('\n');
     expect(src.match(/pickerBlockedTrees\(/g)?.length).toBeGreaterThanOrEqual(3);
     expect(src).not.toMatch(/blockedTrees:\s*guard\.blockedTrees/);
   });

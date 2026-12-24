@@ -322,7 +322,7 @@ describe('POST /api/quick-start workspace hooks', () => {
     }
   });
 
-  it.each(['codex', 'gemini'] as const)('does not pass a saved Claude conversation id to Docker %s', async (mode) => {
+  it.each(['codex', 'opencode'] as const)('does not pass a saved Claude conversation id to Docker %s', async (mode) => {
     const ws = await mkdtemp(join(tmpdir(), `conclavehub-docker-${mode}-`));
     try {
       await writeDockerFixtures('dockexternal', ws, 'e83a9063-3cb4-44d2-a9a0-df153b81721f');

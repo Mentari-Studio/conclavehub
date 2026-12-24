@@ -9,7 +9,7 @@
  * same text typed in as its first prompt (`firstPromptText`).
  *
  * Stored text is re-scanned (context scope) here, because a human may have edited the files by
- * hand; a hit is left out with a note, never injected. SOUL.md and the role card come first, as
+ * hand; a hit is left out with a note, never injected. The work rules, SOUL.md and the role card come first, as
  * instructions (only the user writes them); everything after them is fenced as DATA (the reference
  * agent memory_context fences).
  */
@@ -68,6 +68,16 @@ function safeItems(items: string[], dropped: { n: number }): string[] {
   });
 }
 
+/** Rules every agent works by. Not a setting: they stand above the SOUL the user writes. */
+export const WORK_RULES = [
+  'To the user: short answers in simple words, no jargon. Outcome first; explain a technical term when you must use one.',
+  'To another agent: exact and complete (paths, commands, limits, what done means), without filler. ' +
+    'Short never means leaving out a needed fact.',
+  'Ask before a step that is destructive, hard to undo, costs money, or goes beyond the request: a worker asks ' +
+    'whoever gave it the task, a lead asks the user. Decide small reversible steps yourself.',
+  'Show proof for every claim that something works: the check you ran and its result. Say "not checked" for the rest.',
+];
+
 export interface SnapshotInput {
   agent: AgentProfile;
   caseName?: string;
@@ -86,7 +96,7 @@ export interface SnapshotMetrics {
 
 /**
  * Builds the frozen snapshot in deterministic prompt-cache tiers:
- *   Tier 1 (Immutable/Static Prefix): header + SOUL.md + role card + tool directory
+ *   Tier 1 (Immutable/Static Prefix): header + work rules + SOUL.md + role card + tool directory
  *   Tier 2 (Slow-Changing Knowledge): USER.md + org + team + PROJECT.md + MEMORY.md
  *   Tier 3 (Volatile Tail): extra sections (daily notes, recalled context, live items)
  */
@@ -132,6 +142,7 @@ export async function buildSnapshotWithMetrics({
         ]
       : [];
   const identity: Section[] = [
+    { title: 'How you work (always)', items: WORK_RULES },
     { title: 'Who you are (SOUL.md)', items: soul ? scrub(safeItems([soul], dropped)) : [], prose: true },
     { title: 'Your role', items: [...scrub(roleItems(agent)), ...leadGuard] },
   ];
@@ -158,7 +169,6 @@ export async function buildSnapshotWithMetrics({
     'cron_create/list',
     'worktree_list/diff/create/merge',
     'channel_history',
-    'meeting_list',
     'canvas_render/read_events',
     'browser_navigate/snapshot/click/type/screenshot/eval',
     'ask_user',
@@ -177,7 +187,7 @@ export async function buildSnapshotWithMetrics({
   const header =
     `<conclavehub-context agent="${agent.id}">\n` +
     `You are the persistent agent "${agent.name}"${agent.role ? `, role: ${agent.role}` : ''}. ` +
-    "Follow your SOUL and role below; the user's messages in this session take priority. " +
+    "Follow the work rules, then your SOUL and role below; the user's messages in this session take priority. " +
     `ConclaveHub MCP tools: ${toolList.join(', ')}.\n`;
   const footer = '</conclavehub-context>\n';
   const budget = agent.budget.snapshotChars ?? Number.POSITIVE_INFINITY;

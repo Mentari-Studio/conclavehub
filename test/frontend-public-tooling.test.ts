@@ -20,7 +20,7 @@ describe('frontend public asset tooling', () => {
       'src/web/public/conclavehub/terminal.html',
       'src/web/public/conclavehub/terminal.js',
       'src/web/public/conclavehub/app.js',
-      'src/web/public/conclavehub/v2-panels.js',
+      'src/web/public/conclavehub/chat/chat-page.js',
     ]) {
       const buf = readFileSync(resolve(repoRoot, rel));
       expect(buf.includes(0), rel).toBe(false);
@@ -34,5 +34,5 @@ describe('frontend public asset tooling', () => {
         stdio: 'pipe',
       });
     }).not.toThrow();
-  });
+  }, 60_000); // parses every browser file; slow while the rest of the suite runs
 });

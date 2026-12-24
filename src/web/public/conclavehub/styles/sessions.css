@@ -1,0 +1,166 @@
+/* Sessions. */
+
+/* Sessions: the terminal takes the page; its bar is one thin line. */
+.pg-main.is-term {
+  position: relative;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.pg-main.is-term > * {
+  max-width: none;
+}
+/* Over the terminal, not above it: a line that pushes it down would resize the running program. */
+.is-term > .ses-note > p {
+  position: absolute;
+  z-index: 2;
+  right: 12px;
+  bottom: 12px;
+  width: auto;
+  margin: 0;
+  padding: 6px 12px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface);
+}
+/* An error stays; a "done" line goes away by itself. */
+.is-term > .ses-note > [role='status'] {
+  pointer-events: none;
+  animation: ses-note-out 0.3s 4s forwards;
+}
+.ses-note:empty {
+  display: none;
+}
+@keyframes ses-note-out {
+  to {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+.ses-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--ui-border);
+}
+.ses-name {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  white-space: nowrap;
+}
+.ses-name > .dot {
+  flex: none;
+}
+.ses-name > :is(strong, .meta) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ses-bar > .ses-pick,
+.ses-more {
+  display: none;
+}
+.ses-side-foot {
+  margin: auto 16px 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--ui-border);
+}
+.ses-side-foot > .btn {
+  width: 100%;
+}
+.is-term > .pg-term-box {
+  flex: 1 1 0;
+  min-height: 0;
+  gap: 1px;
+  grid-auto-rows: minmax(0, 1fr);
+  background: var(--ui-border);
+}
+.is-term .multi > .pg-term-pane:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+.is-term .pg-term-pane-label {
+  padding-block: 4px;
+  font-size: 13px;
+}
+.is-term .pg-term-pane {
+  border: 0;
+  border-radius: 0;
+}
+@media (max-width: 768px) {
+  .pg-two > .pg-main.is-term {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .ses-bar {
+    gap: 6px;
+    padding: 6px 8px;
+  }
+  .ses-name,
+  .ses-bar > .ses-layout {
+    display: none;
+  }
+  .ses-bar > .ses-pick {
+    display: block;
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: none;
+    height: 40px;
+    font-size: 16px;
+  }
+  .ses-more {
+    display: block;
+  }
+}
+/* Sessions: the picked session's terminal fills the page. */
+.pg-session-history .grow {
+  min-width: 0;
+}
+.pg-session-history :is(.name, .meta.block) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pg-session-history .row > .meta {
+  white-space: nowrap;
+}
+.pg-term-pane-label[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--surface-2);
+}
+.pg-term-pane {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.pg-term-pane-label {
+  width: 100%;
+  padding: 6px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+@media (max-width: 768px) {
+  .pg-sessions > .pg-nav {
+    display: none;
+  }
+}
+@media (min-width: 769px) {
+  .pg-sessions.no-side > .pg-nav {
+    display: none;
+  }
+}

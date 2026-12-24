@@ -52,6 +52,8 @@ import { runCurator } from '../../agents/learning.js';
 import { USAGE_PERIODS, usageStats } from '../../agents/usage-stats.js';
 import { buildUsageOverview, dismissQuotaAlert, readDismissedQuotaAlerts } from '../../agents/usage-overview.js';
 import type { UsageReading } from '../../agents/usage-monitor.js';
+import type { ChoiceCheck } from '../choice-check.js';
+import type { CliChoice } from '../../agents/delegation.js';
 import { listClis } from '../../config/cli-registry/registry.js';
 import { getLicenseStatus } from '../../config/license.js';
 import { discoverManyCliModels } from '../cli-models-discovery.js';
@@ -99,6 +101,8 @@ import {
   listDecisions,
 } from '../../agents/decision-gate.js';
 import { SseEvent } from '../sse-events.js';
+import { repositoryOfCase } from '../../agents/final-gate.js';
+import { detectTestCommand } from '../../agents/verify-gate.js';
 
 const caseName = z
   .string()
@@ -140,7 +144,8 @@ export function registerAgentOrgRoutes(
   monitor?: UsageMonitor,
   broadcast?: (event: string, data: unknown) => void,
   notifyLead?: (workspaceId: string, leadAgentId: string, prompt: string) => Promise<void>,
-  checkChatFailovers?: () => Promise<string[]>
+  checkChatFailovers?: () => Promise<string[]>,
+  checkChoice?: (c: CliChoice) => Promise<ChoiceCheck>
 ): void {
   let refreshInFlight: Promise<UsageReading[]> | null = null;
   const runUsageRefresh = (force = false): Promise<UsageReading[]> => {
@@ -180,11 +185,15 @@ export function registerAgentOrgRoutes(
     })();
     return refreshInFlight;
   };
+  let firstReadDone = false;
   const ensureUsageReadings = async (force = false, forceProbe = false): Promise<UsageReading[]> => {
     if (!monitor) return [];
     if (!force) {
+      // Only the first empty read starts a refresh. Its `agent:usage` events make open pages read again, so without
+      // this a computer with no usage data at all would refresh in an endless loop. The timer and Refresh go on.
       const cached = monitor.list();
-      if (cached.length > 0) return cached;
+      if (cached.length > 0 || firstReadDone) return cached;
+      firstReadDone = true;
     }
     // Run full refresh in background (logs daemon run + streams Phase 2 slow probes via SSE),
     // while returning Phase 1 fast readings immediately so UI never blocks on tmux PTY probes.
@@ -194,8 +203,9 @@ export function registerAgentOrgRoutes(
 
   if (!process.env.VITEST) {
     const timer = setInterval(() => {
-      if (!readDaemonConfig().quotaFailover.enabled) return;
-      void tick(deps).catch(() => {});
+      // The switch turns off failover only: deadlines and queued tasks still need the pass.
+      const failover = readDaemonConfig().quotaFailover.enabled;
+      void tick(failover ? deps : { ...deps, limitHit: undefined }).catch((e) => console.warn('[tasks] tick:', e));
     }, 15_000);
     // Human decision 2026-11-29: every quota source every 10 min, first read shortly after boot.
     const usage = setInterval(() => {
@@ -458,6 +468,18 @@ export function registerAgentOrgRoutes(
         .strict()
         .parse(req.body ?? {});
       return { success: true, data: await writeQuota(b) };
+    } catch (err) {
+      return agentErrorReply(reply, err);
+    }
+  });
+
+  // One tiny question to one priority entry (choice-check.ts): takes up to about 90 seconds.
+  app.post('/api/agents/quota/test', async (req, reply) => {
+    if (!agentGate(req, reply)) return;
+    try {
+      humanOnly(req, 'tests models');
+      if (!checkChoice) throw new AgentStoreError('Model tests are not available here', 'conflict');
+      return { success: true, data: await checkChoice(CliChoiceSchema.parse(req.body ?? {})) };
     } catch (err) {
       return agentErrorReply(reply, err);
     }
@@ -768,9 +790,12 @@ export function registerAgentOrgRoutes(
         throw new AgentStoreError('"self" needs the X-ConclaveHub-Parent-Session header', 'invalid');
       const b = DelegateSchema.parse(req.body ?? {});
       if (!(await getAgent(b.to))) throw new AgentStoreError(`Agent "${b.to}" not found`, 'not_found');
+      // Work on a plan never lands loose in the main folder: its own worktree, the project's tests, merged when accepted.
+      const step = b.planStepId && who.caseName && (await repositoryOfCase(who.caseName));
       const r = await delegate(
         {
           ...b,
+          ...(step ? { worktree: true, verifyCommand: await detectTestCommand(who.caseName) } : {}),
           from: who.id,
           fromSessionId: who.sessionId,
           origin: chatTurnOrigin(who.sessionId),

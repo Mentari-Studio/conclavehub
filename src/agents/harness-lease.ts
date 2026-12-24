@@ -1,7 +1,7 @@
 /**
- * @fileoverview Single-holder lease manager for CLI harnesses.
- * Prevents multiple agents from driving the same quota-sensitive harness (e.g. OpenCode)
- * concurrently; when leased by another agent, the auto-router falls back to the next entry.
+ * @fileoverview Single-holder lease manager for providers (key: `providerOf` in auto-router.ts).
+ * Prevents multiple agents from using up the same provider's quota at the same time; when it is
+ * leased by another agent, the auto-router falls back to the next entry.
  */
 
 export interface HarnessLeaseRecord {

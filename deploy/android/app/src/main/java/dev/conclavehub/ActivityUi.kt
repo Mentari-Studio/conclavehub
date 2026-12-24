@@ -152,11 +152,6 @@ private suspend fun Api.activityChat(workspaces: List<Workspace>): List<Update> 
             add(Update(m.ts, "${m.authorName} replied in your thread in ${ws.name}$channel", m.text,
                 Screen.Space(ws, m.channel, m.id, m.thread)))
         }
-        read { get("$base/meetings").rows() }.take(10).forEach { m ->
-            add(Update(m.optLong("updatedAt", m.optLong("createdAt")),
-                "Meeting \"${m.optString("topic")}\" ${m.optString("state")} in ${ws.name}", m.str("summary"),
-                Screen.MeetingRoom(ws, m.id())))
-        }
         read { Parse.channels(get("$base/channels")) }.filter { it.agentId != null }.forEach { dm ->
             read { Parse.messages(get("$base/channels/${enc(dm.id)}/messages?limit=5")) }.filter { it.authorKind != "human" }.forEach { m ->
                 add(Update(m.ts, "${m.authorName} answered you in ${ws.name}", m.text, Screen.Space(ws, dm.id, m.id, m.thread)))
@@ -236,7 +231,7 @@ internal fun ActivityPage(api: Api, nav: Nav, live: Live, workspaces: List<Works
             val verb = if (e.optString("status") == "draft") "wrote a skill that waits for your OK" else "learned"
             Update(e.optLong("at"), "${agentName(agents, e.optString("agentId"))} $verb: ${e.optString("name")} v${e.optInt("version")}", e.str("blocked"))
         } + chat.value.orEmpty()
-        if (updates.isEmpty() && chat.value != null) Meta("Mentions, task changes and meeting updates will appear here.")
+        if (updates.isEmpty() && chat.value != null) Meta("Mentions and task changes will appear here.")
         updates.sortedByDescending { it.at }.take(40).forEach { item ->
             Row(Modifier.fillMaxWidth().then(if (item.screen == null) Modifier else Modifier.clickable { nav.push(item.screen) })
                 .padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

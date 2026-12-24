@@ -113,16 +113,13 @@ export interface SkillHubItem {
   category: string;
   link: string;
   tags: string[];
-  /** All-time installs on skills.sh (for the catalog: as read on SKILL_HUB_INSTALLS_AT). */
+  /** All-time installs on skills.sh (for the catalog: as read on the date above it). */
   installs?: number;
   /** One of our picks, shown first. */
   recommended?: boolean;
 }
 
-/** When the catalog's install counts were read from the public skills.sh leaderboard. */
-export const SKILL_HUB_INSTALLS_AT = '2026-12-23';
-
-/** Starter catalog for the in-app Skill Hub. Every entry was checked to import (`readSkillsShLink`). */
+/** Starter catalog for the in-app Skill Hub; install counts as read on 2026-12-23. Every entry was checked to import (`readSkillsShLink`). */
 export const SKILL_HUB_CATALOG: readonly SkillHubItem[] = [
   {
     slug: 'find-skills',

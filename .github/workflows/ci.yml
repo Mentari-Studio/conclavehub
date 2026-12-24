@@ -22,6 +22,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Workflow files are valid
+        run: npm run check:workflows
+
       - name: Check package-lock.json version sync
         run: npm run check:lockfile
 
@@ -33,6 +36,12 @@ jobs:
 
       - name: Frontend JS syntax check
         run: npm run check:frontend-syntax
+
+      - name: Browser code uses only names that exist
+        run: npm run check:frontend-names
+
+      - name: No dead browser code or styles
+        run: npm run check:frontend-dead
 
       - name: CSS colours come from the design tokens
         run: npm run check:css-tokens
@@ -330,6 +339,9 @@ jobs:
   windows-tests:
     name: Windows native checks
     runs-on: windows-latest
+    # Never ran on a real Windows machine before 2026-12-24, so it reports without failing the push.
+    # Remove this line after its first green run.
+    continue-on-error: true
 
     steps:
       - uses: actions/checkout@v6
@@ -350,14 +362,13 @@ jobs:
         run: npx vitest run --config config/vitest.ci.config.ts test/mux-factory.test.ts test/mux-capabilities.test.ts test/pty-daemon-core.test.ts test/pty-daemon-mux.test.ts test/pty-daemon-fidelity.test.ts test/proc-list.test.ts test/win-launch-path.test.ts test/win-hooks.test.ts
 
       - name: node-pty ConPTY smoke test
-        run: node -e "import('node-pty').then(p => { const proc = p.spawn('cmd.exe', ['/c', 'echo', 'NODE_PTY_WIN_OK'], { cols: 80, rows: 24 }); proc.onExit(({ exitCode }) => process.exit(exitCode ?? 0)); })"
+        run: |
+          node -e "import('node-pty').then(p => { const proc = p.spawn('cmd.exe', ['/c', 'echo', 'NODE_PTY_WIN_OK'], { cols: 80, rows: 24 }); proc.onExit(({ exitCode }) => process.exit(exitCode ?? 0)); })"
 
 # The browser suite also runs nightly (and on demand) in .github/workflows/browser-suite.yml;
 # that job is informational and never gates a push or a PR.
-# Note: three suites are excluded from CI, each with its own local runner:
-#   npm run test:browser  Playwright + chromium (+ a live server, and a real
-#                         codex binary for codex-predictive-echo)
-#   npm run test:mobile   the above plus environment-specific PNG baselines
+# Note: two suites are excluded from CI, each with its own local runner:
+#   npm run test:browser  Playwright + chromium (+ a live server)
 #   npm run test:perf     wall-clock benchmarks; need an otherwise idle machine
 # config/test-suites.ts holds the globs; the configs derive from it so the
 # exclusions here and those runners cannot drift apart. Everything else runs in

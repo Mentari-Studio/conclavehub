@@ -80,11 +80,13 @@ describe('the real registry bodies', () => {
   it('the plain GGUF manifest totals its layers plus its config, 2% below what a Mac pulls', () => {
     const manifest = JSON.parse(REAL_GGUF_MANIFEST.toString('utf8'));
     expect(pullTotalBytes(manifest)).toBe(22_621_314_161 + 220);
-    expect(classifyModel(
-      { id: 'qwen3.6:35b-a3b', bytes: MAC_PULL_TOTAL_35B },
-      { mac: { bytes: pullTotalBytes(manifest), digest: REAL_GGUF_CHILD } },
-      '0.40.15'
-    )).toEqual([expect.objectContaining({ kind: 'size' })]);
+    expect(
+      classifyModel(
+        { id: 'qwen3.6:35b-a3b', bytes: MAC_PULL_TOTAL_35B },
+        { mac: { bytes: pullTotalBytes(manifest), digest: REAL_GGUF_CHILD } },
+        '0.40.15'
+      )
+    ).toEqual([expect.objectContaining({ kind: 'size' })]);
   });
 });
 
@@ -203,11 +205,15 @@ describe('classifyModel', () => {
   });
 
   it('a row that holds the pull total itself is clean', () => {
-    expect(classifyModel({ id: 'qwen3.6:35b-a3b', bytes: MAC_PULL_TOTAL_35B }, observed(MAC_PULL_TOTAL_35B), '0.40.15')).toEqual([]);
+    expect(
+      classifyModel({ id: 'qwen3.6:35b-a3b', bytes: MAC_PULL_TOTAL_35B }, observed(MAC_PULL_TOTAL_35B), '0.40.15')
+    ).toEqual([]);
   });
 
   it('a row sized from its layers alone is clean: the config is a few hundred bytes', () => {
-    expect(classifyModel({ id: 'gpt-oss:20b', bytes: 13_793_441_427 }, observed(13_793_441_566), '0.40.15')).toEqual([]);
+    expect(classifyModel({ id: 'gpt-oss:20b', bytes: 13_793_441_427 }, observed(13_793_441_566), '0.40.15')).toEqual(
+      []
+    );
   });
 
   it('flags the two real drifts of 2026-11-08: the Mac gets the mlx build', () => {
@@ -267,11 +273,17 @@ describe('classifyModel', () => {
 });
 
 describe('classifyRuntime', () => {
-  const release = (version: string, asset?: { size: number; digest?: string }) => ({ version, publishedOn: '2026-11-03', asset });
+  const release = (version: string, asset?: { size: number; digest?: string }) => ({
+    version,
+    publishedOn: '2026-11-03',
+    asset,
+  });
   const matching = { size: PIN.bytes, digest: `sha256:${PIN.sha256}` };
 
   it('is clean when the pin is the newest release and its archive is unchanged', () => {
-    expect(classifyRuntime(PIN, { latest: release('0.40.15', matching), pinned: release('0.40.15', matching) })).toEqual([]);
+    expect(
+      classifyRuntime(PIN, { latest: release('0.40.15', matching), pinned: release('0.40.15', matching) })
+    ).toEqual([]);
   });
 
   it('a size that matches and no digest in the API is not drift', () => {
@@ -291,7 +303,8 @@ describe('classifyRuntime', () => {
     expect(classifyRuntime(PIN, { latest, pinned: { gone: true } })).toEqual([{ kind: 'pinned-release-gone' }]);
     expect(classifyRuntime(PIN, { latest, pinned: release('0.40.15') })).toEqual([{ kind: 'pinned-asset-gone' }]);
     expect(
-      classifyRuntime(PIN, { latest, pinned: release('0.40.15', { size: PIN.bytes + 1, digest: matching.digest }) })[0].kind
+      classifyRuntime(PIN, { latest, pinned: release('0.40.15', { size: PIN.bytes + 1, digest: matching.digest }) })[0]
+        .kind
     ).toBe('pinned-asset-changed');
     expect(
       classifyRuntime(PIN, { latest, pinned: release('0.40.15', { size: PIN.bytes, digest: hex('2') }) })[0].kind
@@ -308,13 +321,23 @@ function baseResult(overrides: Record<string, unknown> = {}) {
     catalogue: { updated: '2026-11-06' },
     pin: { version: '0.40.15' },
     errors: [] as string[],
-    models: [{ id: 'a:b', bytes: 100, findings: [] as unknown[], observed: { tagDigest: hex('b'), variants: [mac], mac } }],
+    models: [
+      { id: 'a:b', bytes: 100, findings: [] as unknown[], observed: { tagDigest: hex('b'), variants: [mac], mac } },
+    ],
     runtime: {
       assetName: 'ollama-darwin.tgz',
       findings: [] as unknown[],
       observed: {
-        latest: { version: '0.40.15', publishedOn: '2026-11-03', asset: { size: PIN.bytes, digest: `sha256:${PIN.sha256}` } },
-        pinned: { version: '0.40.15', publishedOn: '2026-11-03', asset: { size: PIN.bytes, digest: `sha256:${PIN.sha256}` } },
+        latest: {
+          version: '0.40.15',
+          publishedOn: '2026-11-03',
+          asset: { size: PIN.bytes, digest: `sha256:${PIN.sha256}` },
+        },
+        pinned: {
+          version: '0.40.15',
+          publishedOn: '2026-11-03',
+          asset: { size: PIN.bytes, digest: `sha256:${PIN.sha256}` },
+        },
       },
     } as Record<string, unknown>,
     ...overrides,
@@ -415,7 +438,11 @@ describe('renderReport', () => {
 
   it('never prints a runner or format outside the known names', () => {
     const mac = { bytes: 100, digest: hex('a'), runner: '<img src=x>', format: '@someone' };
-    const report = renderReport(baseResult({ models: [{ id: 'a:b', bytes: 100, findings: [], observed: { tagDigest: hex('b'), variants: [mac], mac } }] }));
+    const report = renderReport(
+      baseResult({
+        models: [{ id: 'a:b', bytes: 100, findings: [], observed: { tagDigest: hex('b'), variants: [mac], mac } }],
+      })
+    );
     expect(report).toContain('unknown, unknown');
     expect(report).not.toContain('<img');
     expect(report).not.toContain('@someone');
@@ -465,7 +492,11 @@ function buildRegistry() {
   const mlxConfig = json({ model_format: 'safetensors', requires: '0.32.4' });
   const ggufConfig = json({ model_format: 'gguf', requires: '0.30.0' });
   const layers = (sizes: number[], tag: string) =>
-    sizes.map((size, i) => ({ mediaType: 'application/vnd.ollama.image.tensor', digest: hex(String((i + tag.length) % 10)), size }));
+    sizes.map((size, i) => ({
+      mediaType: 'application/vnd.ollama.image.tensor',
+      digest: hex(String((i + tag.length) % 10)),
+      size,
+    }));
   const mlxChild = json({
     schemaVersion: 2,
     mediaType: MEDIA_TYPE_MANIFEST,
@@ -511,7 +542,9 @@ function buildRegistry() {
     [`${GH}/tags/v0.40.15`]: release('v0.40.15'),
   };
   const layerDigests = new Set(
-    [mlxChild, ggufChild, plain].flatMap((body) => JSON.parse(body.toString()).layers.map((l: { digest: string }) => l.digest))
+    [mlxChild, ggufChild, plain].flatMap((body) =>
+      JSON.parse(body.toString()).layers.map((l: { digest: string }) => l.digest)
+    )
   );
   return {
     routes,
@@ -550,7 +583,12 @@ describe('inspectModel', () => {
     const registry = buildRegistry();
     const { fetchFn } = fakeFetch(registry.routes);
     const observed = await inspectModel(fetchFn, 'plain:2b');
-    expect(observed.mac).toMatchObject({ runner: 'ggml', format: 'gguf', digest: registry.digests.plain, bytes: registry.sizes.plain });
+    expect(observed.mac).toMatchObject({
+      runner: 'ggml',
+      format: 'gguf',
+      digest: registry.digests.plain,
+      bytes: registry.sizes.plain,
+    });
     expect(observed.tagDigest).toBe(observed.mac.digest);
   });
 
@@ -567,7 +605,10 @@ describe('inspectModel', () => {
   });
 
   it('refuses a list with no build a Mac runs', async () => {
-    const list = JSON.stringify({ mediaType: MEDIA_TYPE_MANIFEST_LIST, manifests: [{ digest: hex('1'), runner: 'vllm' }] });
+    const list = JSON.stringify({
+      mediaType: MEDIA_TYPE_MANIFEST_LIST,
+      manifests: [{ digest: hex('1'), runner: 'vllm' }],
+    });
     const { fetchFn } = fakeFetch({ [`${REG}/odd/manifests/x`]: list });
     await expect(inspectModel(fetchFn, 'odd:x')).rejects.toThrow(/no build a Mac runs/);
   });
@@ -581,9 +622,12 @@ describe('inspectModel', () => {
 describe('boundedGet', () => {
   it('refuses a declared body over the cap before reading it', async () => {
     const { fetchFn } = fakeFetch({
-      'https://x.test/big': () => new Response('{}', { status: 200, headers: { 'content-length': String(MAX_MANIFEST_BYTES + 1) } }),
+      'https://x.test/big': () =>
+        new Response('{}', { status: 200, headers: { 'content-length': String(MAX_MANIFEST_BYTES + 1) } }),
     });
-    await expect(boundedGet(fetchFn, 'https://x.test/big', { maxBytes: MAX_MANIFEST_BYTES })).rejects.toThrow(/over the cap/);
+    await expect(boundedGet(fetchFn, 'https://x.test/big', { maxBytes: MAX_MANIFEST_BYTES })).rejects.toThrow(
+      /over the cap/
+    );
   });
 
   it('refuses a streamed body that grows past the cap', async () => {
@@ -670,7 +714,12 @@ describe('runCheck', () => {
   it('sends no Authorization header at all without a token', async () => {
     const registry = buildRegistry();
     const { fetchFn, seen } = fakeFetch(registry.routes);
-    await runCheck({ catalog: catalogOf([{ id: 'plain:2b', bytes: registry.sizes.plain }]), pin: PIN, fetchFn, now: NOW });
+    await runCheck({
+      catalog: catalogOf([{ id: 'plain:2b', bytes: registry.sizes.plain }]),
+      pin: PIN,
+      fetchFn,
+      now: NOW,
+    });
     expect(seen.some((request) => 'Authorization' in request.headers)).toBe(false);
   });
 
@@ -698,9 +747,18 @@ describe('runCheck', () => {
 
   it('a newer runtime release is drift', async () => {
     const registry = buildRegistry();
-    registry.routes[`${GH}/latest`] = JSON.stringify({ tag_name: 'v0.41.0', published_at: '2026-11-10T00:00:00Z', assets: [] });
+    registry.routes[`${GH}/latest`] = JSON.stringify({
+      tag_name: 'v0.41.0',
+      published_at: '2026-11-10T00:00:00Z',
+      assets: [],
+    });
     const { fetchFn } = fakeFetch(registry.routes);
-    const result = await runCheck({ catalog: catalogOf([{ id: 'plain:2b', bytes: registry.sizes.plain }]), pin: PIN, fetchFn, now: NOW });
+    const result = await runCheck({
+      catalog: catalogOf([{ id: 'plain:2b', bytes: registry.sizes.plain }]),
+      pin: PIN,
+      fetchFn,
+      now: NOW,
+    });
     expect(result.runtime.findings).toEqual([{ kind: 'behind', pinned: '0.40.15', latest: '0.41.0' }]);
     expect(exitCodeFor(result)).toBe(1);
     expect(renderReport(result)).toContain('Ollama 0.41.0 is out; the pin is 0.40.15.');

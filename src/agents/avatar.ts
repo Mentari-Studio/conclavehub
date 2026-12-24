@@ -23,7 +23,6 @@ export const AVATAR_STYLES = [
   'initials',
 ] as const;
 export type AvatarStyle = (typeof AVATAR_STYLES)[number];
-export const DEFAULT_AVATAR_STYLE: AvatarStyle = 'notionists';
 
 const require = createRequire(import.meta.url);
 const styles = new Map<AvatarStyle, Style>();

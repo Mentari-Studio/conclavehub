@@ -1,0 +1,68 @@
+/*
+ * Small classes that do one thing, for any page (as in Bootstrap or Tailwind). They are loaded last, so they win.
+ * Use one of these before you write a new rule or an inline style. Rows, grids and chips: shared.css.
+ */
+
+/* One line, cut with an ellipsis. In a flex row the element also needs .min-0. */
+.ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.min-0 {
+  min-width: 0;
+}
+
+/* Keeps a flex child at its own width, or pushes it to the end of the row. */
+.self-start {
+  align-self: flex-start;
+}
+.push-end {
+  margin-inline-start: auto;
+}
+
+.flush {
+  margin: 0;
+}
+.plain-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* An icon and a word, or a few small things, side by side. */
+.inline-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Small things in a row that continues on the next line. For filter buttons use .pg-chips, which styles them too. */
+.wrap-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.muted-small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.flush-below {
+  margin-bottom: 0;
+}
+.space-below {
+  margin-bottom: 16px;
+}
+
+/* A heading inside a box, the size of the text around it. */
+.small-title {
+  margin: 0;
+  font-size: 14px;
+}
+
+/* A menu that must not be cut off by the box it opens from; its place comes from the script. */
+.is-fixed {
+  position: fixed;
+}

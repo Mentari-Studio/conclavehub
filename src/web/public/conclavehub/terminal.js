@@ -42,6 +42,10 @@ const FONT_SIZE = 13;
 const MIN_FONT_SIZE = 11;
 const MAX_FONT_SIZE = 16;
 const RESIZE_DEBOUNCE_MS = 200;
+/** Wheel or finger travel per mouse report; a CLI moves about 3 rows on each. */
+const WHEEL_REPORT_PX = 50;
+/** Travel per page key: a whole page on every wheel step would be too fast to read. */
+const PAGE_KEY_PX = 200;
 /** Time for the CLI to repaint at its new size before the history is read again. */
 const REPAINT_SETTLE_MS = 500;
 
@@ -232,8 +236,78 @@ if (!sessionId) {
     historyStale = false;
     if (await loadSnapshot()) term.scrollLines(-3);
   };
-  stageEl.addEventListener('wheel', (ev) => ev.deltaY < 0 && void refreshHistory(), { capture: true, passive: true });
-  stageEl.addEventListener('touchmove', () => void refreshHistory(), { capture: true, passive: true });
+  // A full-screen CLI (OpenCode, Claude, Codex, pi) keeps its own history and leaves none here, so it gets the wheel
+  // as mouse reports. The server strips its mouse mode from the stream and publishes it as `cliMouseTracking`.
+  // Codex keeps its history too but asks for no mouse: with nothing to scroll here it gets PageUp/PageDown.
+  const pagesCli = () => window.__CONCLAVEHUB_PAGE_KEYS__ === true && term.buffer.active.baseY < term.rows;
+  let cliScrolls = false;
+  let cliScrollsAt = 0;
+  const readCliScrolls = async () => {
+    if (Date.now() - cliScrollsAt < 3000) return;
+    cliScrollsAt = Date.now();
+    const r = await fetch(`${base}/api/sessions/${encodeURIComponent(sessionId)}`).catch(() => null);
+    const body = r?.ok ? await r.json().catch(() => null) : null;
+    if (body) cliScrolls = !!(body.data ?? body).cliMouseTracking;
+  };
+  let pending = 0;
+  // Without a sequence number: a lost scroll step must not be sent again later.
+  const sendScroll = (d) => ws?.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ t: 'i', d }));
+  const scrollCli = (px, x, y) => {
+    if (!cliScrolls) {
+      pending += px / PAGE_KEY_PX;
+      if (Math.abs(pending) < 1) return;
+      sendScroll(pending < 0 ? '\x1b[5~' : '\x1b[6~');
+      pending = 0;
+      return;
+    }
+    const box = term.element.querySelector('.xterm-screen').getBoundingClientRect();
+    const cell = (at, size, count) => Math.min(count, Math.max(1, Math.ceil((at / size) * count)));
+    const col = cell(x - box.left, box.width, term.cols);
+    const row = cell(y - box.top, box.height, term.rows);
+    pending += px / WHEEL_REPORT_PX;
+    const n = Math.min(5, Math.floor(Math.abs(pending)));
+    const report = `\x1b[<${pending < 0 ? 64 : 65};${col};${row}M`;
+    if (n) pending = 0;
+    if (n) sendScroll(report.repeat(n));
+  };
+  void readCliScrolls();
+  // Capture phase: with old rows in its own buffer xterm would take the wheel first.
+  stageEl.addEventListener(
+    'wheel',
+    (ev) => {
+      void readCliScrolls();
+      if (!(cliScrolls || pagesCli()) || ev.shiftKey || !ev.deltaY) {
+        if (ev.deltaY < 0) void refreshHistory();
+        return;
+      }
+      ev.preventDefault();
+      ev.stopPropagation();
+      scrollCli(ev.deltaY * [1, 33, 400][ev.deltaMode], ev.clientX, ev.clientY);
+    },
+    { capture: true, passive: false }
+  );
+  let touchY = null;
+  stageEl.addEventListener(
+    'touchstart',
+    (ev) => {
+      touchY = ev.touches.length === 1 ? ev.touches[0].clientY : null;
+      void readCliScrolls();
+    },
+    { capture: true, passive: true }
+  );
+  stageEl.addEventListener(
+    'touchmove',
+    (ev) => {
+      if (!cliScrolls && !pagesCli()) return void refreshHistory();
+      if (touchY === null) return;
+      const { clientX, clientY } = ev.touches[0];
+      scrollCli(touchY - clientY, clientX, clientY);
+      touchY = clientY;
+      ev.preventDefault();
+      ev.stopPropagation();
+    },
+    { capture: true, passive: false }
+  );
 
   // One resize after a drag or animation ends, not one per frame: every width change makes the CLI repaint.
   const ro = new ResizeObserver(() => {

@@ -129,14 +129,14 @@ const GIT_SPAWN = /\b(?:spawn|spawnSync|execFile|execFileSync|execFileAsync|exec
  */
 const GATED: Record<string, number> = {
   'agents/final-gate.ts': 1,
-  'agents/verify-gate.ts': 1,
+  'agents/verify-gate.ts': 2,
   'git-clone.ts': 2,
   'git-fetch.ts': 2,
   'git-workspace-status.ts': 1,
   'git-worktrees.ts': 1,
   'readmymind-collectors.ts': 1,
   'web/repo-status.ts': 1,
-  'web/routes/case-routes.ts': 5,
+  'web/routes/cases/case-crud-routes.ts': 5,
   'web/routes/workspace-editor-routes.ts': 1,
   'web/self-update.ts': 8,
 };

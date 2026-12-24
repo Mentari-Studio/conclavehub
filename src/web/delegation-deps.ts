@@ -21,14 +21,17 @@ import {
 } from '../agents/host-members.js';
 import { buildSnapshot } from '../agents/snapshot.js';
 import { skillIndex } from '../agents/skill-store.js';
-import { workerPrompt, type DelegationDeps } from '../agents/delegation.js';
-import { createPickCli, chainOf, sourceOf } from '../agents/auto-router.js';
+import { workerPrompt, type CliChoice, type DelegationDeps } from '../agents/delegation.js';
+import { createPickCli, chainOf, providerOf, sourceOf } from '../agents/auto-router.js';
+import { updateWorktree } from '../agents/verify-gate.js';
+import { repositoryOfCase } from '../agents/final-gate.js';
+import { resolveCasePath } from './routes/case-routes.js';
 import { defaultHarnessLeases } from '../agents/harness-lease.js';
 import { freeModeApplies, isFreeChoice, isFreeCloudChoice, isPooledFree } from '../agents/free-mode.js';
 import { discoverAvailableFreeChoices } from '../agents/free-model-discovery.js';
 import { sanitizeTextForFreeTier } from '../agents/free-providers.js';
 import { isAllowedChoice } from '../agents/sensitive-data.js';
-import { listWorkspaces } from '../agents/workspace-store.js';
+import { listWorkspaces, type Workspace } from '../agents/workspace-store.js';
 import { ORG_ROOT } from '../agents/org-store.js';
 import {
   benchSource,
@@ -36,14 +39,20 @@ import {
   createUsageMonitor,
   parseClaudeOAuthUsage,
   readQuota,
+  sourceBlocked,
   type UsageMonitor,
   type UsageReading,
 } from '../agents/usage-monitor.js';
 import { readClaudeOAuthCredentials, refreshClaudeOAuthViaCli } from '../claude-credentials.js';
 import { isAntigravityAvailable } from '../utils/antigravity-cli-resolver.js';
-import { classifyLimit } from '../agents/limit-rules.js';
+import { classifyLimit, createLimitWatch, diagnoseSilence } from '../agents/limit-rules.js';
+import { listDecisions } from '../agents/decision-gate.js';
 import { getDataDir } from '../config/instance.js';
-import { readCustomModelHosts } from '../custom-model-hosts.js';
+import { readCustomModelHosts, withWorkingCli } from '../custom-model-hosts.js';
+import { cliLacksTools } from '../agents/cli-mcp.js';
+import { enabledCliIds } from '../config/cli-registry/registry.js';
+import { isCliAvailable } from '../utils/cli-resolver.js';
+import { createChoiceChecker, type ChoiceCheck } from './choice-check.js';
 import { detectUsageLimitPause } from '../usage-limit-patterns.js';
 import { getLatestPlanUsage, setLatestPlanUsage } from './plan-usage-latest.js';
 import { agentEffortPayload, agentLaunchPayload } from './routes/agent-routes.js';
@@ -52,7 +61,7 @@ import { SseEvent } from './sse-events.js';
 import { internalHeader } from './conclavehub-auth.js';
 
 interface Ctx {
-  sessions: Map<string, { paneExit?: unknown; totalCost: number; isWorking?: boolean }>;
+  sessions: Map<string, { paneExit?: unknown; screenBlocked?: boolean; totalCost: number; isWorking?: boolean }>;
   broadcast(event: string, data: unknown): void;
   /** The pane's visible text, or null without a pane. */
   screen(sessionId: string): string | null;
@@ -72,7 +81,12 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export function createConclaveHubRuntime(
   app: FastifyInstance,
   ctx: Ctx
-): { deps: DelegationDeps; monitor: UsageMonitor } {
+): {
+  deps: DelegationDeps;
+  monitor: UsageMonitor;
+  checkChoice(c: CliChoice): Promise<ChoiceCheck>;
+  checkTeam(ws: Workspace): Promise<void>;
+} {
   // Fastify refuses an empty body under a JSON content-type, so a bodyless call (DELETE) must not send one.
   const headers = (body?: unknown) =>
     body === undefined ? internalAuthHeaders() : { 'content-type': 'application/json', ...internalAuthHeaders() };
@@ -86,6 +100,9 @@ export function createConclaveHubRuntime(
     return json;
   };
   const post = async (url: string, payload: unknown) => (await call('POST', url, payload)).data ?? {};
+  const limitWatch = createLimitWatch();
+  const workingCli = async (c: CliChoice) =>
+    withWorkingCli(c, await readCustomModelHosts(getDataDir()).catch(() => []), isCliAvailable);
   const stopSession = async (id: string) => {
     const member = memberOfSession(id);
     if (member) {
@@ -201,13 +218,62 @@ export function createConclaveHubRuntime(
   });
 
   let merging: Promise<void> = Promise.resolve();
+  const pickChoice = createPickCli(
+    () => monitor.readings(),
+    undefined,
+    async (task, agent) => {
+      const ws = (await listWorkspaces()).find((w) => w.caseName === task.caseName);
+      const free = freeModeApplies(ws, agent.id) ? ws : undefined;
+      const marked = ws?.sensitive ? ws : undefined;
+      const noFreeCloud = ws?.noFreeCloudTiers ? ws : undefined;
+      const noTools = new Set<string>();
+      for (const id of enabledCliIds()) if (await cliLacksTools(id)) noTools.add(id);
+      if (!free && !marked && !noFreeCloud && !noTools.size) return undefined;
+      const endpoints = await readCustomModelHosts(getDataDir());
+      return (c) => {
+        if (noTools.has(c.cli)) return `ConclaveHub's tools are not added to ${c.cli} (add them on Usage)`;
+        if (marked && !isAllowedChoice(c, marked, endpoints)) return 'sensitive data: not allowed here';
+        if (noFreeCloud && isFreeCloudChoice(c, endpoints)) return 'no free cloud tiers here';
+        return free && !isFreeChoice(c, endpoints, free.freeSources) ? 'free mode: not a $0 option' : undefined;
+      };
+    },
+    async () => {
+      const endpoints = await readCustomModelHosts(getDataDir());
+      return (c) => isPooledFree(c, endpoints);
+    },
+    async (task, agent) => {
+      const ws = (await listWorkspaces()).find((w) => w.caseName === task.caseName);
+      const isLead = ws?.lead === agent.id || agent.roleId === 'lead' || !!agent.permissions?.assistant;
+      const allowFreeFallback = !ws?.sensitive && !ws?.noFreeCloudTiers;
+      const endpoints = allowFreeFallback ? await readCustomModelHosts(getDataDir()).catch(() => []) : [];
+      const discovered = allowFreeFallback ? await discoverAvailableFreeChoices(endpoints).catch(() => []) : [];
+      return {
+        isLead,
+        allowFreeFallback,
+        freeChoices: discovered.map(({ cli, model, endpoint }) => ({
+          cli,
+          ...(model ? { model } : {}),
+          ...(endpoint ? { endpoint } : {}),
+        })),
+      };
+    },
+    (c, task) => {
+      // Per task, not per agent: one agent with two tasks would use the provider twice at once.
+      const holder = defaultHarnessLeases.getHolder(providerOf(c));
+      if (holder && holder.holderId !== task.id) {
+        return `provider ${holder.harnessKey} in use by ${holder.agentName ?? holder.holderId}`;
+      }
+      return undefined;
+    }
+  );
+
   const deps: DelegationDeps = {
     async startWorker(task, agent, choice) {
       const sender = task.from === ORG_ROOT ? 'the user' : ((await getAgent(task.from))?.name ?? task.from);
       const endpoints = await readCustomModelHosts(getDataDir()).catch(() => []);
       const freeCloud = isFreeCloudChoice(choice, endpoints);
       const rawPrompt = workerPrompt(task, sender);
-      const firstPrompt = freeCloud ? sanitizeTextForFreeTier(rawPrompt) : rawPrompt;
+      let firstPrompt = freeCloud ? sanitizeTextForFreeTier(rawPrompt) : rawPrompt;
       if (agent.host && agent.host !== 'local') {
         // P3 §6: the host never connects to a member; the job waits for the member's long-poll.
         const m = getMember(agent.host);
@@ -257,6 +323,10 @@ export function createConclaveHubRuntime(
         const existing = listed?.worktrees?.find((w) => w.managed && w.name === task.id && w.path);
         if (existing?.path) {
           worktreePath = existing.path;
+          if (!(await updateWorktree(worktreePath, await resolveCasePath(task.caseName))))
+            firstPrompt +=
+              '\n\n[ConclaveHub] The main branch has newer work that could not be combined with yours by itself: ' +
+              'merge the main branch into yours and settle the conflicts first.';
         } else {
           const wt = (await post(wtUrl, { name: task.id })) as {
             worktree?: { path?: string };
@@ -264,13 +334,13 @@ export function createConclaveHubRuntime(
           worktreePath = wt.worktree?.path;
         }
       }
-      const harnessKey = sourceOf(choice);
-      const lease = defaultHarnessLeases.tryAcquire(harnessKey, agent.id, {
+      const harnessKey = providerOf(choice);
+      const lease = defaultHarnessLeases.tryAcquire(harnessKey, task.id, {
         agentName: agent.name,
         taskId: task.id,
       });
       if (!lease.acquired) {
-        throw new Error(`harness ${harnessKey} leased by ${lease.holder?.agentName ?? lease.holder?.holderId}`);
+        throw new Error(`provider ${harnessKey} in use by ${lease.holder?.agentName ?? lease.holder?.holderId}`);
       }
       const traceId = task.origin?.thread || task.caseName || task.id;
       const startedAt = Date.now();
@@ -349,7 +419,7 @@ export function createConclaveHubRuntime(
             durationMs: Date.now() - startedAt,
           },
         });
-        defaultHarnessLeases.release(harnessKey, agent.id);
+        defaultHarnessLeases.release(harnessKey, task.id);
         throw err;
       }
     },
@@ -372,6 +442,7 @@ export function createConclaveHubRuntime(
         if (!listed.data?.worktrees?.some((w) => w.name === task.id)) return;
         await post(`${url}/${encodeURIComponent(task.id)}/merge`, {
           autoCommit: true,
+          allowDirty: true,
           commitMessage: task.title,
           cleanup: true,
         });
@@ -392,53 +463,19 @@ export function createConclaveHubRuntime(
     // Tiered routing: Leads use `defaultCliChain` (flagship first), Workers use `defaultWorkerCliChain`
     // (fast/cheap/free first), and BOTH automatically fall back to discovered $0 free models when paid quota hits 0%
     // unless the workspace is marked `sensitive` or `noFreeCloudTiers`.
+    claimHarness: (task) => {
+      if (!task.cli || (task.workerSessionId && memberOfSession(task.workerSessionId))) return;
+      const key = providerOf({ cli: task.cli, model: task.model, endpoint: task.endpoint });
+      defaultHarnessLeases.tryAcquire(key, task.id, { agentName: task.to, taskId: task.id });
+    },
     releaseHarness: (task) => {
       defaultHarnessLeases.releaseByTask(task.id);
     },
-    pickCli: createPickCli(
-      () => monitor.readings(),
-      undefined,
-      async (task, agent) => {
-        const ws = (await listWorkspaces()).find((w) => w.caseName === task.caseName);
-        const free = freeModeApplies(ws, agent.id) ? ws : undefined;
-        const marked = ws?.sensitive ? ws : undefined;
-        const noFreeCloud = ws?.noFreeCloudTiers ? ws : undefined;
-        if (!free && !marked && !noFreeCloud) return undefined;
-        const endpoints = await readCustomModelHosts(getDataDir());
-        return (c) => {
-          if (marked && !isAllowedChoice(c, marked, endpoints)) return 'sensitive data: not allowed here';
-          if (noFreeCloud && isFreeCloudChoice(c, endpoints)) return 'no free cloud tiers here';
-          return free && !isFreeChoice(c, endpoints, free.freeSources) ? 'free mode: not a $0 option' : undefined;
-        };
-      },
-      async () => {
-        const endpoints = await readCustomModelHosts(getDataDir());
-        return (c) => isPooledFree(c, endpoints);
-      },
-      async (task, agent) => {
-        const ws = (await listWorkspaces()).find((w) => w.caseName === task.caseName);
-        const isLead = ws?.lead === agent.id || agent.roleId === 'lead' || !!agent.permissions?.assistant;
-        const allowFreeFallback = !ws?.sensitive && !ws?.noFreeCloudTiers;
-        const endpoints = allowFreeFallback ? await readCustomModelHosts(getDataDir()).catch(() => []) : [];
-        const discovered = allowFreeFallback ? await discoverAvailableFreeChoices(endpoints).catch(() => []) : [];
-        return {
-          isLead,
-          allowFreeFallback,
-          freeChoices: discovered.map(({ cli, model, endpoint }) => ({
-            cli,
-            ...(model ? { model } : {}),
-            ...(endpoint ? { endpoint } : {}),
-          })),
-        };
-      },
-      (c, _task, agent) => {
-        const holder = defaultHarnessLeases.getHolder(sourceOf(c));
-        if (holder && holder.holderId !== agent.id) {
-          return `leased by ${holder.agentName ?? holder.holderId}`;
-        }
-        return undefined;
-      }
-    ),
+    pickCli: async (task, agent) => {
+      const picked = await pickChoice(task, agent);
+      if ('hold' in picked || !picked.endpoint) return picked;
+      return workingCli(picked);
+    },
     notify: (task, change) => {
       ctx.broadcast(SseEvent.AgentTask, { task, change });
       // Event-driven parent wake: when a delegated child task finishes or needs review,
@@ -488,7 +525,18 @@ export function createConclaveHubRuntime(
         .filter((l) => l.trim().length > 0)
         .slice(-14)
         .join('\n');
-      return classifyLimit(tail);
+      return limitWatch(id, classifyLimit(tail), !!ctx.sessions.get(id)?.isWorking, Date.now());
+    },
+    whySilent(id) {
+      const s = ctx.sessions.get(id);
+      if (s) return deps.limitHit?.(id) ?? diagnoseSilence(ctx.screen(id), !!s.paneExit);
+      return isMemberSessionId(id) ? null : { kind: 'harness', reason: 'its session was closed', cooldownMs: 60_000 };
+    },
+    hasRepository: async (caseName) => !!(await repositoryOfCase(caseName)),
+    sessionBusy: async (id) => {
+      const s = ctx.sessions.get(id);
+      if (!s || s.isWorking || s.screenBlocked) return true;
+      return (await listDecisions({ status: 'pending' })).some((d) => d.sessionId === id);
     },
     bench: async (source, until, reason) => {
       await benchSource(source, until, reason);
@@ -504,5 +552,64 @@ export function createConclaveHubRuntime(
     },
     unbench: (keys) => clearBench(keys),
   };
-  return { deps, monitor };
+  const checker = createChoiceChecker({
+    resolve: workingCli,
+    holder: (c) => {
+      const h = defaultHarnessLeases.getHolder(providerOf(c));
+      return h && (h.agentName ?? h.holderId);
+    },
+    async open(c) {
+      if (await cliLacksTools(c.cli)) throw new Error("ConclaveHub's tools are not added to this CLI yet");
+      const dir = join(agentsRoot(), '_probe');
+      await fs.mkdir(dir, { recursive: true });
+      const created = (await post('/api/sessions', {
+        workingDir: dir,
+        mode: c.cli,
+        name: `model-check-${c.cli}`,
+        ...(c.endpoint ? {} : agentLaunchPayload(c.cli, c.model, c.effort)),
+      })) as { session?: { id?: string } };
+      const id = created.session?.id;
+      if (!id) throw new Error('no session was created');
+      try {
+        if (c.endpoint)
+          await post(`/api/sessions/${id}/custom-model`, {
+            endpointId: c.endpoint,
+            modelId: c.model,
+            confirmed: true,
+            confirmedContext: true,
+          });
+        await call('POST', `/api/sessions/${id}/interactive`, {});
+        return id;
+      } catch (err) {
+        await stopSession(id).catch(() => {});
+        throw err;
+      }
+    },
+    send: (id, text) => call('POST', `/api/sessions/${id}/input`, { input: `${text}\r`, useMux: true }),
+    screen: (id) => ctx.screen(id),
+    exited: (id) => !ctx.sessions.get(id) || !!ctx.sessions.get(id)?.paneExit,
+    stop: stopSession,
+    bench: (key, until, reason) => deps.bench!(key, until, reason),
+    unbench: (keys) => clearBench(keys),
+    sleep,
+  });
+
+  /** Before the team is needed: the first models of each member, minus those already known to be out. */
+  async function checkTeam(ws: Workspace): Promise<void> {
+    // These workspaces limit which clouds may run at all: leave the choice to the router.
+    if (ws.sensitive || ws.noFreeCloudTiers || ws.freeMode) return;
+    const quota = await readQuota();
+    const agents = (await listAgents()).filter((a) => ws.agents.includes(a.id) && a.id !== ws.lead);
+    const now = Date.now();
+    const out = (key: string) => sourceBlocked(key, monitor.readings(), quota, now);
+    const choices = agents
+      .filter((a) => !a.host || a.host === 'local')
+      .flatMap((a) =>
+        chainOf(a, quota.defaultCliChain, { defaultWorkerCliChain: quota.defaultWorkerCliChain }).slice(0, 3)
+      )
+      .filter((c) => !out(sourceOf(c)) && !out(`${sourceOf(c)}#${c.model}`));
+    await checker.checkAll([...new Map(choices.map((c) => [`${c.cli}|${c.endpoint}|${c.model}`, c])).values()]);
+  }
+
+  return { deps, monitor, checkChoice: checker.check, checkTeam };
 }

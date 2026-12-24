@@ -89,15 +89,24 @@ const allow = (count: number, reason: string): Allowance => ({ count, reason });
  */
 const ALLOWED_BRANCHES: Record<string, Allowance> = {
   // --- Legacy <Mode>Config plumbing (public wire shape, see the header) ---
-  "web/routes/session-routes.ts::mode === 'opencode'": allow(2, 'legacy <Mode>Config plumbing'),
-  "web/routes/session-routes.ts::mode === 'codex'": allow(2, 'legacy <Mode>Config plumbing'),
-  "web/routes/session-routes.ts::mode === 'gemini'": allow(2, 'legacy <Mode>Config plumbing'),
-  "web/routes/session-routes.ts::mode === 'antigravity'": allow(2, 'legacy <Mode>Config plumbing'),
-  "web/routes/session-routes.ts::mode === 'pi'": allow(2, 'legacy <Mode>Config plumbing'),
-  "web/routes/session-routes.ts::mode === 'grok'": allow(2, 'legacy <Mode>Config plumbing'),
-  "web/routes/session-routes.ts::mode === 'copilot'": allow(2, 'legacy <Mode>Config plumbing'),
-  "web/routes/session-routes.ts::mode === 'deepseek'": allow(2, 'legacy <Mode>Config plumbing'),
-  "web/routes/session-routes.ts::mode === 'jcode'": allow(2, 'legacy <Mode>Config plumbing'),
+  "web/routes/sessions/lifecycle-routes.ts::mode === 'opencode'": allow(1, 'legacy <Mode>Config plumbing'),
+  "web/routes/sessions/quick-start-routes.ts::mode === 'opencode'": allow(1, 'legacy <Mode>Config plumbing'),
+  "web/routes/sessions/lifecycle-routes.ts::mode === 'codex'": allow(1, 'legacy <Mode>Config plumbing'),
+  "web/routes/sessions/quick-start-routes.ts::mode === 'codex'": allow(1, 'legacy <Mode>Config plumbing'),
+  "web/routes/sessions/lifecycle-routes.ts::mode === 'gemini'": allow(1, 'legacy <Mode>Config plumbing'),
+  "web/routes/sessions/quick-start-routes.ts::mode === 'gemini'": allow(1, 'legacy <Mode>Config plumbing'),
+  "web/routes/sessions/lifecycle-routes.ts::mode === 'antigravity'": allow(1, 'legacy <Mode>Config plumbing'),
+  "web/routes/sessions/quick-start-routes.ts::mode === 'antigravity'": allow(1, 'legacy <Mode>Config plumbing'),
+  "web/routes/sessions/lifecycle-routes.ts::mode === 'pi'": allow(1, 'legacy <Mode>Config plumbing'),
+  "web/routes/sessions/quick-start-routes.ts::mode === 'pi'": allow(1, 'legacy <Mode>Config plumbing'),
+  "web/routes/sessions/lifecycle-routes.ts::mode === 'grok'": allow(1, 'legacy <Mode>Config plumbing'),
+  "web/routes/sessions/quick-start-routes.ts::mode === 'grok'": allow(1, 'legacy <Mode>Config plumbing'),
+  "web/routes/sessions/lifecycle-routes.ts::mode === 'copilot'": allow(1, 'legacy <Mode>Config plumbing'),
+  "web/routes/sessions/quick-start-routes.ts::mode === 'copilot'": allow(1, 'legacy <Mode>Config plumbing'),
+  "web/routes/sessions/lifecycle-routes.ts::mode === 'deepseek'": allow(1, 'legacy <Mode>Config plumbing'),
+  "web/routes/sessions/quick-start-routes.ts::mode === 'deepseek'": allow(1, 'legacy <Mode>Config plumbing'),
+  "web/routes/sessions/lifecycle-routes.ts::mode === 'jcode'": allow(1, 'legacy <Mode>Config plumbing'),
+  "web/routes/sessions/quick-start-routes.ts::mode === 'jcode'": allow(1, 'legacy <Mode>Config plumbing'),
   "web/server.ts::mode === 'opencode'": allow(1, 'legacy <Mode>Config plumbing (session recovery)'),
   "web/server.ts::mode === 'codex'": allow(
     2,
@@ -113,12 +122,15 @@ const ALLOWED_BRANCHES: Record<string, Allowance> = {
   "web/server.ts::mode === 'jcode'": allow(1, 'legacy <Mode>Config plumbing (session recovery)'),
 
   // --- Claude's remote/docker command construction ---
-  "tmux-manager.ts::mode === 'claude'": allow(
-    2,
-    "claude's remote pane command carries per-session permission flags, and its docker form is " +
-      '`--session-id … || resume`; neither fits a static overlays.command string'
+  "tmux/remote-command.ts::mode === 'claude'": allow(
+    1,
+    "claude's remote pane command carries per-session permission flags, which fit no static overlays.command string"
   ),
-  "tmux-manager.ts::mode === 'omp'": allow(
+  "tmux/docker-command.ts::mode === 'claude'": allow(
+    1,
+    "claude's docker form is `--session-id … || resume`, which fits no static overlays.command string"
+  ),
+  "tmux/remote-command.ts::mode === 'omp'": allow(
     1,
     'remote omp respawn needs the pinned/continue --resume override threaded through ' +
       '(resumeSessionId/ompConfig), which the static overlays.remote.command string has no ' +
@@ -139,7 +151,7 @@ const ALLOWED_BRANCHES: Record<string, Allowance> = {
   ),
   "cron/cron-service.ts::mode === 'claude'": allow(1, 'cron launch handling, not yet generalised'),
   "cron/cron-service.ts::mode === 'shell'": allow(1, 'cron launch handling, not yet generalised'),
-  "web/routes/session-routes.ts::mode === 'claude'": allow(
+  "web/routes/sessions/quick-start-routes.ts::mode === 'claude'": allow(
     2,
     'docker case bookkeeping keyed on the claude conversation id'
   ),
@@ -172,35 +184,53 @@ const ALLOWED_BRANCHES: Record<string, Allowance> = {
   // purely so the common case reads clean. The badge one is cosmetic and not a capability at
   // all; the resume one would need a "resumable from a claude transcript" field that nothing
   // else would read.
-  "tui/tui-app.ts::mode !== 'claude'": allow(
+  "tui/app/attach.ts::mode !== 'claude'": allow(
     1,
     'TUI resume builds a claude --resume; claude-transcript-only by construction'
   ),
   "tui/tui-render.ts::mode !== 'claude'": allow(1, 'cosmetic: suppress the mode badge for the default mode'),
 
   // Legacy <Mode>Config plumbing, same category as the `===` entries above.
-  "web/routes/session-routes.ts::mode !== 'omp'": allow(
-    2,
-    'legacy <Mode>Config plumbing (resolveOmpConfigForCreate), and one link of the scaffolded-case hooks ' +
-      'chain (see the opencode entry below)'
+  "web/routes/sessions/quick-start-routes.ts::mode !== 'omp'": allow(
+    1,
+    'scaffolded-case hooks (see the opencode entry below)'
   ),
+  "web/routes/sessions/shared.ts::mode !== 'omp'": allow(1, 'legacy <Mode>Config plumbing (resolveOmpConfigForCreate)'),
 
   // ⚠️ Scaffolded-case hooks. This chain excludes eight CLIs but NOT `deepseek`, while its
   // own comment says DeepSeek uses its own system — so a scaffolded deepseek case gets a
   // Claude hooks block written into it. That inconsistency is UPSTREAM's and predates this
   // change; expressing the chain as a capability would have to pick a side and would
   // therefore be a behaviour change. Left exactly as found, and named here so it is visible.
-  "web/routes/session-routes.ts::mode !== 'opencode'": allow(
+  "web/routes/sessions/quick-start-routes.ts::mode !== 'opencode'": allow(
     2,
     'scaffolded-case hooks + the COD-91 self-heal skip; the chain omits deepseek upstream, ' +
       'so any capability form would change behaviour — see PR discussion'
   ),
-  "web/routes/session-routes.ts::mode !== 'codex'": allow(1, 'scaffolded-case hooks (see the opencode entry)'),
-  "web/routes/session-routes.ts::mode !== 'gemini'": allow(1, 'scaffolded-case hooks (see the opencode entry)'),
-  "web/routes/session-routes.ts::mode !== 'antigravity'": allow(1, 'scaffolded-case hooks (see the opencode entry)'),
-  "web/routes/session-routes.ts::mode !== 'pi'": allow(1, 'scaffolded-case hooks (see the opencode entry)'),
-  "web/routes/session-routes.ts::mode !== 'grok'": allow(1, 'scaffolded-case hooks (see the opencode entry)'),
-  "web/routes/session-routes.ts::mode !== 'jcode'": allow(1, 'scaffolded-case hooks (see the opencode entry)'),
+  "web/routes/sessions/quick-start-routes.ts::mode !== 'codex'": allow(
+    1,
+    'scaffolded-case hooks (see the opencode entry)'
+  ),
+  "web/routes/sessions/quick-start-routes.ts::mode !== 'gemini'": allow(
+    1,
+    'scaffolded-case hooks (see the opencode entry)'
+  ),
+  "web/routes/sessions/quick-start-routes.ts::mode !== 'antigravity'": allow(
+    1,
+    'scaffolded-case hooks (see the opencode entry)'
+  ),
+  "web/routes/sessions/quick-start-routes.ts::mode !== 'pi'": allow(
+    1,
+    'scaffolded-case hooks (see the opencode entry)'
+  ),
+  "web/routes/sessions/quick-start-routes.ts::mode !== 'grok'": allow(
+    1,
+    'scaffolded-case hooks (see the opencode entry)'
+  ),
+  "web/routes/sessions/quick-start-routes.ts::mode !== 'jcode'": allow(
+    1,
+    'scaffolded-case hooks (see the opencode entry)'
+  ),
 
   // --- Agent launch defaults and per-CLI model discovery (added with the agents feature, 2026-12) ---
   "web/cli-models-discovery.ts::case 'claude':": allow(1, 'each CLI keeps its model list in its own place'),
@@ -216,6 +246,11 @@ const ALLOWED_BRANCHES: Record<string, Allowance> = {
     1,
     'agent launch skips agy approvals (legacy antigravityConfig)'
   ),
+  "web/routes/agent-routes.ts::mode !== 'antigravity'": allow(
+    1,
+    "translates a stored model + effort choice into agy's own model ids (`<model>-high`); no other CLI names models so"
+  ),
+  "agents/usage-monitor.ts::mode === 'gemini'": allow(1, 'a model provider id (Google API key), not a CLI id'),
 };
 
 /** Every stock CLI id, derived rather than restated so a new entry is covered automatically. */

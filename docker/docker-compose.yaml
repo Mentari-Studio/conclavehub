@@ -42,6 +42,8 @@ services:
       # (docker/README.md, "Reverse-proxy host allowlist"). Optional, so it
       # defaults to empty rather than requiring a line in every .env.
       CONCLAVEHUB_ALLOWED_HOSTS: ${CONCLAVEHUB_ALLOWED_HOSTS:-}
+      # 1 = start with an empty password. Only behind something that asks for a login itself.
+      CONCLAVEHUB_ALLOW_UNAUTHENTICATED_NETWORK: ${CONCLAVEHUB_ALLOW_UNAUTHENTICATED_NETWORK:-}
       CONCLAVEHUB_HOST: ${CONCLAVEHUB_HOST}
       CONCLAVEHUB_IDLE_SESSION_TTL_MIN: ${CONCLAVEHUB_IDLE_SESSION_TTL_MIN:-30}
       CONCLAVEHUB_MAX_SESSIONS: ${CONCLAVEHUB_MAX_SESSIONS:-20}

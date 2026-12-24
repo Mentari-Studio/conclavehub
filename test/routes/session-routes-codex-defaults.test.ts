@@ -84,7 +84,9 @@ describe('Codex launch defaults', () => {
     ]) {
       await writeFile(SETTINGS_PATH, JSON.stringify(settings));
       expect(await resolveCodexDefaults(undefined)).toBeUndefined();
-      expect(buildCodexCommand(await resolveCodexDefaults(undefined))).toBe('codex');
+      expect(buildCodexCommand(await resolveCodexDefaults(undefined))).toBe(
+        'codex --config check_for_update_on_startup=false'
+      );
     }
   });
 
@@ -92,7 +94,7 @@ describe('Codex launch defaults', () => {
     await writeFile(SETTINGS_PATH, JSON.stringify({ codexNetworkAccess: true }));
     expect(await resolveCodexDefaults(undefined)).toEqual({ networkAccess: true });
     expect(buildCodexCommand(await resolveCodexDefaults(undefined))).toBe(
-      'codex --config sandbox_workspace_write.network_access=true'
+      'codex --config check_for_update_on_startup=false --config sandbox_workspace_write.network_access=true'
     );
     // The browser sends a codexConfig without the field, so the default still applies.
     expect(await resolveCodexDefaults({ dangerouslyBypassApprovals: false })).toEqual({

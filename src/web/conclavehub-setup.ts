@@ -20,7 +20,7 @@ let claiming: Promise<unknown> | null = null;
 let announce: (code: string) => void = (c) =>
   console.log(`\n  ConclaveHub first run: open /setup/admin and enter this setup code: ${c}\n`);
 
-/** Test hook: capture the printed code instead of logging it. */
+/** Test hook: capture the printed code instead of logging it. @knipignore Used by the tests of the Pro edition. */
 export function setSetupCodeAnnouncer(fn: (code: string) => void): void {
   announce = fn;
 }

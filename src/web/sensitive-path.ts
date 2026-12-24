@@ -112,6 +112,8 @@ const SENSITIVE_PATTERNS: RegExp[] = [
   // agent wrote, keys and .env contents included; written 0600 and kept out of
   // /api/search for the same reason as intents.json.
   /\/\.conclavehub[^/]*\/edit-history\//,
+  // Files people sent each other in private messages (chat-files.ts): only the chat route serves them.
+  /\/\.conclavehub[^/]*\/dm-files\//,
   // Credentials kept outside settings.json: the Discord bot token, the webhook URL
   // (a bearer secret), the custom endpoints' API keys, and the generated per-session
   // configs, some of which carry that key inline.

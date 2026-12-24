@@ -17,10 +17,14 @@ class Sp {
     return this.v;
   }
 }
-const dr = (g, P, s, dx = 0, dy = 0) =>
-  s && g.drawImage(P.img, s[0], s[1], s[2], s[3], s[4] + dx, s[5] + dy, s[2], s[3]);
-const inset = (g, P, s) =>
-  s && g.drawImage(P.img, s[0] + 2, s[1] + 2, s[2] - 4, s[3] - 4, s[4] + 2, s[5] + 2, s[2] - 4, s[3] - 4);
+/** Draws `s`, a layout rectangle, shrunk by `pad` on each side; a sheet made at half size has `scale` 0.5. */
+const sprite = (g, { img, scale: k = 1 }, s, pad, dx, dy) => {
+  const w = s[2] - 2 * pad;
+  const h = s[3] - 2 * pad;
+  g.drawImage(img, (s[0] + pad) * k, (s[1] + pad) * k, w * k, h * k, s[4] + pad + dx, s[5] + pad + dy, w, h);
+};
+const dr = (g, P, s, dx = 0, dy = 0) => s && sprite(g, P, s, 0, dx, dy);
+const inset = (g, P, s) => s && sprite(g, P, s, 2, 0, 0);
 const PIV = [S / 2, S * 0.555];
 
 const frameWidth = (g) => (S * g.canvas.width) / g.canvas.height;
@@ -222,9 +226,10 @@ function paint(a, now, ev, hop) {
   if (a.lap.v > 0.03 && P.lap) {
     const L = P.lap,
       k = Math.min(1.04, a.lap.v),
-      hgt = L[3] * k;
+      hgt = L[3] * k,
+      q = P.scale ?? 1;
     g.globalAlpha = Math.min(1, a.lap.v * 3);
-    g.drawImage(P.img, L[0], L[1], L[2], L[3], L[4], L[5] + L[3] - hgt, L[2], hgt);
+    g.drawImage(P.img, L[0] * q, L[1] * q, L[2] * q, L[3] * q, L[4], L[5] + L[3] - hgt, L[2], hgt);
     g.globalAlpha = 1;
   }
   if (a.base === 'done' && now - a.sparkT < 2600) {
@@ -249,18 +254,6 @@ function paint(a, now, ev, hop) {
     }
   }
   g.restore();
-}
-
-function drawReplay(a, time, pose, cue) {
-  const line = cue?.phase === 'line';
-  const talkingFor = line ? Math.max(0, time - cue.at) : 0;
-  const phase = (time + a.ph * 1000) % 4700;
-  a.base = pose;
-  a.mo = line ? [1, 3, 2, 0][Math.floor(talkingFor / 185) % 4] : pose === 'done' ? 3 : 0;
-  a.arm[1].k = line ? 'talk' : '';
-  a.arm[1].f = (talkingFor / 1000) * 16;
-  a.py.v = cue?.phase === 'breath' ? Math.sin((Math.PI * Math.max(0, time - cue.at)) / (cue.end - cue.at)) * 3 : 0;
-  paint(a, time, phase < 120 ? 'x' : pose === 'done' ? 'y' : 'c', 0);
 }
 
 export function drawStill(g, layout, img, room) {
@@ -356,7 +349,7 @@ const loadImage = async (url) => {
 
 export async function create(
   canvas,
-  { assets, layout, recipe, quality, signal, paused = false, onError, mouthLevel, replaySeed, cameraFrame }
+  { assets, layout, recipe, quality, signal, paused = false, onError, mouthLevel, cameraFrame }
 ) {
   const g = canvas.getContext('2d');
   if (!g) throw new Error('Character preview needs Canvas 2D.');
@@ -369,7 +362,7 @@ export async function create(
       const { clientWidth, clientHeight } = cameraFrame;
       if (!clientWidth || !clientHeight) return;
       // Sprites are drawn at 1 CSS pixel per pixel: on a 2x screen that is a quarter of the work.
-      const height = Math.max(1, Math.min(S, Math.round(clientHeight)));
+      const height = Math.max(1, Math.min(S * (layout.scale ?? 1), Math.round(clientHeight)));
       const width = Math.max(
         1,
         Math.round(height * Math.min(clientWidth / clientHeight, projectedWidth(layers[1]) / S))
@@ -408,7 +401,6 @@ export async function create(
   }
 
   const [img, room] = layers;
-  let lastReplayFrame;
   const a = {
     g,
     P: { ...layout, img, room },
@@ -417,8 +409,8 @@ export async function create(
     gap: 1000 / QUALITY[quality],
     last: now,
     next: now,
-    bp: replaySeed === undefined ? rnd(4, 5.4) : 4 + (replaySeed % 1400) / 1000,
-    ph: replaySeed === undefined ? rnd(0, 5) : (replaySeed % 5000) / 1000,
+    bp: rnd(4, 5.4),
+    ph: rnd(0, 5),
     roll: new Sp(0, 55, 9),
     yaw: new Sp(0, 70, 14),
     py: new Sp(0, 120, 14),
@@ -466,7 +458,7 @@ export async function create(
     if (motion.matches) {
       stop();
       drawStill(g, layout, img, room);
-    } else if (replaySeed === undefined && !paused && !signal?.aborted) {
+    } else if (!paused && !signal?.aborted) {
       if (!players.size) document.addEventListener('visibilitychange', visibility);
       a.last = a.next = now;
       players.add(a);
@@ -478,20 +470,8 @@ export async function create(
     onMotion();
     motion.addEventListener('change', onMotion);
   }
-  const stopFollowingFrame = followFrame(() => {
-    if (lastReplayFrame && !motion.matches) drawReplay(a, ...lastReplayFrame);
-    else drawStill(g, layout, img, room);
-  });
+  const stopFollowingFrame = followFrame(() => drawStill(g, layout, img, room));
   return {
-    renderAt: (time, pose, cue) => {
-      if (document.hidden || motion.matches) return;
-      try {
-        lastReplayFrame = [time, pose, cue];
-        drawReplay(a, time, pose, cue);
-      } catch {
-        a.fail();
-      }
-    },
     setState: (state) => setState(a, state),
     inhale: () => {
       a.brow.s += 5;

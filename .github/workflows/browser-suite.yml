@@ -7,8 +7,7 @@ name: Browser suite
 # push or a PR.
 #
 # Needs: chromium (installed below), tmux, and the live server the tests start themselves.
-# Not run here: test:mobile (per-machine PNG baselines), test:perf (wall-clock), and
-# codex-predictive-echo (needs a real codex binary; it also skips itself without one).
+# Not run here: test:perf (wall-clock).
 
 on:
   schedule:
@@ -47,4 +46,4 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: Run the browser suite
-        run: npm run test:browser -- --exclude test/codex-predictive-echo.test.ts
+        run: npm run test:browser

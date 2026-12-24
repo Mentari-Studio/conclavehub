@@ -13,12 +13,15 @@ import { promisify } from 'node:util';
 import { AgentStoreError } from './agent-store.js';
 import { db } from './conclavehub-db.js';
 import { getStorageDriver } from './storage-driver.js';
+import { dataPath } from '../config/instance.js';
 import { runWithConversionLimit } from '../document-conversion-limiter.js';
 import { ALLOWED_DOCUMENT_EXTS, imageMagicMatchesExt } from '../web/routes/session-routes.js';
 
 const runExec = promisify(execFile);
 
 export const CHAT_FILES_DIR = '.conclavehub-files';
+/** Where files of people DMs (Pro) are kept: outside the project folder, which agents read. */
+export const peopleDmFiles = () => dataPath('dm-files');
 export const MAX_CHAT_FILE_BYTES = 25 * 1024 * 1024;
 export const CHAT_FILE_NAME = /^f-[a-z0-9]{6,12}-[a-f0-9]{8}(?:-[A-Za-z0-9._-]{1,60})?\.[a-z0-9]{2,5}$/;
 

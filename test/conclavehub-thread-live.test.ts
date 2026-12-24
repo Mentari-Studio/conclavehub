@@ -1,13 +1,12 @@
 /** Live Room phase 1: the thread live card's summary and the notices it raises (pure parts). */
 import { describe, it, expect } from 'vitest';
+import { approvalNotice, taskNotice } from '../src/web/public/conclavehub/live-room/finished.js';
 import {
-  approvalNotice,
   elapsed,
-  taskNotice,
   threadKey,
   threadRecap,
   threadSummaries,
-} from '../src/web/public/conclavehub/thread-live.js';
+} from '../src/web/public/conclavehub/live-room/thread-live.js';
 
 const origin = { workspace: 'ws', channel: 'general', thread: 'm-1' };
 const task = (id: string, over: Record<string, unknown>) => ({
@@ -50,6 +49,18 @@ describe('threadSummaries', () => {
     ]).get(threadKey(origin))!;
     expect(s).toMatchObject({ live: false, needs: false, failed: 1, endedAt: 6000 });
     expect(s.agents.find((a: { id: string }) => a.id === 'mira').state).toBe('done');
+  });
+
+  it('a step that waits for another one or for the check is not done, and nothing is finished yet', () => {
+    const tasks = [
+      task('a', { state: 'done', endedAt: 4000 }),
+      task('b', { to: 'theo', state: 'blocked' }),
+      task('c', { to: 'eve', state: 'review' }),
+    ];
+    const s = threadSummaries(tasks).get(threadKey(origin))!;
+    expect(s).toMatchObject({ live: true, open: 2, done: 1 });
+    const state = (id: string) => s.agents.find((a: { id: string }) => a.id === id).state;
+    expect([state('lena'), state('theo'), state('eve')]).toEqual(['done', 'queued', 'review']);
   });
 
   it('a task from the user shows no sender row', () => {

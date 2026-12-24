@@ -1,6 +1,6 @@
 # Archived Classic UI
 
-This directory preserves the legacy terminal-first Classic UI (`index.html`, `app.js`, `styles.css`, `mobile.css`, and Classic-only UI modules/tests) archived during ConclaveHub v2 unification.
+This directory preserves the legacy terminal-first Classic UI (`index.html`, `app.js`, `styles.css`, `mobile.css`, and Classic-only UI modules) archived during ConclaveHub v2 unification.
 
 ## Why Archived
 

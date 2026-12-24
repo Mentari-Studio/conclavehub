@@ -8,6 +8,9 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { MAX_CONCURRENT_SESSIONS } from './map-limits.js';
 
+/** Whether this edition has login accounts at all. Pro's copy of this file says true. */
+export const ACCOUNTS_AVAILABLE: boolean = false;
+
 export function isMultiUserMode(): boolean {
   return false;
 }

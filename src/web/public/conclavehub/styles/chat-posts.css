@@ -1,0 +1,554 @@
+/* Posts, channel tabs, quick links and text inside a message. */
+
+/* Posts (Mattermost): 8px top, 26px to the 53px avatar column, avatar right-aligned with 10px before the text. */
+
+.msg-gutter {
+  padding-right: 10px;
+}
+
+.msg-gutter .av {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+}
+
+.av.letter {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--ui-accent-ink);
+  font-size: 13px;
+}
+
+.msg.grouped .msg-gutter time {
+  color: var(--muted);
+}
+
+.msg-text a {
+  color: var(--accent);
+}
+
+/* "N replies": participants, count in the link colour, "View thread" on hover. */
+
+.msg-thread {
+  display: flex;
+  color: var(--muted);
+}
+
+.msg-thread:hover,
+.msg-thread:focus-visible {
+  border-color: var(--border);
+  background: var(--ui-surface);
+}
+
+.msg-thread-view,
+.msg-thread:hover .msg-thread-last,
+.msg-thread:focus-visible .msg-thread-last {
+  display: none;
+}
+
+.msg-thread-go {
+  margin-left: auto;
+  font-size: 16px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.msg-thread:hover .msg-thread-go,
+.msg-thread:focus-visible .msg-thread-go {
+  opacity: 1;
+}
+
+.mention-pop {
+  background: var(--ui-surface);
+  border-color: var(--border);
+}
+
+@media (max-width: 768px) {
+  .chat-head {
+    gap: 6px;
+    padding: 8px 10px;
+  }
+  .chat-head .head-count {
+    display: none;
+  }
+  .chat-head .btn.small {
+    padding: 5px 8px;
+    font-size: 12px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+}
+@media (max-width: 359px) {
+  .chat-head {
+    gap: 4px;
+  }
+  .chat-head .head-tool-btn {
+    min-width: 32px;
+    padding-inline: 3px;
+  }
+  .chat-head .head-tool-label {
+    display: none;
+  }
+}
+
+.pin-bar-ticks {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-self: stretch;
+  justify-content: center;
+}
+
+.pin-bar-ticks i {
+  width: 2px;
+  height: 6px;
+  border-radius: 1px;
+  background: var(--border-strong);
+}
+
+.pin-bar-ticks i.on {
+  background: var(--accent);
+}
+
+.pin-bar-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pin-bar-main:hover {
+  background: var(--surface-2);
+}
+
+.pin-bar-txt {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.3;
+}
+
+.pin-bar-txt strong {
+  font-size: 12px;
+  color: var(--accent);
+}
+
+.pin-bar-line {
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pin-bar-line b {
+  font-weight: 700;
+}
+
+.pin-bar .icon-btn {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-color: transparent;
+  color: var(--muted);
+}
+
+/* Mockup elements on the Mattermost frame: sidebar filter, DM CLI, head count, live meeting, formatting. */
+
+.side-find {
+  padding: 0 12px 8px;
+}
+
+.side-find input {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  color: var(--ui-white);
+  font: inherit;
+  font-size: 13px;
+}
+
+.side-find input::placeholder {
+  color: var(--side-text);
+}
+
+.side-find input:focus {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--brand);
+}
+
+.chat-side .side-meta {
+  font-size: 11px;
+  color: var(--side-text);
+}
+
+.head-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.head-count:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+@media (max-width: 768px) {
+  .composer-hint {
+    display: none;
+  }
+}
+
+/* The emergency stop is a rail entry like the others (.team-nav-item); only its states turn red. */
+
+.team-stop {
+  margin-top: 4px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.team-nav-item.team-stop.armed,
+.team-nav-item.team-stop.on {
+  color: var(--ui-error-on-dark);
+  background: rgba(229, 72, 77, 0.16);
+}
+
+.team-nav-item.team-stop.on:hover,
+.team-nav-item.team-stop.armed:hover {
+  background: rgba(229, 72, 77, 0.28);
+}
+
+.team-more-pop a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  color: inherit;
+  text-decoration: none;
+  font-size: 13px;
+}
+
+.team-more-pop a.on {
+  background: rgba(13, 148, 136, 0.12);
+  color: var(--accent);
+}
+
+.ws-menu-wrap {
+  position: relative;
+  min-width: 0;
+  flex: 1;
+}
+
+button.side-ws {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ws-menu-pop {
+  left: 0;
+  right: auto;
+  top: calc(100% + 4px);
+  min-width: 210px;
+  color: var(--text);
+}
+
+.starter-prompts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.starter-chip {
+  padding: 6px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition:
+    border-color 0.15s,
+    background 0.15s;
+}
+
+.starter-chip:hover {
+  border-color: var(--accent);
+  background: rgba(15, 118, 110, 0.06);
+}
+
+.typing-bar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 20px;
+  padding: 2px 16px 4px;
+  font-size: 12px;
+  color: var(--ui-text-2);
+  flex-shrink: 0;
+}
+
+.typing-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.typing-dots span {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-muted);
+  animation: pulse-dot 1.2s ease-in-out infinite;
+}
+
+.typing-dots span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.typing-dots span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes pulse-dot {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+}
+
+.ws-faces .av {
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--ui-surface);
+}
+
+/* Chat: sidebar buttons, quick links, channel tabs, files panel, "also send" (UI_MAPPING phase A). */
+
+.side-head {
+  position: relative;
+}
+
+/* Full column width (the header aligns its children to the start, which sized this to its own
+   content and cut "Shop app" to "Shop ..."), minus room for the absolutely placed ✎ button. */
+
+.side-head > .ws-menu-wrap {
+  flex: 1;
+  min-width: 0;
+}
+
+.side-head-btns {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+
+/* Mattermost's small inverted round trigger: no border, an 8% wash that deepens on hover. */
+
+.side-head-btns .icon-btn {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ui-white);
+  text-decoration: none;
+}
+
+.side-head-btns .icon-btn:hover:not(:disabled),
+.side-head-btns .icon-btn[aria-expanded='true'] {
+  background: rgba(255, 255, 255, 0.16);
+  color: var(--ui-white);
+}
+
+.new-wrap {
+  position: relative;
+}
+
+.new-pop {
+  position: absolute;
+  top: 32px;
+  right: 0;
+  z-index: 30;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.new-pop a {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 6px;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.new-pop a:hover {
+  background: var(--surface-2);
+}
+
+.side-quick {
+  margin: 4px 0 8px;
+}
+
+.chat-side .side-link {
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.chat-side .side-link.on {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ui-white);
+}
+
+.ch-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  flex: none;
+}
+
+.ch-tabs button {
+  padding: 8px 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ch-tabs button.on {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+
+.fl-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.fl-item {
+  overflow-wrap: anywhere;
+  color: var(--accent);
+}
+
+.also-send {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.aa-card .av {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--ui-avatar-bg);
+}
+
+/* Sidebar: "Add agents" lines up with the direct-message rows above it (a 20px round avatar slot). */
+
+.chat-side .side-add-agent {
+  gap: 8px;
+}
+
+.side-add-av {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border-radius: 50%;
+  border: 1px dashed currentColor;
+  font-size: 14px;
+  line-height: 1;
+  opacity: 0.8;
+}
+
+.side-add-agent:hover .side-add-av {
+  border-style: solid;
+  opacity: 1;
+}
+
+/* Settings → Safety: one switch per row. */
+
+/* Markdown inside a chat message: compact (the file viewer's .md keeps its larger type). */
+
+.msg-text:not(.md) :is(h2, h3, h4, h5, h6) {
+  margin: 8px 0 2px;
+  font-size: 16px;
+  line-height: 1.3;
+}
+
+.msg-text:not(.md) h2 {
+  font-size: 18px;
+}
+
+.msg-text:not(.md) > :first-child {
+  margin-top: 0;
+}
+
+.msg-text:not(.md) blockquote {
+  margin: 4px 0;
+  padding: 0 0 0 12px;
+  border-left: 3px solid var(--border-strong);
+  color: var(--text-2);
+}
+
+.msg-text:not(.md) hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 8px 0;
+}
+
+.msg-text:not(.md) .md-table {
+  margin: 4px 0;
+}

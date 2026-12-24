@@ -2,18 +2,13 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "workspaces": {
     ".": {
-      "entry": [
-        "scripts/*.{mjs,js,mts,ts}",
-        "scripts/dev/*.mjs",
-        "scripts/remotion/Root.tsx",
-        "scripts/remotion/index.ts",
-        "test/**/*.test.ts"
-      ],
-      "project": ["src/**/*.{ts,tsx}", "scripts/**/*.{ts,tsx,mjs,js,mts}", "!scripts/remotion/**", "test/**/*.{ts,mjs}"]
+      "entry": ["scripts/*.{mjs,js,mts,ts}", "scripts/dev/*.mjs", "test/**/*.test.ts"],
+      "project": ["src/**/*.{ts,tsx}", "scripts/**/*.{ts,tsx,mjs,js,mts}", "test/**/*.{ts,mjs}"]
     }
   },
   "ignoreExportsUsedInFile": true,
-  "ignoreDependencies": ["@remotion/cli", "@remotion/transitions"],
-  "ignoreBinaries": ["ffprobe", "ffmpeg", "wslpath", "vm_stat", "jq", "codex", "script", "mkfifo"],
-  "tags": ["-knipignore"]
+  "ignoreDependencies": ["@dicebear/styles", "monaco-editor"],
+  "ignoreBinaries": ["ffprobe", "ffmpeg", "vm_stat", "jq", "codex", "script"],
+  "tags": ["-knipignore"],
+  "ignore": ["src/config-backup-s3.ts", "src/config/license.ts", "src/web/routes/sso-routes.ts"]
 }

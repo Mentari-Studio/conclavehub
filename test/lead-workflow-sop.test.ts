@@ -470,6 +470,23 @@ describe('Lead Delegation SOP — Phase A', () => {
       deps
     );
     expect(t2.task.worktree).toBe(true);
+
+    // 6. A folder without git has no worktrees: the task runs in the folder instead of failing to start
+    const t3 = await delegate(
+      {
+        from: 'lead',
+        to: 'coder',
+        title: 'Check the page',
+        brief: 'Open it in a browser',
+        planStepId: 'step-2',
+        scope: 'read only',
+        acceptanceCriteria: 'A verdict',
+        origin,
+        caseName: ws.caseName,
+      },
+      { ...deps, hasRepository: async () => false }
+    );
+    expect(t3.task.worktree).toBeFalsy();
   });
 
   it('evidence-locks checklist_done until bound task is done and matches by planStepId in GoalSummary', async () => {
@@ -731,7 +748,9 @@ describe('Lead Delegation SOP — Phase A', () => {
 
     const threadAfterEscalate = await readThread(ws.id, 'general', root.id);
     expect(
-      threadAfterEscalate.some((m) => m.author.kind === 'system' && m.text.includes('Lead stalled (execution_stall)'))
+      threadAfterEscalate.some(
+        (m) => m.author.kind === 'system' && m.text.includes('stopped before the work was finished')
+      )
     ).toBe(true);
 
     // 2. Review stall when a worker task is waiting in review

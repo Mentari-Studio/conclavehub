@@ -65,6 +65,13 @@ export function chainOf(agent: AgentProfile, defaultCliChain?: CliChoice[], opts
 
 export const sourceOf = (c: CliChoice) => c.endpoint ?? c.cli;
 
+/**
+ * Whose quota a choice uses: the endpoint, else the provider in a `provider/model` name, else the CLI. Agents on one
+ * provider take turns (together they would run it dry halfway); agents on different providers work at the same time.
+ * shortcut: OpenCode without a model counts as provider "opencode", read its config if people set another default.
+ */
+export const providerOf = (c: CliChoice) => c.endpoint ?? (c.model?.includes('/') ? c.model.split('/')[0] : c.cli);
+
 /** Pure: the entries `inPool` matches swap places among their own slots, rotated by `n`; others stay put. */
 export function rotatePool<T>(chain: T[], inPool: (c: T) => boolean, n: number): T[] {
   const slots = chain.flatMap((c, i) => (inPool(c) ? [i] : []));

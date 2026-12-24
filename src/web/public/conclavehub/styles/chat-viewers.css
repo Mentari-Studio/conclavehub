@@ -1,0 +1,612 @@
+/* Agent panel, status dots, search results, picture and file viewer. */
+
+/* ---- agent panel (step 5) ---- */
+
+/* Same header as a thread panel: name, a short role, then edit and close icons; nothing runs under them. */
+
+.ap-head {
+  align-items: center;
+  gap: 8px;
+}
+
+.ap-head .av {
+  flex: none;
+  border-radius: 50%;
+}
+
+.ap-head h2 {
+  flex: none;
+}
+
+.ap-head .side-sub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ap-body {
+  padding: 14px 16px;
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.term-wrap {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 420px;
+  gap: 6px;
+}
+
+.mem h3 {
+  margin: 4px 0;
+  font-size: 15px;
+}
+
+.mem-entry {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.meet-chat .side-label {
+  padding: 12px 16px 0;
+}
+
+/* ---- chat, pass 2: status, unread, search, reactions, menus, viewer ---- */
+
+.chat-head .icon-btn {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border-color: transparent;
+  font-size: 15px;
+}
+
+.chat-head .meta .status-dot {
+  margin-right: 4px;
+}
+
+.search input {
+  width: 220px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  transition: width 0.15s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .search input {
+    transition: none;
+  }
+}
+
+/* Status dots: working pulses amber, an open session is green, offline is a hollow ring. */
+
+.av-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.av-wrap .status-dot {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  box-shadow: 0 0 0 2px var(--surface-2);
+}
+
+.status-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  vertical-align: middle;
+}
+
+.status-dot.idle {
+  background: var(--ok);
+}
+
+.status-dot.working {
+  background: var(--accent);
+  animation: dot-pulse 1.4s ease-in-out infinite;
+}
+
+.status-dot.offline {
+  background: var(--surface-2);
+  border: 1.5px solid var(--muted);
+}
+
+@keyframes dot-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status-dot.working {
+    animation: none;
+  }
+}
+
+/* Unread: bold channel name; the "New" line in the channel. */
+
+.side-list a.unread {
+  color: var(--text);
+  font-weight: 700;
+}
+
+/* Mattermost's new-messages separator: a line across in the theme's separator colour, the label in it. */
+
+.new-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 20px;
+  color: var(--ui-amber-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.new-line::before,
+.new-line::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: currentColor;
+}
+
+.replies-line span {
+  border: 0;
+  padding: 0;
+}
+
+/* Pins, flash after a jump, edited mark. */
+
+.pin-mark {
+  grid-column: 2;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+
+/* Hover bar popovers */
+
+.msg-actions.open {
+  display: flex;
+  z-index: 5;
+}
+
+/* Inline edit */
+
+.edit-box {
+  margin-top: 4px;
+  border: 1px solid var(--ui-border-hover);
+  border-radius: 4px;
+  background: var(--surface);
+}
+
+.edit-box textarea {
+  width: 100%;
+  min-height: 60px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  padding: 10px 12px;
+  font: inherit;
+  font-size: 15px;
+  resize: vertical;
+  outline: none;
+}
+
+.edit-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 8px 12px;
+}
+
+/* Clickable image in a message */
+
+.msg-img {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+  border-radius: 8px;
+}
+
+.msg-img:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* @mention and /command picker */
+
+.mention-pop {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 8px;
+  z-index: 20;
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  min-width: 280px;
+  max-width: min(460px, calc(100vw - 32px));
+  max-height: 280px;
+  overflow-y: auto;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md, 10px);
+  box-shadow: var(--ui-shadow-pop, 0 8px 24px rgba(0, 0, 0, 0.14));
+}
+
+.mention-pop li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.mention-pop li:hover:not(.on) {
+  background: var(--ui-hover);
+}
+
+.mention-pop li .meta {
+  font-size: 12px;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mention-pop li.on {
+  background: var(--working);
+  color: var(--ui-white);
+}
+
+.mention-pop li.on .meta {
+  color: var(--ui-info-bg);
+}
+
+.result-where {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+/* Image viewer */
+
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  background: rgba(8, 9, 12, 0.94);
+}
+
+.lb-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+}
+
+.lb-who {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.lb-who .meta {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lb-count {
+  font-size: 13px;
+  margin-right: 6px;
+}
+
+.lb-head .icon-btn {
+  border-color: transparent;
+  color: var(--text);
+  text-decoration: none;
+  font-size: 20px;
+}
+
+.lb-head .icon-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.lb-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: auto;
+  padding: 0 72px 24px;
+}
+
+/* margin:auto centres the image yet lets a zoomed one scroll to every edge (flex centring would clip it). */
+
+.lb-stage img {
+  margin: auto;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 6px;
+  cursor: zoom-in;
+}
+
+.lb-stage.zoomed {
+  padding: 0;
+  cursor: grab;
+}
+
+.lb-stage.zoomed img {
+  max-width: none;
+  max-height: none;
+  height: auto;
+  border-radius: 0;
+  cursor: zoom-out;
+}
+
+.lb-nav {
+  position: fixed;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 0;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--ui-white);
+  font-size: 30px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.lb-nav:hover,
+.lb-nav:focus-visible {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.lb-nav.prev {
+  left: 14px;
+}
+
+.lb-nav.next {
+  right: 14px;
+}
+
+@media (max-width: 768px) {
+  .search input,
+  .search input:focus {
+    width: 120px;
+  }
+  .lb-stage {
+    padding: 0 8px 16px;
+  }
+  .lb-nav {
+    top: auto;
+    bottom: 20px;
+    transform: none;
+  }
+}
+
+.chat-head .btn.small {
+  height: 36px;
+}
+
+/* File viewer (Markdown and other text) */
+
+.doc-stage {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 16px 32px;
+}
+
+.doc-page {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 24px 40px 40px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.doc-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 14px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--border);
+}
+
+.doc-bar h2 {
+  flex: 1 1 160px;
+  margin: 0;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+
+.doc-raw {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.msg-text.md {
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.msg-text.md :is(h2, h3, h4, h5, h6) {
+  margin: 1.4em 0 0.5em;
+  line-height: 1.25;
+}
+
+.msg-text.md h2 {
+  font-size: 24px;
+}
+
+.msg-text.md h3 {
+  font-size: 19px;
+}
+
+.msg-text.md :is(h4, h5, h6) {
+  font-size: 16px;
+}
+
+.msg-text.md > :first-child {
+  margin-top: 0;
+}
+
+.msg-text.md p,
+.msg-text.md ul,
+.msg-text.md ol {
+  margin: 0 0 0.9em;
+}
+
+.msg-text.md hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 1.5em 0;
+}
+
+.msg-text.md blockquote {
+  margin: 0 0 0.9em;
+  padding: 2px 0 2px 14px;
+  border-left: 3px solid var(--border-strong);
+  color: var(--text-2);
+}
+
+.md-table {
+  overflow-x: auto;
+  margin: 0 0 0.9em;
+}
+
+.md-table table {
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.md-table th,
+.md-table td {
+  border: 1px solid var(--border);
+  padding: 6px 12px;
+  text-align: left;
+}
+
+.md-table th {
+  background: var(--surface-2);
+}
+
+button.file-card {
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+@media (max-width: 768px) {
+  .doc-page {
+    padding: 16px;
+  }
+}
+
+/* Opening a thread narrows the channel: the header gives way (topic, then search) instead of overflowing. */
+
+.chat-main {
+  min-width: 0;
+  container: chatmain / inline-size;
+}
+
+.search input,
+.search input:focus {
+  width: 100%;
+}
+
+/* The message whose thread is open. */
+
+.chat-thread .composer-hint {
+  display: none;
+}
+
+/* The thread panel is narrow: a tighter gutter gives the reply text the room. */
+
+.chat-thread .msg {
+  grid-template-columns: 44px minmax(0, 1fr);
+  padding: 6px 14px 6px 8px;
+}
+
+.ws-search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+/* An open thread (or any right panel) sits above the channel: a soft shadow cast to its left. */
+
+.ws-body > .chat > .chat-thread {
+  position: relative;
+  z-index: 2;
+  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.16);
+}
+
+.ws-body > .chat.thread-wide > .chat-thread {
+  box-shadow: none;
+}
+
+.ws-body > .chat > .chat-main:not(.ws-settings-main) {
+  overflow: hidden;
+}
+
+@media (max-width: 768px) {
+  .ws-body > .chat,
+  .ws-body > .ws-page,
+  .ws-body > .chat > .chat-main,
+  .ws-body > .chat > .chat-thread {
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .ws-body > .chat > .chat-thread {
+    position: absolute;
+    inset: 0;
+    z-index: 11;
+  }
+  .chat.with-thread > .chat-main {
+    visibility: hidden;
+  }
+  .chat-thread .thread-width-toggle {
+    display: none;
+  }
+}

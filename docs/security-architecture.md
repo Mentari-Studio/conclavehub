@@ -10,12 +10,11 @@ instance can run arbitrary commands as your user.** The defaults below are chose
 so that a fresh install is safe on the machine it runs on, while remote access is
 an explicit, guided opt‑in.
 
-> TL;DR — with accounts on (the default), ConclaveHub binds **every interface
-> (`0.0.0.0:3155`)** and every request needs a login; before the first account exists, a
-> setup code printed on the server's own console guards it. With accounts off
-> (`--no-multiuser`) it binds **loopback only**. Plain HTTP on
-> an untrusted network exposes the login: use Tailscale or `--https`, or `--host 127.0.0.1`. If you bind a non‑loopback host with no password, ConclaveHub
-> still starts but prints a **loud warning** telling you how to secure it.
+> TL;DR — Community Edition has no accounts, so it binds **loopback only (`127.0.0.1:3155`)** and
+> **refuses to start** on any other address without `CONCLAVEHUB_PASSWORD`, unless you accept the risk with
+> `--allow-unauthenticated-network`. Pro has accounts: it binds **every interface** and every request needs a login;
+> before the first account exists, a setup code printed on the server's own console guards it. Plain HTTP on an
+> untrusted network exposes the login: use Tailscale or `--https`.
 
 ---
 
@@ -40,14 +39,14 @@ an explicit, guided opt‑in.
 **The security boundary is the network bind plus authentication — not the code ConclaveHub
 runs.** Because sessions launch with `--dangerously-skip-permissions`, the web UI is by
 design a remote‑code‑execution surface for whoever is allowed to reach it. Everything
-below exists to control *who* that is.
+below exists to control _who_ that is.
 
-| Actor | Reaches the UI when… | Is granted |
-|-------|----------------------|------------|
-| Same‑machine user | Always | Full session control — the intended local‑use case. |
-| Authenticated remote client | Tunnel/LAN reachability **and** a valid password or session cookie | Full session control. |
-| Unauthenticated remote client | Only if you bind a non‑loopback host with no password | Full session control — the exact case every default and warning works to prevent. |
-| Clients behind a loopback‑connecting tunnel | A reverse tunnel terminates on `127.0.0.1` | Inherit `req.ip = 127.0.0.1`, so they hit the localhost‑only exemptions (§3) unless a password is set. |
+| Actor                                       | Reaches the UI when…                                               | Is granted                                                                                             |
+| ------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| Same‑machine user                           | Always                                                             | Full session control — the intended local‑use case.                                                    |
+| Authenticated remote client                 | Tunnel/LAN reachability **and** a valid password or session cookie | Full session control.                                                                                  |
+| Unauthenticated remote client               | Only if you bind a non‑loopback host with no password              | Full session control — the exact case every default and warning works to prevent.                      |
+| Clients behind a loopback‑connecting tunnel | A reverse tunnel terminates on `127.0.0.1`                         | Inherit `req.ip = 127.0.0.1`, so they hit the localhost‑only exemptions (§3) unless a password is set. |
 
 **Explicitly out of scope.** ConclaveHub is access control for the operator console, not a
 sandbox for the code that console runs. It does **not** defend against: a compromised
@@ -59,11 +58,11 @@ deliberately open, or the breadth of filesystem a session's `workingDir` is poin
 
 ## 1. Network binding model
 
-| Setting | Default | Source |
-|---------|---------|--------|
-| Bind host | `0.0.0.0`; `127.0.0.1` with accounts off | `--host` / `CONCLAVEHUB_HOST` → `WebServer` ctor |
-| Port | `3155` | `--port` / `CONCLAVEHUB_PORT` |
-| TLS | off (`--https` to enable) | `--https` |
+| Setting   | Default                                        | Source                                           |
+| --------- | ---------------------------------------------- | ------------------------------------------------ |
+| Bind host | `127.0.0.1`; `0.0.0.0` in Pro with accounts on | `--host` / `CONCLAVEHUB_HOST` → `WebServer` ctor |
+| Port      | `3155`                                         | `--port` / `CONCLAVEHUB_PORT`                    |
+| TLS       | off (`--https` to enable)                      | `--https`                                        |
 
 ### Bind host classification
 
@@ -82,30 +81,28 @@ for loopback). Shorthand forms like `127.1` or integer/octal IPs classify as
 non‑loopback (you'll get a warning, not a silent wide‑open bind) — use
 `127.0.0.1` for an unambiguous loopback bind.
 
-### Startup policy (the "warn, don't block" rule)
+### Startup policy
 
 At `WebServer.start()`:
 
-| Bind host | `CONCLAVEHUB_PASSWORD` | Behavior |
-|-----------|--------------------|----------|
-| loopback | unset | **Start.** Safe — reachable only from this machine. |
-| loopback | set | **Start.** Auth required even locally. |
-| non‑loopback | set | **Start.** Auth protects the open bind. |
-| non‑loopback | unset, accounts on (default) | **Start.** Every request needs a login. |
-| non‑loopback | unset, accounts off | **Start + LOUD warning** listing how to secure it. |
-| non‑loopback | unset, accounts off, `--allow-unauthenticated-network` | **Start + terse acknowledged note.** |
+| Bind host    | `CONCLAVEHUB_PASSWORD`                                 | Behavior                                            |
+| ------------ | ------------------------------------------------------ | --------------------------------------------------- |
+| loopback     | unset                                                  | **Start.** Safe — reachable only from this machine. |
+| loopback     | set                                                    | **Start.** Auth required even locally.              |
+| non‑loopback | set                                                    | **Start.** Auth protects the open bind.             |
+| non‑loopback | unset, accounts on (Pro)                               | **Start.** Every request needs a login.             |
+| non‑loopback | unset, accounts off                                    | **Refuses to start**, listing how to secure it.     |
+| non‑loopback | unset, accounts off, `--allow-unauthenticated-network` | **Start + warning.**                                |
 
-> History: an earlier iteration (unreleased COD‑29) *refused to start* on a
-> non‑loopback bind without a password. That surprised setups that "just worked"
-> before, so **0.9.0 changed it to start‑and‑warn**. Loopback is still the
-> default when there is no login; the warning (with three concrete fixes) replaces the hard failure.
+> History: 0.9.0 to 1.52.0 started and only warned. In Community Edition the bind default also trusted
+> accounts it does not have, so a plain `conclavehub web` was open to the network. Both are fixed.
 
-The warning points at three ways to secure the instance:
+The error points at three ways to secure the instance:
 
 1. `CONCLAVEHUB_PASSWORD=<password>` — turns on HTTP Basic auth (see §2).
 2. `--host 127.0.0.1` + an authenticated tunnel (`cloudflared` / `tailscale serve`).
 3. `--allow-unauthenticated-network` / `CONCLAVEHUB_ALLOW_UNAUTHENTICATED_NETWORK=1`
-   — explicitly accept the risk (downgrades the warning to a one‑line note). This
+   — explicitly accept the risk (the server then starts). This
    flag is **only** an acknowledgement; it does not change reachability. It covers
    the bind and nothing else: it does **not** let the managed Cloudflare tunnel
    start without a password, which has its own opt‑in (§2, the tunnel caveat).
@@ -338,7 +335,7 @@ Exposes the port on all interfaces; the password is the only thing protecting it
 
 ### Avoid
 
-`--host 0.0.0.0` **without** a password. ConclaveHub will start (and warn), but
+`--host 0.0.0.0` **without** a password. ConclaveHub refuses to start like that, because
 anyone on the network can control your Claude sessions. Never re‑expose `0.0.0.0`
 without a password.
 
@@ -372,11 +369,11 @@ so turning confinement on or blocking the folder stops serving it at once. The m
 judged only when the pane changes directory. On every request the routes also check that the
 folder still resolves to its recorded path. A relative path is still confined to the working directory alone.
 
-| Route | Cap | Notes |
-|-------|-----|-------|
-| `file-content` | 10 MB | text preview |
-| `file-raw` | 2 GB (`CONCLAVEHUB_MAX_DOWNLOAD_BYTES`, `0` = unlimited) | inline MIME map; **`X-Content-Type-Options: nosniff` on all responses**; streamed, `Range`-aware (206 slices come from the same validated path, and the cap is checked before the range) |
-| `GET /api/download` | same cap | forced `attachment`; sensitive‑path blocklist; streamed, `Range`-aware |
+| Route               | Cap                                                      | Notes                                                                                                                                                                                    |
+| ------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `file-content`      | 10 MB                                                    | text preview                                                                                                                                                                             |
+| `file-raw`          | 2 GB (`CONCLAVEHUB_MAX_DOWNLOAD_BYTES`, `0` = unlimited) | inline MIME map; **`X-Content-Type-Options: nosniff` on all responses**; streamed, `Range`-aware (206 slices come from the same validated path, and the cap is checked before the range) |
+| `GET /api/download` | same cap                                                 | forced `attachment`; sensitive‑path blocklist; streamed, `Range`-aware                                                                                                                   |
 
 ### SVG / content‑type XSS
 
@@ -386,7 +383,7 @@ serves `.svg` as `application/octet-stream` + `Content-Disposition: attachment` 
 `nosniff`. The control here is the **`octet-stream` + `attachment` + `nosniff`
 combination**, which forces a download instead of a render — not the CSP: the
 policy's `script-src` allows `'unsafe-inline'` (§9), so a same‑origin HTML
-document *would* be able to run inline scripts if the browser ever rendered it.
+document _would_ be able to run inline scripts if the browser ever rendered it.
 By the same combination, other text types (`.html`, `.xml`, …) that fall through
 to `octet-stream` are downloaded, not executed. Trusted QR/welcome SVGs are
 injected from API JSON (`innerHTML`), not via `file-raw`, so they are unaffected.
@@ -488,7 +485,7 @@ transient mount blip at launch poisons tmux's long‑lived cwd and crashes
 - **Fail‑safe cwd:** the command is `cd "<dir>" && <cmd>` — if `cd` fails the CLI
   does **not** run in `/tmp`; the pane dies with a visible error instead.
 - **No injection:** `workingDir` passes `isValidWorkingDir` (absolute, rejects
-  `;&|$\`(){}<>'"` and newlines and `..`) and `isValidPath`, and is double‑quoted
+  `;&|$\`(){}<>'"`and newlines and`..`) and `isValidPath`, and is double‑quoted
   in the pane command. Paths with spaces work; metacharacters are rejected before
   reaching the shell.
 - It does not change which tmux socket is targeted, so instance isolation (§8) is
@@ -637,33 +634,33 @@ Opt-in by a click, macOS only, admin-only in multi-user mode on every verb. The 
 
 ## 11. Quick reference
 
-| Env / flag | Effect |
-|------------|--------|
-| `CONCLAVEHUB_PASSWORD` (+ `CONCLAVEHUB_USERNAME`) | Enable HTTP Basic auth |
-| `--host` / `CONCLAVEHUB_HOST` | Bind host (default `0.0.0.0`; `127.0.0.1` with accounts off) |
-| `CONCLAVEHUB_ALLOWED_HOSTS` | Extra `Host`/`Origin` allowlist entries for reverse proxies (comma‑separated; exact host, or leading‑dot `.suffix` for subdomains) — see §3 |
-| `--base-url` / `CONCLAVEHUB_BASE_URL` | Sub‑path prefix ConclaveHub is mounted under behind a reverse proxy, e.g. `/conclavehub` (default `/`); the proxy must forward the prefix unchanged. Independent of `CONCLAVEHUB_ALLOWED_HOSTS` |
-| `--allow-unauthenticated-network` / `CONCLAVEHUB_ALLOW_UNAUTHENTICATED_NETWORK` | Acknowledge an unauthenticated non‑loopback bind (downgrades the warning). Does not cover the tunnel |
-| `--allow-unauthenticated-tunnel` / `CONCLAVEHUB_ALLOW_UNAUTHENTICATED_TUNNEL` | Let the managed Cloudflare tunnel start without a login (the browser still asks first). Never written by the installer |
-| `--https` | Enable TLS (adds HSTS) |
-| `CONCLAVEHUB_INSTANCE` | Scope tmux socket + data dir for isolation |
-| `CONCLAVEHUB_GESTURE=1` | Make the gesture overlay available (widens CSP) |
-| `CONCLAVEHUB_DOCKER_BRIDGE_HOOKS=1` | Serve the hook endpoints on the docker bridge gateway (host‑internal, hooks‑only, `403` elsewhere) so in‑container hooks reach a loopback‑bound server — see §10 |
-| `CONCLAVEHUB_DOCKER_BRIDGE_HOST` | Override the bridge gateway IP the hooks listener binds (default: auto‑detect) |
+| Env / flag                                                                      | Effect                                                                                                                                                                                          |
+| ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CONCLAVEHUB_PASSWORD` (+ `CONCLAVEHUB_USERNAME`)                               | Enable HTTP Basic auth                                                                                                                                                                          |
+| `--host` / `CONCLAVEHUB_HOST`                                                   | Bind host (default `127.0.0.1`; `0.0.0.0` in Pro with accounts on)                                                                                                                              |
+| `CONCLAVEHUB_ALLOWED_HOSTS`                                                     | Extra `Host`/`Origin` allowlist entries for reverse proxies (comma‑separated; exact host, or leading‑dot `.suffix` for subdomains) — see §3                                                     |
+| `--base-url` / `CONCLAVEHUB_BASE_URL`                                           | Sub‑path prefix ConclaveHub is mounted under behind a reverse proxy, e.g. `/conclavehub` (default `/`); the proxy must forward the prefix unchanged. Independent of `CONCLAVEHUB_ALLOWED_HOSTS` |
+| `--allow-unauthenticated-network` / `CONCLAVEHUB_ALLOW_UNAUTHENTICATED_NETWORK` | Acknowledge an unauthenticated non‑loopback bind (downgrades the warning). Does not cover the tunnel                                                                                            |
+| `--allow-unauthenticated-tunnel` / `CONCLAVEHUB_ALLOW_UNAUTHENTICATED_TUNNEL`   | Let the managed Cloudflare tunnel start without a login (the browser still asks first). Never written by the installer                                                                          |
+| `--https`                                                                       | Enable TLS (adds HSTS)                                                                                                                                                                          |
+| `CONCLAVEHUB_INSTANCE`                                                          | Scope tmux socket + data dir for isolation                                                                                                                                                      |
+| `CONCLAVEHUB_GESTURE=1`                                                         | Make the gesture overlay available (widens CSP)                                                                                                                                                 |
+| `CONCLAVEHUB_DOCKER_BRIDGE_HOOKS=1`                                             | Serve the hook endpoints on the docker bridge gateway (host‑internal, hooks‑only, `403` elsewhere) so in‑container hooks reach a loopback‑bound server — see §10                                |
+| `CONCLAVEHUB_DOCKER_BRIDGE_HOST`                                                | Override the bridge gateway IP the hooks listener binds (default: auto‑detect)                                                                                                                  |
 
 **Audit log:** session lifecycle and server start are recorded in
 `~/.conclavehub/session-lifecycle.jsonl`.
 
 ### Key source files
 
-| Concern | File |
-|---------|------|
-| Bind‑host classification, env‑flag parsing, Host/Origin allowlist (`buildHostPolicy` / `isAllowedRequestHost` / `isAllowedRequestOrigin`) | `src/web/network-auth-policy.ts` |
-| Start‑and‑warn policy | `src/web/server.ts` (`WebServer.start()`) |
-| Auth pipeline, rate limiting, security headers, CORS, Host/Origin guard (`registerHostGuard`) | `src/web/middleware/auth.ts` |
-| File‑path containment (realpath‑before‑check) | `src/web/route-helpers.ts` (`validateSessionFilePath`) |
-| File routes, caps, SVG handling, download blocklist | `src/web/routes/file-routes.ts` |
-| Instance/socket/data‑dir scoping | `src/config/instance.ts` |
+| Concern                                                                                                                                   | File                                                   |
+| ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| Bind‑host classification, env‑flag parsing, Host/Origin allowlist (`buildHostPolicy` / `isAllowedRequestHost` / `isAllowedRequestOrigin`) | `src/web/network-auth-policy.ts`                       |
+| Start‑and‑warn policy                                                                                                                     | `src/web/server.ts` (`WebServer.start()`)              |
+| Auth pipeline, rate limiting, security headers, CORS, Host/Origin guard (`registerHostGuard`)                                             | `src/web/middleware/auth.ts`                           |
+| File‑path containment (realpath‑before‑check)                                                                                             | `src/web/route-helpers.ts` (`validateSessionFilePath`) |
+| File routes, caps, SVG handling, download blocklist                                                                                       | `src/web/routes/files/`                        |
+| Instance/socket/data‑dir scoping                                                                                                          | `src/config/instance.ts`                               |
 
 ---
 

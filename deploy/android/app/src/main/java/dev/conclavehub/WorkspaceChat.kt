@@ -82,7 +82,6 @@ internal fun WorkspaceScreen(api: Api, live: Live, screen: Screen.Space, nav: Na
     var ws by remember { mutableStateOf(screen.ws) }
     var channels by remember { mutableStateOf<List<Channel>>(emptyList()) }
     var guest by remember { mutableStateOf(false) }
-    var meetings by remember { mutableStateOf<List<Meeting>>(emptyList()) }
     var agents by remember { mutableStateOf<List<Agent>>(emptyList()) }
     val customEmojiNames = rememberCustomEmojiNames(api, generation)
     val threadLive = rememberThreadLive(api, nav, live, enabled = account.admin || ws.membersWakeAgents)
@@ -453,7 +452,6 @@ internal fun WorkspaceScreen(api: Api, live: Live, screen: Screen.Space, nav: Na
 
     LaunchedEffect(base, generation) {
         launch { apiAttempt(nav, ::fail) { ws = Parse.workspace(JSONObject(api.get(base))); refreshChannels() } }
-        if (account.admin) launch { apiAttempt(nav, ::fail) { meetings = Parse.meetings(api.get("$base/meetings")) } }
         launch {
             apiAttempt(nav, ::fail) {
                 agents = Parse.agents(api.get(if (account.admin) "api/agents" else "$base/agents"))
@@ -548,9 +546,6 @@ internal fun WorkspaceScreen(api: Api, live: Live, screen: Screen.Space, nav: Na
             "chat:read" -> if (event.optString("workspace") == ws.id && event.optString("user") == account.username) {
                 marks = marks + (event.optString("channel") to event.optLong("ts"))
             }
-            "agent:meeting" -> event.optJSONObject("meeting")?.let { Parse.meeting(it) }?.let { meeting ->
-                if (meeting.workspace == ws.id) meetings = listOf(meeting) + meetings.filter { it.id != meeting.id }
-            }
             else -> Unit
         }
     }
@@ -641,7 +636,7 @@ internal fun WorkspaceScreen(api: Api, live: Live, screen: Screen.Space, nav: Na
     val dm = ch.agentId != null
 
     val sidebar: @Composable (Modifier) -> Unit = { mod ->
-        ChatSidebar(api, ws, agents, channels, meetings, activeChannel, unread, lastTs, sidebarPrefs, drafts, status, mod,
+        ChatSidebar(api, ws, agents, channels, activeChannel, unread, lastTs, sidebarPrefs, drafts, status, mod,
             onChannel = { id ->
                 val activeRoom = liveRoom
                 if (activeRoom != null && activeRoom.channel != id && threadLive[activeRoom.key]?.live == true) {
@@ -649,7 +644,7 @@ internal fun WorkspaceScreen(api: Api, live: Live, screen: Screen.Space, nav: Na
                     liveRoom = null
                 }
                 go(id)
-            }, onMeeting = { drawer = false; nav.push(Screen.MeetingRoom(ws, it)) }, admin = account.admin,
+            }, admin = account.admin,
             guest = guest, onSettings = ::goSettings,
             onNewChannel = ::addChannel, onBrowse = { browse = true }, update = { next -> request { saveSidebar(next) } },
             onAction = ::channelAction, ask = { input = it }, save = ::saveSidebar,
@@ -705,11 +700,9 @@ internal fun WorkspaceScreen(api: Api, live: Live, screen: Screen.Space, nav: Na
             }
             HorizontalDivider(color = Web.border)
             val pinsTab = if (pins.isEmpty()) "Pins" else "Pins (${pins.size})"
-            val hasMeetingNotes = account.admin && meetings.any { it.channel == ch.id && it.state == "ended" && (it.summary.isNotBlank() || it.decisions.isNotEmpty()) }
-            val tabs = listOf("Messages", "Files and links", pinsTab) + if (!dm && hasMeetingNotes) listOf("Meeting notes") else emptyList()
+            val tabs = listOf("Messages", "Files and links", pinsTab)
             val tab = when (panel?.kind) {
                 "Files and links" -> "Files and links"
-                "Meeting notes" -> "Meeting notes"
                 "Pins" -> pinsTab
                 else -> "Messages"
             }
@@ -720,12 +713,6 @@ internal fun WorkspaceScreen(api: Api, live: Live, screen: Screen.Space, nav: Na
                         pinsTab -> openPanel("Pins", ch)
                         else -> openPanel(it, ch)
                     }
-                }
-            }
-            meetings.firstOrNull { it.channel == channel && it.state in setOf("running", "paused") }?.let { m ->
-                Row(Modifier.fillMaxWidth().background(Web.surface2).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(m.topic + " · " + if (m.state == "paused") "paused" else "live", Modifier.weight(1f))
-                    QuietButton({ nav.push(Screen.MeetingRoom(ws, m.id)) }) { Text("Join") }
                 }
             }
             val activePin = pinIndex % pins.size.coerceAtLeast(1)
@@ -872,11 +859,11 @@ internal fun WorkspaceScreen(api: Api, live: Live, screen: Screen.Space, nav: Na
             val showThreadFull = root != null && (!hasSidePanel || threadWide)
             val showPanelFull = overlay != null && (!hasSidePanel || (overlay.kind == "Threads" && threadWide))
             val channelPane: @Composable (Modifier, ChatOverlay, (String) -> Unit) -> Unit = { mod, visible, link ->
-                ChannelPane(api, nav, ws, visible.kind, visible.channel, agents, status, activeChannel, pins, messages, meetings,
+                ChannelPane(api, nav, ws, visible.kind, visible.channel, agents, status, activeChannel, pins, messages,
                         account.admin, guest, mod, { panel = null }, ::goSettings, { channelAction(visible.channel, it) },
                         { kind -> openPanel(kind, visible.channel) },
                         { agent -> channels.find { it.agentId == agent }?.let { openPanel("Info", it) } },
-                        { m -> jump(m.channel, m.id, m.thread) }, { nav.push(Screen.MeetingRoom(ws, it.id)) },
+                        { m -> jump(m.channel, m.id, m.thread) },
                         ::openFile, link, visible.channel.id in sidebarPrefs.muted)
             }
             val pane: @Composable (Modifier, ChatOverlay) -> Unit = { mod, visible ->
@@ -1092,10 +1079,10 @@ private fun ChannelNotifications(api: Api, nav: Nav, ws: String, target: Channel
 
 @Composable
 private fun ChannelPane(api: Api, nav: Nav, ws: Workspace, kind: String, ch: Channel, agents: List<Agent>,
-                        status: JSONObject, current: String?, localPins: List<Message>, localMessages: List<Message>, meetings: List<Meeting>,
+                        status: JSONObject, current: String?, localPins: List<Message>, localMessages: List<Message>,
                         admin: Boolean, guest: Boolean,
                         modifier: Modifier, close: () -> Unit, settings: () -> Unit, action: (ChannelAction) -> Unit,
-                        view: (String) -> Unit, member: (String) -> Unit, jump: (Message) -> Unit, meeting: (Meeting) -> Unit,
+                        view: (String) -> Unit, member: (String) -> Unit, jump: (Message) -> Unit,
                         openFile: (List<Message>, Message, Attachment) -> Unit, openLink: (String) -> Unit, muted: Boolean) {
     var results by remember(ch.id, kind) { mutableStateOf<List<Message>?>(null) }
     var error by remember(ch.id, kind) { mutableStateOf<String?>(null) }
@@ -1184,22 +1171,6 @@ private fun ChannelPane(api: Api, nav: Nav, ws: Workspace, kind: String, ch: Cha
             "Files and links" -> FileLinks(if (ch.id == current) localMessages.asReversed() else results?.sortedByDescending { it.ts },
                 "No files or links in the loaded messages. Load older messages to look further back.", listOf(ch),
                 jump, openFile, openLink)
-            "Meeting notes" -> {
-                val notes = meetings.filter { it.channel == ch.id && it.state == "ended" && (it.summary.isNotBlank() || it.decisions.isNotEmpty()) }
-                LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
-                    if (notes.isEmpty()) item { Text("No meeting in this channel has ended with notes yet.", Modifier.padding(12.dp), color = Web.muted) }
-                    items(notes, key = { it.id }) { m ->
-                        Column(Modifier.padding(vertical = 8.dp)) {
-                            QuietButton({ meeting(m) }) { Text(m.topic) }
-                            if (m.summary.isNotBlank()) Text(m.summary)
-                            if (m.decisions.isNotEmpty()) {
-                                Text("Decisions", style = MaterialTheme.typography.titleMedium)
-                                m.decisions.forEach { Text("• $it") }
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 }

@@ -1,0 +1,197 @@
+/* First-run setup. */
+
+.provider-card-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.provider-card-title-row h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+.provider-card-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ui-text-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+dialog.modal-sheet.provider-modal {
+  width: min(480px, calc(100vw - 24px));
+}
+dialog.modal-sheet.provider-modal:not([open]) {
+  display: none;
+}
+.info-warn-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.info-warn-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--ui-warn-border);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-warn-bg);
+  color: var(--ui-warn-text);
+  cursor: pointer;
+}
+.info-warn-btn:hover {
+  filter: brightness(0.96);
+}
+.info-warn-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  width: min(260px, 75vw);
+  padding: 10px 12px;
+  border: 1px solid var(--ui-warn-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  box-shadow: var(--ui-shadow-pop);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.info-warn-popover strong {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--ui-warn-text);
+  font-size: 12px;
+}
+.info-warn-popover p {
+  margin: 0;
+  color: var(--ui-text-2);
+}
+.st-steps .engine-cmd code {
+  overflow: visible;
+  white-space: normal;
+}
+.st-choices.is-two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@media (max-width: 640px) {
+  .st-choices,
+  .st-choices.is-two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+main.wizard-models {
+  min-height: 100%;
+  padding-block-end: 0;
+}
+.wizard-models .wz-body {
+  flex: 1;
+}
+.wizard-models .wz-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin-top: auto;
+  padding-block: 12px;
+  background: var(--bg);
+}
+@media (max-width: 480px) {
+  .wizard-models .wz-foot {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    padding-block: 8px;
+  }
+  .wizard-models .wz-foot .spacer {
+    display: none;
+  }
+}
+.team-row {
+  display: grid;
+  /* Role titles ("Backend / API Developer") are the longest text in the row: give that column the room. */
+  grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr) 44px;
+  align-items: end;
+  gap: 8px 14px;
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.team-row > .av {
+  align-self: end;
+  margin-bottom: 0;
+}
+.team-note {
+  grid-column: 2 / -1;
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.team-note span {
+  color: var(--muted);
+}
+.add-row {
+  min-height: 48px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.add-row:hover {
+  color: var(--text);
+  border-color: var(--muted);
+}
+@media (max-width: 640px) {
+  .team-row {
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
+  }
+  .team-row > .field:nth-of-type(2),
+  .team-row > .field:nth-of-type(3),
+  .team-note {
+    grid-column: 1 / -1;
+  }
+  .team-row > .icon-btn.remove {
+    grid-row: 1;
+    grid-column: 3;
+  }
+}
+.pg-pairing {
+  display: grid;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.pg-pairing h4,
+.pg-pairing p {
+  margin: 0;
+}
+.model-fields {
+  margin-top: auto;
+  display: grid;
+  gap: var(--sp-3);
+}
+/* Coding agents (Settings → AI Engines, setup step 2): a card per agent, two columns, the install
+   command under the name on the cards that need it. */
+.engine-cmd {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.engine-cmd code {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  user-select: all;
+  font-size: 12px;
+}

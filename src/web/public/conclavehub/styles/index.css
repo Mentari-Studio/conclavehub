@@ -1,0 +1,52 @@
+/*
+ * The styles of the workspace, one file per part of the page. The build joins them into one file.
+ *
+ * Look in this order before you write a new rule:
+ *   1. ui/tokens.css         colours, sizes and fonts (never a raw colour elsewhere)
+ *   2. ui/components.css     buttons, fields, panels, badges, menus, dialogs
+ *   3. styles/shared*.css    page frames, grids, lists, tables
+ *   4. styles/utilities.css  one-purpose classes: cut text, push to the end, plain list
+ *   5. the file of the part itself, for what only that part needs
+ *
+ * The order below matters: a later file wins over an earlier one. Files that share a first word
+ * (chat-*, live-room-*, shared-*) were one long file: keep them next to each other, in this order.
+ */
+@import './shared.css';
+@import './shared-settings.css';
+@import './shared-chat.css';
+@import './shared-pages.css';
+@import './model-picker.css';
+@import './avatar-editor.css';
+@import './shell.css';
+@import './home.css';
+@import './activity.css';
+@import './agents.css';
+@import './skills.css';
+@import './learning.css';
+@import './usage.css';
+@import './sessions.css';
+@import './traces.css';
+@import './tasks.css';
+@import './assistant.css';
+@import './support.css';
+@import './settings.css';
+@import './wizard.css';
+@import './workspace.css';
+@import './code-editor.css';
+@import './preview.css';
+@import './chat.css';
+@import './chat-viewers.css';
+@import './chat-sidebar.css';
+@import './chat-posts.css';
+@import './chat-message-tools.css';
+@import './chat-channel.css';
+@import './chat-panels.css';
+@import './lead-workflow.css';
+@import './thread-card.css';
+@import './live-room.css';
+@import './live-room-stage.css';
+@import './live-room-tiles.css';
+@import './live-room-panels.css';
+@import './live-room-screen.css';
+@import './live-room-controls.css';
+@import './utilities.css';

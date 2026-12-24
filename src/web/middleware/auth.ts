@@ -105,16 +105,14 @@ function sendAuthRateLimit(reply: FastifyReply, failures: StaleExpirationMap<str
   reply
     .code(429)
     .send(
-      isMeetingCameraRoute(reply.request)
+      isCharacterPreviewRoute(reply.request)
         ? createErrorResponse(ApiErrorCode.RATE_LIMITED, 'Too Many Requests — try again later')
         : 'Too Many Requests — try again later'
     );
 }
 
-function isMeetingCameraRoute(req: FastifyRequest): boolean {
+function isCharacterPreviewRoute(req: FastifyRequest): boolean {
   return (
-    req.routeOptions.url === '/ws/meetings/:mid/cameras' ||
-    req.routeOptions.url === '/api/meetings/:mid/camera-render' ||
     req.routeOptions.url === '/ws/agents/:id/character/preview' ||
     req.routeOptions.url === '/api/agents/:id/character/bake'
   );
@@ -123,10 +121,10 @@ function isMeetingCameraRoute(req: FastifyRequest): boolean {
 function authRequired(reply: FastifyReply) {
   reply
     .code(401)
-    .send(isMeetingCameraRoute(reply.request) ? createErrorResponse(ApiErrorCode.UNAUTHORIZED) : 'Unauthorized');
+    .send(isCharacterPreviewRoute(reply.request) ? createErrorResponse(ApiErrorCode.UNAUTHORIZED) : 'Unauthorized');
 }
 
-export function meetingCameraAuthorization(req: FastifyRequest, reply: FastifyReply, state: AuthState) {
+export function characterPreviewAuthorization(req: FastifyRequest, reply: FastifyReply, state: AuthState) {
   const bearer = req.authViaDeviceToken ? bearerToken(req) : null;
   const cookieHeader = String(reply.getHeader('set-cookie') ?? '');
   const session =
@@ -1009,7 +1007,7 @@ export function registerHostGuard(app: FastifyInstance, getPolicy: () => HostPol
       reply
         .code(403)
         .send(
-          isMeetingCameraRoute(req)
+          isCharacterPreviewRoute(req)
             ? createErrorResponse(ApiErrorCode.FORBIDDEN, 'Host not allowed')
             : 'Forbidden: host not allowed'
         );
@@ -1029,7 +1027,7 @@ export function registerHostGuard(app: FastifyInstance, getPolicy: () => HostPol
       reply
         .code(403)
         .send(
-          isMeetingCameraRoute(req)
+          isCharacterPreviewRoute(req)
             ? createErrorResponse(ApiErrorCode.FORBIDDEN, 'Cross-site request blocked')
             : 'Forbidden: cross-site request blocked'
         );

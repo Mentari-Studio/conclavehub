@@ -3,6 +3,6 @@
  * config at all, so no `setupFiles`: `test/setup.ts` never runs, HOME is not redirected, and the
  * suite reads and writes the developer's real `~/.conclavehub` (settings, clis.json, users.json,
  * .env, ...). It points at the CI gate so the default invocation is always the isolated one;
- * `npm test`, `test:browser`, `test:mobile` and `test:perf` still pass their own `--config`.
+ * `npm test`, `test:browser` and `test:perf` still pass their own `--config`.
  */
 export { default } from './config/vitest.ci.config';

@@ -43,7 +43,7 @@ export interface DailyNote {
   createdAt: number;
 }
 
-/** Append a sanitized entry to today's rolling `memory/YYYY-MM-DD.md` log (OpenClaw pattern). */
+/** Append a sanitized entry to today's rolling `memory/YYYY-MM-DD.md` log (OpenClaw pattern). @knipignore Not called yet: planned daily notes. */
 export async function appendDailyNote(agentId: string, rawText: string, now = Date.now()): Promise<boolean> {
   const safe = redactSecrets(rawText).replace(/\s+/g, ' ').trim().slice(0, 600);
   if (!safe || firstThreatMessage(safe)) return false;

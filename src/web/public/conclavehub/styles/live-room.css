@@ -1,0 +1,710 @@
+/* Live Room: a running thread shown as a room, its cards in the chat, and the shared screen. */
+
+.mbtn.armed {
+  outline: 2px solid var(--error);
+  outline-offset: 2px;
+}
+/* The room keeps the plain composer (select + textarea + button). */
+.meet-chat .composer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--border);
+}
+.meet-chat .composer textarea {
+  flex: 1;
+  min-width: 0;
+  resize: vertical;
+  max-height: none;
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 10px;
+}
+.meet-main {
+  overflow-y: auto;
+}
+.meet-summary {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 10px 14px;
+}
+.meet-summary h2 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+.meet-chat {
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.meet-chat .composer select {
+  flex-basis: 100%;
+}
+/* Meeting: stage header, needs-approval tile state. */
+.stage-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+}
+.stage-camera {
+  border-radius: 4px;
+  object-fit: cover;
+}
+.screen-caption {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.screen-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.screen-scroll {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.screen-scroll :is(h3, p, pre) {
+  margin: 0 0 8px;
+}
+.screen-scroll pre {
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.screen-line {
+  display: grid;
+  grid-template-columns: 5ch 5ch minmax(0, 1fr);
+  gap: 5px;
+}
+.screen-line[data-change='add'] {
+  background: color-mix(in srgb, var(--ok) 15%, transparent);
+}
+.screen-line[data-change='remove'] {
+  background: color-mix(in srgb, var(--error) 15%, transparent);
+}
+.screen-test-bar {
+  display: flex;
+  height: 8px;
+  margin-bottom: 8px;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.screen-test-bar .test-passed {
+  background: var(--ok);
+}
+.screen-test-bar .test-failed {
+  background: var(--error);
+}
+.screen-test-bar .test-skipped {
+  background: var(--muted);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .screen-slide {
+    animation: screen-enter 180ms ease-out both;
+  }
+}
+@keyframes screen-enter {
+  from {
+    opacity: 0.6;
+    transform: translateY(5px);
+  }
+}
+@media (max-width: 768px) {
+  .meet-main:has(> .stage) {
+    gap: 8px;
+  }
+  .meet-main .stage {
+    min-height: 220px;
+  }
+}
+/* Meeting room: header line, tiles with the state on top, a control bar along the bottom. */
+.meet-dot {
+  width: 10px;
+  height: 10px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.meet-dot.mstate-running {
+  background: var(--error);
+}
+.stage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+/* ---- Meeting room, call layout: header with pills, tiles centred on the stage, round-button toolbar. ---- */
+.meet-head {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.meet-title {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.meet-title h1 {
+  margin: 0;
+  font-size: 17px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.meet-title .meta {
+  font-size: 13px;
+  color: var(--muted);
+}
+.meet-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.meet-pill .meta {
+  color: inherit;
+  font-size: inherit;
+}
+.meet-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.meet-pill.live .meet-live-dot {
+  background: var(--error);
+}
+.meet-note {
+  margin: 0;
+  padding: 10px 20px 0;
+  background: var(--surface-2);
+}
+.meet-chat .composer select {
+  height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  font: inherit;
+  font-size: 14px;
+}
+.meet-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.meet-main {
+  flex: 1;
+  min-width: 0;
+}
+.meet-chat {
+  flex: none;
+  width: 360px;
+  background: var(--surface);
+}
+/* Tiles: the agent's photo behind a dark-teal scrim, face in the middle, name chip at the bottom. */
+.gallery {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-content: center;
+  gap: 16px;
+}
+.gallery.n1 .tile {
+  flex-basis: 620px;
+}
+.gallery.n2 .tile {
+  flex-basis: 460px;
+}
+.tile-bar {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  display: flex;
+  align-items: center;
+}
+.tile-bar .name {
+  padding: 3px 10px;
+  border-radius: 6px;
+  background: rgb(0 0 0 / 0.35);
+  font-size: 15px;
+  font-weight: 600;
+}
+.tile-bar .badge {
+  background: var(--brand);
+  color: var(--side);
+}
+.tile-state {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.18);
+  color: var(--ui-white);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.tile-state.st-speaking {
+  background: var(--ok);
+}
+.tile-state.st-working {
+  background: var(--working);
+}
+.tile:hover .tile-btns,
+.tile:focus-within .tile-btns {
+  opacity: 1;
+}
+@media (hover: none) {
+  .tile-btns {
+    opacity: 1;
+  }
+}
+.tbtn {
+  place-items: center;
+  cursor: pointer;
+}
+.tbtn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+/* A shared screen leaves room for a scrolling camera strip. */
+.gallery.small {
+  flex: none;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+.gallery.small .tile {
+  flex: 0 0 200px;
+  min-width: 0;
+  aspect-ratio: 16 / 10;
+  padding: 10px 10px 40px;
+}
+.gallery.small .avs {
+  --av: 48px;
+}
+.gallery.small .tile-bar .name {
+  font-size: 13px;
+}
+/* Animated faces: one template, a different motion per state. */
+.avs {
+  --av: 96px;
+  position: relative;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: var(--av);
+  height: var(--av);
+}
+.avs .av {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: var(--ui-white);
+  box-shadow:
+    0 0 0 3px rgb(255 255 255 / 0.85),
+    0 6px 18px rgb(0 0 0 / 0.25);
+}
+.avs::before {
+  content: '';
+  position: absolute;
+  inset: -7px;
+  border: 3px solid var(--ok);
+  border-radius: 50%;
+  opacity: 0;
+}
+.mood-speaking .avs::before,
+.avs.mood-speaking::before {
+  opacity: 0.8;
+}
+.avs.mood-working .av {
+  box-shadow:
+    0 0 0 3px var(--working),
+    0 6px 18px rgb(0 0 0 / 0.25);
+}
+.avs.mood-offline .av {
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+.av-typing {
+  position: absolute;
+  top: -2px;
+  right: -14px;
+  display: flex;
+  gap: 3px;
+  padding: 6px 8px;
+  border-radius: 12px 12px 12px 3px;
+  background: var(--ui-surface);
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.2);
+}
+.av-typing i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--working);
+}
+.av-bars {
+  position: absolute;
+  bottom: -8px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 22px;
+  padding: 4px 8px;
+  border-radius: 11px;
+  background: var(--ok);
+}
+.av-bars i {
+  width: 3px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--ui-white);
+}
+.av-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--brand);
+  color: var(--side);
+  font-weight: 700;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.25);
+}
+.gallery.small .av-typing {
+  right: -10px;
+  padding: 4px 5px;
+}
+.gallery.small .av-typing i {
+  width: 4px;
+  height: 4px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .avs.mood-idle .av {
+    animation: av-breathe 4s ease-in-out infinite;
+  }
+  .avs.mood-working .av {
+    animation: av-bob 1.3s ease-in-out infinite;
+  }
+  .av-typing i {
+    animation: av-dot 1.1s ease-in-out infinite;
+  }
+  .av-typing i:nth-child(2) {
+    animation-delay: 0.15s;
+  }
+  .av-typing i:nth-child(3) {
+    animation-delay: 0.3s;
+  }
+  .avs.mood-speaking .av {
+    animation: av-talk 0.6s ease-in-out infinite;
+  }
+  .avs.mood-speaking::before {
+    animation: av-ring 1.4s ease-out infinite;
+  }
+  .av-bars i {
+    animation: av-bar 0.7s ease-in-out infinite;
+  }
+  .av-bars i:nth-child(2) {
+    animation-duration: 0.5s;
+  }
+  .av-bars i:nth-child(3) {
+    animation-duration: 0.8s;
+  }
+  .av-bars i:nth-child(4) {
+    animation-duration: 0.6s;
+  }
+  .avs.mood-needs .av {
+    animation: av-nudge 2.4s ease-in-out infinite;
+  }
+  .av-badge {
+    animation: av-pop 1.2s ease-in-out infinite;
+  }
+  .meet-pill.live .meet-live-dot {
+    animation: av-pop 1.6s ease-in-out infinite;
+  }
+}
+@keyframes av-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.035);
+  }
+}
+@keyframes av-bob {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0);
+  }
+  25% {
+    transform: translateY(-4px) rotate(-2deg);
+  }
+  75% {
+    transform: translateY(-1px) rotate(2deg);
+  }
+}
+@keyframes av-dot {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.4;
+  }
+  30% {
+    transform: translateY(-3px);
+    opacity: 1;
+  }
+}
+@keyframes av-talk {
+  0%,
+  100% {
+    transform: scale(1) translateY(0);
+  }
+  50% {
+    transform: scale(1.04) translateY(-2px);
+  }
+}
+@keyframes av-ring {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(1.25);
+    opacity: 0;
+  }
+}
+@keyframes av-bar {
+  0%,
+  100% {
+    height: 4px;
+  }
+  50% {
+    height: 14px;
+  }
+}
+@keyframes av-nudge {
+  0%,
+  80%,
+  100% {
+    transform: rotate(0);
+  }
+  85% {
+    transform: rotate(-6deg);
+  }
+  90% {
+    transform: rotate(6deg);
+  }
+  95% {
+    transform: rotate(-3deg);
+  }
+}
+@keyframes av-pop {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.15);
+  }
+}
+/* Toolbar: round icon buttons with a label, the meeting controls centred, stop and end on the right. */
+.meet-bar {
+  display: grid;
+  align-items: center;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+.meet-bar-mid {
+  grid-column: 2;
+  display: flex;
+  gap: 6px;
+}
+.meet-bar-end {
+  grid-column: 3;
+  justify-self: end;
+  display: flex;
+  gap: 6px;
+}
+.mbtn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+.mbtn::-webkit-details-marker {
+  display: none;
+}
+.mbtn-ic {
+  display: grid;
+  place-items: center;
+}
+.mbtn:hover .mbtn-ic {
+  background: var(--border);
+}
+.mbtn:focus-visible {
+  outline: none;
+}
+.mbtn:focus-visible .mbtn-ic {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.mbtn.warn {
+  color: var(--error);
+}
+.mbtn.warn .mbtn-ic {
+  border-color: var(--error);
+  background: var(--surface);
+}
+.mpop {
+  position: relative;
+}
+.mpop-menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  z-index: 20;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 220px;
+  max-height: min(65dvh, 420px);
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.15);
+  font-size: 13px;
+  font-weight: 600;
+}
+.mpop-menu select {
+  height: 34px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  font: inherit;
+  font-weight: 400;
+}
+.pg-preview .avs {
+  --av: 110px;
+}
+@media (max-width: 768px) {
+  .meet-main {
+    padding: 12px;
+  }
+  .gallery.n1:not(.small) .tile {
+    flex-basis: 100%;
+    aspect-ratio: 4 / 3;
+  }
+  .gallery:not(.small) .avs {
+    --av: 72px;
+  }
+  .meet-bar {
+    grid-template-columns: 1fr;
+    padding: 6px 8px;
+  }
+  .meet-bar-mid,
+  .meet-bar-end {
+    grid-column: auto;
+    justify-self: center;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  .mbtn {
+    min-width: 56px;
+    font-size: 11px;
+  }
+}
+.meet-main {
+  container-type: inline-size;
+}
+.meet-agents {
+  flex: 0 0 170px;
+  min-width: 0;
+  overflow: auto;
+  padding: 12px;
+  border-inline-end: 1px solid var(--border);
+  background: var(--surface);
+}
+.meet-agents h2 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+.meet-agents ol {
+  list-style: none;
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+}
+.meet-agents button {
+  display: grid;
+  min-width: 0;
+  width: 100%;
+  justify-items: start;
+  justify-content: start;
+  height: auto;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.meet-agents button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--surface-2);
+}
+.gallery .tile {
+  transform-origin: top left;
+}
+.tile.spotlight {
+  border-color: var(--ok);
+}
+.tile-character {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 55%;
+}
+.tile-camera-frame {
+  object-fit: cover;
+  object-position: center;
+  background: var(--chrome);
+}

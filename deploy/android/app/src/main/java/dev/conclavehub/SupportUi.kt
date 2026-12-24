@@ -40,7 +40,7 @@ internal fun SupportScreen(api: Api, nav: Nav, focused: Boolean) {
                     SupportTicket(api, nav, open, terminalHeight, data::reload, focused)
                 } else WorkBox {
                     WorkField("What do you need?", request, lines = 3,
-                        hint = "e.g. The End button in a meeting does nothing on my tablet") { request = it.take(8000) }
+                        hint = "e.g. The Close button in a Live Room does nothing on my tablet") { request = it.take(8000) }
                     WithWorkActions(nav) { state, run ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically) {

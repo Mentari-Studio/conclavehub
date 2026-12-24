@@ -1,7 +1,7 @@
 /**
  * @fileoverview Paints the chosen theme before the page shows (a classic script in <head>, so there is no
  * flash of the light theme). The choice lives in Settings → Appearance (`conclavehub-appearance`.theme):
- * 'light', 'dark' or 'system'. pages.js applies a change made there; this file follows the system setting.
+ * 'light', 'dark' or 'system'. appearance.js applies a change made there; this file follows the system setting.
  */
 (function () {
   const dark = matchMedia('(prefers-color-scheme: dark)');

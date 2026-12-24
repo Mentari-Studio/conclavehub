@@ -1,0 +1,555 @@
+/* Message actions, emoji picker, edit history, forward and composer. */
+
+/* C1: message list extras (Mattermost parity). */
+
+.msgs-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.jump-new {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 16px;
+  background: var(--accent);
+  color: var(--ui-accent-ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.2);
+  cursor: pointer;
+}
+
+.msg.mentioned {
+  background: var(--ui-mentioned-bg);
+  box-shadow: inset 3px 0 0 var(--brand);
+}
+
+.code-block {
+  margin: 4px 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.code-block .code-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 2px 10px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.code-block pre {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.code-block .tok-kw {
+  color: var(--ui-code-kw);
+}
+
+.code-block .tok-str {
+  color: var(--ui-code-str);
+}
+
+.code-block .tok-num {
+  color: var(--ui-code-num);
+}
+
+.code-block .tok-com {
+  color: var(--ui-code-com);
+  font-style: italic;
+}
+
+.code-block .tok-add {
+  color: var(--ui-ok-text);
+  background: var(--ui-ok-bg);
+  border-radius: 2px;
+}
+
+.code-block .tok-del {
+  color: var(--ui-error-text);
+  background: var(--ui-error-bg);
+  border-radius: 2px;
+}
+
+.code-block .tok-hunk {
+  color: var(--ui-info-text);
+  background: var(--ui-info-bg);
+  border-radius: 2px;
+}
+
+.msg-text.clamped {
+  max-height: 24em;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(var(--ui-black) 75%, transparent);
+  mask-image: linear-gradient(var(--ui-black) 75%, transparent);
+}
+
+.msg-text.msg-preview {
+  max-height: 7lh;
+  overflow: hidden;
+}
+
+.show-more {
+  margin-top: 2px;
+}
+
+.msg-text.jumbo {
+  font-size: 32px;
+  line-height: 1.2;
+}
+
+.msg.system.fold {
+  display: block;
+  padding: 0 0 0 72px;
+}
+
+/* C8: header buttons, help, shortcuts, banner, status. */
+
+button.g-icon {
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+.g-at {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.announce .icon-btn {
+  color: var(--ui-white);
+}
+
+.me-menu .meta {
+  margin-left: auto;
+  padding-left: 8px;
+}
+
+/* C2/C3: message actions, emoji picker, edit history, profile, forward. */
+
+.quick-emoji {
+  font-size: 15px;
+}
+
+.emoji-pop {
+  width: 320px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.emoji-pop input {
+  width: 100%;
+}
+
+.emoji-scroll {
+  position: relative; /* the category headings' offsetTop is measured from here */
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.emoji-tabs {
+  display: flex;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border);
+}
+
+.emoji-tab {
+  flex: 1;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  font-size: 16px;
+  line-height: 1;
+  padding: 4px 0 6px;
+  cursor: pointer;
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+
+.emoji-tab:hover,
+.emoji-tab.on {
+  filter: none;
+  opacity: 1;
+}
+
+.emoji-tab.on {
+  border-bottom-color: var(--accent);
+}
+
+.emoji-search {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.emoji-search input {
+  flex: 1;
+  min-width: 0;
+}
+
+.emoji-tone {
+  border: 1px solid var(--border);
+  background: none;
+  border-radius: 4px;
+  font-size: 18px;
+  line-height: 1;
+  padding: 4px 6px;
+  cursor: pointer;
+}
+
+.emoji-tones {
+  display: flex;
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+.emoji-tones .emoji-cell {
+  padding: 4px 6px;
+}
+
+.emoji-cell.on {
+  background: var(--ui-accent-soft);
+}
+
+.emoji-cat {
+  margin: 6px 2px 2px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(9, 1fr);
+}
+
+.emoji-cell {
+  border: 0;
+  background: none;
+  font-size: 20px;
+  line-height: 1;
+  padding: 4px 0;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.emoji-cell:hover,
+.emoji-cell:focus-visible {
+  background: var(--surface-3);
+}
+
+.edited-wrap,
+.who-wrap {
+  position: relative;
+  display: inline-block;
+}
+
+.edit-history {
+  left: 0;
+  right: auto;
+  width: min(420px, 80vw);
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 8px 12px;
+}
+
+.edit-history ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.edit-history li + li {
+  border-top: 1px solid var(--border);
+  margin-top: 6px;
+  padding-top: 6px;
+}
+
+.edit-history .pre {
+  margin: 2px 0 0;
+  white-space: pre-wrap;
+}
+
+.profile-pop {
+  left: 0;
+  right: auto;
+  min-width: 200px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-weight: 400;
+}
+
+.msg.deleted .deleted-text {
+  margin: 0;
+  font-style: italic;
+}
+
+.fw-preview {
+  margin: 4px 0;
+  padding: 4px 10px;
+  border-left: 3px solid var(--border-strong);
+  color: var(--text-2);
+  max-height: 120px;
+  overflow: hidden;
+}
+
+/* C3: composer and priority. */
+
+button.composer-hint {
+  border: 0;
+  background: none;
+  padding: 0 4px;
+  cursor: pointer;
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 11.5px;
+}
+
+button.composer-hint:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+.pop-anchor {
+  position: relative;
+  display: inline-flex;
+}
+
+.composer .emoji-pop,
+.composer .prio-pop {
+  inset-inline-start: 0;
+  inset-inline-end: auto;
+}
+
+@media (max-width: 768px) {
+  .composer-bar .send-later {
+    width: 26px;
+  }
+  .composer-bar .pop-anchor {
+    position: static;
+  }
+  .composer-bar .later-pop {
+    inset-inline-start: auto;
+    inset-inline-end: 0;
+  }
+  .composer-bar .send-group {
+    margin-inline-start: auto;
+    flex: none;
+  }
+}
+
+.ac-icon {
+  display: inline-flex;
+  width: 20px;
+  justify-content: center;
+}
+
+.chars-left {
+  font-size: 12px;
+  color: var(--muted);
+  margin-right: 6px;
+}
+
+.chars-left.low {
+  color: var(--error);
+  font-weight: 700;
+}
+
+.later-pop {
+  min-width: 280px;
+  padding: 8px;
+  gap: 2px;
+  border-radius: var(--ui-radius-md, 10px);
+}
+
+.later-pop button[role='menuitem'] {
+  padding: 8px 12px;
+  border-radius: 6px;
+  justify-content: space-between;
+}
+
+.later-pop .meta {
+  margin-left: auto;
+  font-size: 12px;
+}
+
+.later-custom {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 10px 12px 6px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.later-custom input[type='datetime-local'] {
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.later-pop > button:last-child {
+  margin-top: 6px;
+  justify-content: center;
+  font-weight: 600;
+  background: var(--accent);
+  color: var(--ui-white);
+}
+
+.later-pop > button:last-child:hover:not(:disabled) {
+  opacity: 0.92;
+  background: var(--accent);
+  color: var(--ui-white);
+}
+
+.later-pop > button:last-child:disabled {
+  opacity: 0.5;
+  background: var(--ui-hover);
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+.prio-pop {
+  min-width: 256px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-radius: var(--ui-radius-md, 10px);
+}
+
+.prio-pop fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.prio-pop legend {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+.prio-pop fieldset label,
+.prio-ack {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.prio-pop fieldset label:hover,
+.prio-ack:hover {
+  background: var(--ui-hover);
+}
+
+.prio-ack {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+  margin-top: 2px;
+}
+
+.prio-pop .btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.prio-chip {
+  margin: 0 0 6px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+}
+
+.prio {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  vertical-align: middle;
+}
+
+.prio.important {
+  background: var(--ui-info);
+  color: var(--ui-white);
+}
+
+.prio.urgent {
+  background: var(--error);
+  color: var(--ui-white);
+}
+
+.composer-preview {
+  min-height: 60px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 10px 14px;
+  margin: 4px 0 8px;
+  border-radius: 8px;
+  background: var(--ui-surface-2);
+  border: 1px solid var(--border);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.composer-note {
+  margin: 4px 0 0;
+}
+
+.ack-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 4px;
+}
+
+.ack-bar .btn.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+a.chan-link {
+  color: var(--accent);
+}

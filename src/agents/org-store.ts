@@ -44,7 +44,6 @@ export const OrgSchema = z
   .strict();
 
 export type Org = z.infer<typeof OrgSchema>;
-export type OrgNode = z.infer<typeof OrgNodeSchema>;
 
 /** Throws on a cycle in `reportsTo` or a node reporting to itself. */
 export function assertNoCycle(org: Org): void {

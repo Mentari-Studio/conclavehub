@@ -561,8 +561,8 @@ if [[ "$conclavehub_password" == 'changeme' ]]; then
 fi
 if [[ -z "$conclavehub_password" ]]; then
   printf 'Warning: CONCLAVEHUB_PASSWORD is empty, so anyone who can reach port %s can use ConclaveHub,\n' "${conclavehub_port:-?}" >&2
-  printf 'which controls Docker on this machine. Set one in %s unless something in front of it\n' "$env_file" >&2
-  printf 'already asks for a login.\n' >&2
+  printf 'which controls Docker on this machine. It will not start like this: set one in %s, or,\n' "$env_file" >&2
+  printf 'if something in front of it already asks for a login, add CONCLAVEHUB_ALLOW_UNAUTHENTICATED_NETWORK=1 there.\n' >&2
 fi
 unset conclavehub_password
 

@@ -901,7 +901,7 @@ That is true of no other non-claude mode, and it is worth knowing why: the DeepS
 Harness TUI reports `idle`/`working`/`blocked` to ConclaveHub over the supervisor contract it
 implements, so dsh is the one external CLI with definitive `stop`/`blocked` signals
 instead of guessed-from-silence ones — and it writes a structured transcript, which is
-what `last-response` reads for it. `shell`, `opencode`, `gemini`, `antigravity`, `pi`,
+what `last-response` reads for it. `shell`, `opencode`, `antigravity`, `pi`,
 `grok`, `omp`, `copilot` and `jcode` have neither (one exception: a local `omp` session reports
 `blocked` for its tool approval dialogs, and still no `stop`), and `codex` has a transcript and a screen-read `blocked` but
 no `stop`, so all of them still need markers ([§5.5](reference/verbs.md#55-markers-for-hook-less-workers)).

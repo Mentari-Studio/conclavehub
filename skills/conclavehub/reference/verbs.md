@@ -383,7 +383,7 @@ recovered by submitting it with `{"input":"\r"}`.
 only when the workspace actually has them, see [§5.1](#51-where-to-spawn)) **and for
 `deepseek`** — the one external CLI that reports its own lifecycle, so its `stop` is a
 real end-of-turn signal rather than a guess. On
-`shell`/`opencode`/`codex`/`gemini`/`antigravity`/`pi`/`grok`/`omp`/`copilot`/`jcode`, requesting them explicitly is a
+`shell`/`opencode`/`codex`/`antigravity`/`pi`/`grok`/`omp`/`copilot`/`jcode`, requesting them explicitly is a
 400 (except `blocked` on `codex`, which ConclaveHub reads off its screen when an approval,
 question or trust dialog is up; a wait for it answers at once if one already is; and
 `blocked` on a local `omp` session, next paragraph), and
@@ -442,7 +442,7 @@ from the transcript file, which is flushed slightly *after* the `stop` hook fire
 single read taken the instant send-and-wait returns comes back `""` even though the
 turn finished (verified live: empty on the first call, full text seconds later). `text`
 is also `""` before the worker's first completed turn, and always `""` for modes with
-no transcript (`shell`, `opencode`, `gemini`, `antigravity`, `pi`, `grok`, `omp`, `copilot`, `jcode`; the first four
+no transcript (`shell`, `opencode`, `antigravity`, `pi`, `grok`, `omp`, `copilot`, `jcode`; the first four
 verified live, pi from the same source path), which is
 why the loop above is bounded rather than open-ended. A dsh worker lags too, for its own
 reason: the harness finalizes the assistant message just after it reports `idle`. Fall back to the terminal buffer
@@ -531,7 +531,7 @@ turn), and both better than diffing terminal samples:
 ```
 
 ⚠️ `active-tools` is parsed out of Claude's own output format, so it is **empty for
-`opencode`/`codex`/`gemini`/`antigravity`/`pi`/`grok`/`deepseek`/`omp`/`copilot`/`jcode`** (those parsers are skipped wholesale) and
+`opencode`/`codex`/`antigravity`/`pi`/`grok`/`deepseek`/`omp`/`copilot`/`jcode`** (those parsers are skipped wholesale) and
 in practice empty for `shell`. Source-verified, not measured live.
 
 Only if neither helps: sample `terminal?tail=` twice a few seconds apart. A changing
@@ -552,7 +552,7 @@ SEQ=$((SEQ+1))
 ```
 
 Source-verified that the byte arrives: the input path strips only `\r` and `\n` and
-then `trimEnd()`s (`src/tmux-manager.ts:2975`), and `0x1b` is neither, so it survives
+then `trimEnd()`s (`src/tmux-manager.ts`), and `0x1b` is neither, so it survives
 into `send-keys -l`. ConclaveHub's own approvals code denies a dialog by sending exactly
 this (`src/web/routes/approval-routes.ts:43`). ESC is then claude's own interrupt key;
 that half is the CLI's behavior, not something this API guarantees.

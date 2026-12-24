@@ -40,7 +40,7 @@ describe('workspace logo', () => {
     const dom = new JSDOM('<div id="logos"></div>');
     vi.stubGlobal('document', dom.window.document);
     try {
-      const { LogoPicker, workspaceIcons } = await import('../src/web/public/conclavehub/workspace-logo.js');
+      const { LogoPicker, workspaceIcons } = await import('../src/web/public/conclavehub/workspace/workspace-logo.js');
       const { html, render } = await import('../src/web/public/conclavehub/vendor/htm-preact-standalone-3.1.1.js');
       const native = readFileSync(
         new URL('../deploy/android/app/src/main/java/dev/conclavehub/WorkspaceLogo.kt', import.meta.url),

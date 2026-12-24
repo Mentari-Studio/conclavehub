@@ -231,7 +231,6 @@ ENV PATH=$PATH:/home/${CONCLAVEHUB_RUNTIME_USER}/.local/bin
 # runtime-writable prefix as the CLIs, so a session can update it in place.
 RUN npm install --global \
       @anthropic-ai/claude-code@2.1.258 \
-      @google/gemini-cli@0.58.0 \
       @openai/codex@0.152.1 \
       opencode-ai@1.18.26 \
       pnpm@12.6.0 \

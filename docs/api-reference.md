@@ -182,68 +182,28 @@ See [Cron Jobs](wiki/Cron-Jobs.md) for the UI, scheduling, and prompt-file rules
 See the [complete cron guide](cron-guide.md) for the `cron:runCreated` and
 `cron:runUpdated` SSE events.
 
-## Meeting reactions
+## Live Room activity
 
-`POST /api/meetings/:mid/react` accepts `{ emoji }`. Choose from 👍, 👏, ❤️, 😂, 🎉, or 👀.
-The route is for human users and requires admin access in multi-user mode. It returns
-`{ success: true, data: { emoji } }` and emits `agent:meetingReaction` with `{ mid, emoji }`.
-Reactions are transient. A second reaction from the same IP within one second returns
-`429 RATE_LIMITED`. A reaction to an ended meeting returns `409 CONFLICT`.
-
-## Meeting activity
+A Live Room shows the work of one thread, or of a whole channel. It has no record of its own: `:mid` is the room id
+the clients build from workspace, channel and thread (`liveRoomId` in `src/web/live-room.ts`). The path keeps the
+word `meetings` so that apps already installed still work.
 
 `POST /api/meetings/:mid/activity` accepts `{ clientId, open }`. Use a UUID for
 `clientId` and pass that same ID to `GET /api/events?clientId=<uuid>`. The route is for human
-users and requires admin access in multi-user mode, like the meeting controls.
+users. In multi-user mode a member can watch only rooms in channels they can see.
 
 With `open: true`, the route opens or renews a 45-second room lease and returns
 `{ success: true, data: { mid, agents, tasks } }`. It returns `data: null` when there is no eligible
-connected stream or the meeting has ended. Send `open: false` to release it and receive `data: null`.
+connected stream. Send `open: false` to release it and receive `data: null`.
 The server drops disconnected leases and stops local reads when the last lease closes or expires.
 
 The `agent:meetingActivity` SSE event uses the same payload. Its `agents` map contains only changed
 entries, using `null` to remove an entry. Each agent carries a bounded list of timestamped `say`, `tool`,
 `result` and `usage` events plus the latest call, usage and status summaries when available. Call summaries
 may include bounded, redacted previews for terminal commands and their output, edits, and structured plans.
-`tasks` is the current list of recent or open workspace delegations involving a meeting participant and
-includes redacted task titles.
+`tasks` is the current list of the room's recent or open delegations and includes redacted task titles.
 Only that room's leased streams receive the event. Remote and Docker sessions use their existing
 state with no transcript activity.
-
-## Meeting cameras
-
-`GET /ws/meetings/:mid/cameras` upgrades a meeting-scoped WebSocket. Sign in with the
-ConclaveHub session cookie or send `Authorization: Bearer <device token>`. The server
-checks Host and Origin, requires a human administrator in multi-user mode, and
-looks up the meeting and its workspace. Handshake failures use the ApiResponse
-error envelope. A full server returns `429 RATE_LIMITED` with `Retry-After: 1`.
-
-- Send `{"type":"visible","agentIds":["mira"],"fps":12}` with the complete visible set.
-  Send an empty array to release the tiles. FPS defaults to 12 and accepts integers
-  from 1 to 12. The route also accepts `agents` in place of `agentIds`. Agents without
-  a character camera use their existing avatars.
-- For ended meetings, send
-  `{"type":"replay","positionMs":1200,"playing":true,"speed":1,"revision":3}`.
-  Position is measured from the start of the web replay timeline. Speed accepts the
-  web controls' integer values from 1 to 8. Start revisions at 1 and increment for
-  each replay control. Seek before requesting former participants from the
-  transcript who still belong to the workspace.
-- Each binary message is a one-byte UTF-8 agent ID length, the ID bytes, a four-byte
-  big-endian revision (zero for live video), then a JPEG. Frames are 360×270 at
-  quality 0.3 and a maximum of 32 KiB per JPEG. The server drops frames for slow
-  clients. Meeting actions and state remain on HTTP and SSE.
-- Limits are four sockets, six visible IDs per socket, twelve active canvases
-  across meetings, 8 KiB per control message, and ten control messages per second
-  per socket. Error messages are `{"type":"error","errorCode":"…","message":"…"}`
-  with an optional `agentId`. Policy violations close with 1008, oversized input
-  with 1009, and renderer loss with 1011. Oversized messages can be rejected by
-  the WebSocket transport before a JSON error is sent. The server uses ping/pong
-  to clean up dropped connections.
-- `GET /api/meetings/:mid/camera-render` serves the internal render document as
-  uncached HTML under the same sign-in, human, admin and workspace checks.
-  The server needs Playwright and its Chromium browser installed to stream frames.
-  Chromium starts on the first authorized connection and closes after 60 seconds
-  without viewers. A failed launch can be retried after 60 seconds.
 
 ## Workspace logos
 
@@ -290,13 +250,15 @@ layout. The metadata's `hash` is stable for the same recipe. The `assets` map
 provides each image's SHA-256 hash for its download URL. Only current assets
 are served. Characters are included in agent backups.
 
-`GET /ws/agents/:id/character/preview` uses the meeting camera transport, credentials,
-Host and Origin checks, and shared socket and canvas limits. It requires a human
+`GET /ws/agents/:id/character/preview` upgrades a WebSocket that streams pictures of a character while it is
+edited. Sign in with the ConclaveHub session cookie or send `Authorization: Bearer <device token>`. The server checks
+Host and Origin and needs Playwright with its Chromium browser installed. It requires a human
 with access to the agent. Send `{"type":"recipe","revision":7,"recipe":{…},"fps":12}`
 with the same preset keys and values as PUT, including distinct desk items.
 Revisions are unsigned 32-bit integers starting at 1. Increase the revision on each
 edit and resend the current recipe on reconnect. The server debounces edits and
-sends the newest revision in the usual binary frame header with the agent ID.
+sends the newest revision. Each binary message is a one-byte UTF-8 agent ID length, the ID bytes, a four-byte
+big-endian revision, then a JPEG.
 The 270×270 preview is centered in the 360×270 JPEG. Preview errors can carry
 the recipe `revision` alongside `agentId`. Keep the preview connection open
 while saving.

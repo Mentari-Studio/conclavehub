@@ -1,0 +1,391 @@
+/* 2D and 3D avatar editor. */
+
+.avatar-studio-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+  padding: var(--ui-space-3);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-surface-2);
+}
+.avatar-studio-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+  gap: var(--ui-space-2);
+}
+.avatar-studio-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  border: 1.5px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface);
+  color: var(--ui-text-2);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background 120ms ease;
+}
+.avatar-studio-tile:hover {
+  border-color: var(--ui-border-hover);
+  background: var(--ui-surface-2);
+}
+.avatar-studio-tile.on {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  font-weight: 600;
+}
+.avatar-studio-tile img {
+  width: 52px;
+  height: 52px;
+  border-radius: var(--ui-radius-md);
+  object-fit: cover;
+  background: var(--ui-avatar-bg);
+}
+.avatar-studio-tile.bg-tile img {
+  width: 100%;
+  height: 46px;
+}
+.avatar-studio-steps {
+  display: grid;
+  gap: var(--ui-space-4);
+  min-width: 0;
+}
+.avatar-studio-steps h3 {
+  margin: 0 0 var(--ui-space-2);
+  font-size: 14px;
+}
+.avatar-studio-steps .pg-row-between {
+  margin-bottom: var(--ui-space-2);
+}
+.avatar-studio-steps .pg-row-between h3 {
+  margin: 0;
+}
+.avatar-kind {
+  width: fit-content;
+}
+@media (max-width: 640px) {
+  .avatar-kind {
+    width: 100%;
+  }
+}
+/* 3D avatar preview: a still picture; moving is one press away. */
+.pg-character .pg-detail-side > .pg-character-live {
+  width: 100%;
+  max-width: 220px;
+  margin-top: 8px;
+}
+.pg-character .pg-detail-side > h2 {
+  margin-bottom: 8px;
+}
+.pg-character .pg-actions.pg-character-actions {
+  max-width: 220px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.pg-character-actions > .btn {
+  width: 100%;
+  margin: 0;
+}
+.pg-character-actions > .btn.primary,
+.pg-character-actions > .btn.primary ~ .btn {
+  grid-column: 1 / -1;
+}
+fieldset.bare > .hint {
+  margin: 0;
+}
+.pick img {
+  border-radius: 4px;
+  background: var(--ui-avatar-bg);
+}
+/* One column: the AI Engines row first, then the tab's content, full width. */
+.pg-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.pg-detail:not(.pg-character) > .pg-detail-side {
+  order: -1;
+}
+/* The character editor keeps its parts beside the preview. */
+.pg-detail.pg-character {
+  grid-template-columns: minmax(0, 1fr) 260px;
+}
+@media (max-width: 768px) {
+  .pg-detail.pg-character {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.pg-detail .pg-tab-body {
+  min-width: 0;
+}
+.pg-detail-side .pg-box:first-child {
+  margin-top: 0;
+}
+.pg-detail-side h2 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+.pg-empty .btn {
+  margin-top: 6px;
+}
+/* Side columns read at the size of the rest of the page's secondary text. */
+.pg-detail-side {
+  font-size: 14px;
+}
+.av-thumb img {
+  width: 56px;
+  height: 56px;
+  object-fit: cover;
+  display: block;
+}
+/* Game-style 3D Avatar Creator (static-first preview, categories, visual item tiles) */
+.av-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.av-tab {
+  padding: 6px 12px;
+  border-radius: var(--ui-radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.av-subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 6px;
+}
+.av-subtab {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.av-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 8px;
+}
+.av-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 5px 6px;
+  border-radius: var(--ui-radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  text-align: center;
+  transition:
+    border-color 0.12s ease,
+    background-color 0.12s ease;
+}
+.av-thumb {
+  width: 56px;
+  height: 56px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  flex: none;
+}
+.av-thumb svg {
+  width: 52px;
+  height: 52px;
+  display: block;
+}
+.av-swatch {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 2px solid var(--ui-surface);
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+.av-pal-bars {
+  display: flex;
+  width: 48px;
+  height: 36px;
+  border-radius: 5px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+}
+.av-pal-bars > span {
+  flex: 1;
+}
+.av-item-name {
+  line-height: 1.15;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pg-character-parts {
+  display: grid;
+  gap: 16px;
+}
+.pg-character-fields {
+  display: grid;
+  gap: 12px;
+}
+.pg-character-part {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.pg-character-label {
+  font-weight: 600;
+  font-size: 13px;
+}
+/* A meeting tile is small, so its preview is too: about the size it shows in a meeting. */
+.pg-character-preview {
+  display: block;
+  width: 100%;
+  max-width: 220px;
+  aspect-ratio: 1;
+  border-radius: 6px;
+  background: var(--surface-2);
+}
+@media (min-width: 769px) {
+  .pg-character .pg-detail-side {
+    grid-column: 2;
+    grid-row: 1;
+    /* The pickers are long; the preview stays in view while they scroll. */
+    position: sticky;
+    top: 16px;
+  }
+
+  /* Game-style 3D Avatar Creator (static-first preview, categories, visual item tiles) */
+  .av-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  .av-tab {
+    padding: 6px 12px;
+    border-radius: var(--ui-radius-sm);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--muted);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .av-subtabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-bottom: 6px;
+  }
+  .av-subtab {
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--muted);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .av-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+    gap: 8px;
+  }
+  .av-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    padding: 7px 5px 6px;
+    border-radius: var(--ui-radius-sm);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    font-size: 11px;
+    cursor: pointer;
+    text-align: center;
+    transition:
+      border-color 0.12s ease,
+      background-color 0.12s ease;
+  }
+  .av-thumb {
+    width: 56px;
+    height: 56px;
+    border-radius: 6px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    flex: none;
+  }
+  .av-thumb svg {
+    width: 52px;
+    height: 52px;
+    display: block;
+  }
+  .av-swatch {
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    border: 2px solid var(--ui-surface);
+    box-shadow: 0 0 0 1px var(--border-strong);
+  }
+  .av-pal-bars {
+    display: flex;
+    width: 48px;
+    height: 36px;
+    border-radius: 5px;
+    overflow: hidden;
+    border: 1px solid var(--border-strong);
+  }
+  .av-pal-bars > span {
+    flex: 1;
+  }
+  .av-item-name {
+    line-height: 1.15;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .pg-character-parts {
+    grid-column: 1;
+    grid-row: 1;
+  }
+}
+
+.av-glyph {
+  font-size: 24px;
+}

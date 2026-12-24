@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { getCli } from '../src/config/cli-registry/index.js';
-import { cliMcpRegistered } from '../src/agents/cli-mcp.js';
+import { brokenRegistration, cliLacksTools, cliMcpRegistered } from '../src/agents/cli-mcp.js';
 import { createRouteTestHarness } from './routes/_route-test-utils.js';
 import { registerAgentRoutes } from '../src/web/routes/agent-routes.js';
 
@@ -15,6 +15,7 @@ describe('conclavehub MCP registration for user-config-only CLIs', () => {
 
     const file = join(homedir(), getCli('antigravity')!.capabilities.mcpConfig!.path); // the test's temp HOME
     expect(await cliMcpRegistered('antigravity')).toBe(false);
+    expect([await cliLacksTools('antigravity'), await cliLacksTools('claude')]).toEqual([true, false]);
     await fs.mkdir(join(file, '..'), { recursive: true });
     await fs.writeFile(file, JSON.stringify({ mcpServers: { conclavehub: { command: 'x' } } }));
     expect(await cliMcpRegistered('antigravity')).toBe(true);
@@ -30,6 +31,15 @@ describe('conclavehub MCP registration for user-config-only CLIs', () => {
     r = await app.inject({ method: 'POST', url: '/api/agents/cli-mcp', payload: { cli: 'claude', on: true } });
     expect([r.statusCode, r.json().error]).toEqual([400, expect.stringMatching(/per launch/)]);
     await app.close();
+  });
+});
+
+describe('a registration that points nowhere', () => {
+  it('is ours, under the new or the old name, and its script is gone', () => {
+    const entry = (script: string) => ({ command: 'node', args: [script, 'mcp'] });
+    expect(brokenRegistration({ conclave: entry('/gone/dist/index.js') })).toBe('conclave');
+    expect(brokenRegistration({ conclavehub: entry('/gone/dist/index.js') })).toBe('conclavehub');
+    expect(brokenRegistration({ conclavehub: entry(process.argv[1]), other: entry('/gone/x.js') })).toBeUndefined();
   });
 });
 
@@ -104,7 +114,11 @@ describe('conclavehub tool approvals', () => {
     const { withAgentAllow } = await import('../src/agents/cli-mcp.js');
     const { ALL_CONCLAVEHUB_MCP_TOOL_NAMES } = await import('../src/mcp-server.js');
     const entry = getCli('antigravity')!.capabilities.agentMcpRegister!.allow!.entry;
-    const on = withAgentAllow({ colorScheme: 'dark', permissions: { allow: ['mcp(gh/x)'], deny: ['y'] } }, entry, true);
+    const on = withAgentAllow(
+      { colorScheme: 'dark', permissions: { allow: ['mcp(gh/x)', 'mcp(conclave/old_name)'], deny: ['y'] } },
+      entry,
+      true
+    );
     const allow = (on.permissions as { allow: string[] }).allow;
     expect(allow).toContain('mcp(gh/x)');
     expect(allow).toContain('mcp(conclavehub/report_result)');

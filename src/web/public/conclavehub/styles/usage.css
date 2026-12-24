@@ -1,0 +1,294 @@
+/* Usage. */
+
+/* Multi-window plan limit cards (5-hour, weekly, monthly, model buckets). */
+.limit-windows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+.limit-win-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-2);
+}
+.limit-win-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  font-size: 12.5px;
+}
+.limit-win-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--ui-text);
+}
+.skeleton-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 132px;
+  padding: var(--ui-space-4);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-surface);
+  box-sizing: border-box;
+}
+.skeleton-card.is-compact {
+  min-height: 68px;
+}
+.skeleton-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+}
+.skeleton-line,
+.skeleton-pill {
+  display: block;
+  border-radius: var(--ui-radius-pill);
+  background: linear-gradient(90deg, var(--ui-surface-2) 25%, var(--ui-surface-3) 50%, var(--ui-surface-2) 75%);
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.3s ease-in-out infinite;
+}
+.skeleton-line {
+  height: 12px;
+}
+.skeleton-line.w-40 {
+  width: 40%;
+}
+.skeleton-line.w-60 {
+  width: 60%;
+}
+.skeleton-line.w-90 {
+  width: 90%;
+}
+.skeleton-pill {
+  width: 64px;
+  height: 22px;
+  flex-shrink: 0;
+}
+@keyframes skeleton-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-line,
+  .skeleton-pill {
+    animation: none;
+  }
+}
+/* Usage statistics (UsagePage): cards, bar chart, sortable table. */
+.us-stats {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-4);
+}
+.us-stats h3 {
+  margin: 0 0 var(--ui-space-2);
+  font-size: 15px;
+}
+.us-stats .row-head h3 {
+  margin: 0;
+}
+.us-stats .row-head {
+  flex-wrap: wrap;
+  row-gap: var(--ui-space-2);
+}
+.us-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
+  gap: var(--ui-space-3);
+}
+.us-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  min-width: 0;
+}
+.us-kpi .pg-big {
+  overflow-wrap: anywhere;
+}
+.us-chart-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+}
+.us-readout {
+  min-height: 1.4em;
+  margin: 0;
+}
+.us-chart {
+  height: 180px;
+  border-bottom: 1px solid var(--ui-border);
+  border-radius: 4px;
+}
+.us-chart:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+.us-chart svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.us-chart rect {
+  fill: var(--ui-accent);
+  opacity: 0.55;
+}
+.us-chart rect.on {
+  opacity: 1;
+}
+.us-axis {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+}
+.us-stats .us-bar-row {
+  grid-template-columns: minmax(80px, 170px) minmax(0, 1fr) 56px;
+}
+.us-stats .us-bar-row .trunc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.us-stats .pg-cols > .pg-box {
+  min-width: 0;
+}
+.us-sort {
+  all: unset;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  white-space: nowrap;
+}
+.us-sort:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+.us-table td.trunc {
+  max-width: 220px;
+}
+.us-table td.num {
+  white-space: nowrap;
+}
+.pg-settings .st-pct input {
+  width: 76px;
+  height: 36px;
+  padding: 4px 10px;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  font: inherit;
+  text-align: right;
+}
+@media (max-width: 640px) {
+  .st-control input:is([type='text'], [type='email']),
+  .st-add input {
+    height: 44px;
+    font-size: 16px;
+  }
+  .st-control > input[type='text'] {
+    width: 100%;
+  }
+}
+/* The same for one row of cards or bars (Usage). */
+.pg-loading-row {
+  min-height: 140px;
+  margin: 0;
+}
+.pg-cards .pg-card {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+/* Usage: limit cards with the figure large, then tokens and reroutes side by side. */
+.pg-limit-top {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.pg-big {
+  font-size: 24px;
+  font-weight: 600;
+}
+.pg-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr));
+  gap: var(--sp-5);
+  /* Side by side, the two boxes end on one line: each section's last block takes the slack. */
+  align-items: stretch;
+}
+.pg-cols > .pg-sec > :last-child,
+.pg-cols > .pg-box {
+  flex: 1;
+}
+.pg-cols > .pg-sec > .pg-none:last-child {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+.pg-bars {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.pg-bar-row {
+  display: grid;
+  grid-template-columns: 90px minmax(0, 1fr) 80px;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+}
+.pg-bar-row .pg-meter.wide {
+  height: 14px;
+  margin: 0;
+}
+.pg-bar-row .meta {
+  text-align: right;
+}
+@media (max-width: 768px) {
+  .pg-detail,
+  .pg-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* Usage: a local model says up or down instead of a percentage. */
+.pg-state {
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.pg-state.up {
+  background: var(--ui-ok-bg);
+  color: var(--ok-text);
+}
+.pg-state.down {
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.pg-state {
+  white-space: nowrap;
+}
+/* Inside a tab, a box's parts sit on one rhythm (a select, then its facts, then its button). */
+.pg-tab-body > .pg-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}

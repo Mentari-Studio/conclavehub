@@ -393,7 +393,7 @@ export const HookAgentWorking = 'hook:agent_working' as const;
 export const HookTeammateIdle = 'hook:teammate_idle' as const;
 /** Claude Code hook: teammate task completed. */
 export const HookTaskCompleted = 'hook:task_completed' as const;
-/** UserPromptSubmit fired in a Claude pane (#367): the pane learned its live conversation id first-hand. */
+/** UserPromptSubmit fired in a Claude pane (#367): the pane learned its live conversation id first-hand. @knipignore Part of the documented event list. */
 export const HookPromptSubmitted = 'hook:prompt_submitted' as const;
 
 // ─── Approvals Inbox ─────────────────────────────────────────────────────────
@@ -512,14 +512,8 @@ export const ChatMessage = 'chat:message' as const;
 export const ChatRead = 'chat:read' as const;
 /** ConclaveHub: active typers in a channel or thread (`{ workspace, channel, thread?, typers }`). */
 export const ChatTyping = 'chat:typing' as const;
-/** ConclaveHub: a meeting changed (`{ meeting, change }`; created, turn, said, note, paused, closing, ended, ...). */
-export const ConclaveHubing = 'agent:meeting' as const;
-/** ConclaveHub: a transient reaction in a meeting (`{ mid, emoji }`). */
-export const MeetingReaction = 'agent:meetingReaction' as const;
-/** ConclaveHub: activity for a leased meeting, sent only to its viewers. */
-export const MeetingActivity = 'agent:meetingActivity' as const;
-/** ConclaveHub: multi-user human presence & live typing/talking state in a meeting (`{ mid, users }`). */
-export const MeetingPresence = 'agent:meetingPresence' as const;
+/** ConclaveHub: what the agents in a Live Room are doing (`{ mid, agents, tasks }`), sent only to its watchers. */
+export const LiveRoomActivity = 'agent:meetingActivity' as const;
 /** ConclaveHub: a newer Android OTA APK was published (`{ versionCode, versionName, sha256, sizeBytes, releaseNotes, uploadedAt }`). */
 export const AndroidUpdate = 'android:update' as const;
 
@@ -756,9 +750,6 @@ export const SseEvent = {
   ChatMessage,
   ChatRead,
   ChatTyping,
-  ConclaveHubing,
-  MeetingReaction,
-  MeetingActivity,
-  MeetingPresence,
+  LiveRoomActivity,
   AndroidUpdate,
 } as const;

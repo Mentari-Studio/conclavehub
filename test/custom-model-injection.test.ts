@@ -7,6 +7,7 @@
  * Port: N/A (no server needed)
  */
 
+import { withWorkingCli } from '../src/custom-model-hosts.js';
 import { describe, it, expect } from 'vitest';
 import { parse as parseToml } from 'smol-toml';
 import { getCli } from '../src/config/cli-registry/index.js';
@@ -111,6 +112,31 @@ describe('buildCustomModelInjection', () => {
     expect(parsed.provider.custom.options.baseURL).toBe('http://192.168.1.50:8080/v1');
     expect(parsed.provider.custom.options.apiKey).toBe('my-key');
     expect(parsed.provider.custom.models.qwen3).toEqual({});
+  });
+
+  it('opencode: Gemini goes through the Google connector', () => {
+    const baseUrl = 'https://generativelanguage.googleapis.com/v1beta/openai';
+    const result = buildCustomModelInjection(entryOrThrow('opencode'), { ...endpoint, baseUrl }, 'models/gemini-x');
+    if (result.kind !== 'env') throw new Error('unreachable');
+    expect(JSON.parse(result.envOverrides.OPENCODE_CONFIG_CONTENT).provider.custom).toMatchObject({
+      npm: '@ai-sdk/google',
+      options: { baseURL: 'https://generativelanguage.googleapis.com/v1beta', apiKey: 'my-key' },
+    });
+  });
+
+  it('free models and clouds without the Anthropic format run in OpenCode, whatever was chosen', () => {
+    const hosts = [
+      { id: 'nvidia', label: 'N', baseUrl: 'https://integrate.api.nvidia.com/v1' },
+      { id: 'free', label: 'F', baseUrl: 'https://openrouter.ai/api', freeModelsOnly: true },
+      { id: 'openrouter', label: 'O', baseUrl: 'https://openrouter.ai/api' },
+    ];
+    const cli = (choice: { cli: string; endpoint?: string }, installed = true) =>
+      withWorkingCli(choice, hosts, () => installed).cli;
+    expect(cli({ cli: 'claude', endpoint: 'nvidia' })).toBe('opencode');
+    expect(cli({ cli: 'codex', endpoint: 'free' })).toBe('opencode');
+    expect(cli({ cli: 'claude', endpoint: 'free' }, false)).toBe('claude');
+    expect(cli({ cli: 'claude', endpoint: 'openrouter' })).toBe('claude');
+    expect(cli({ cli: 'claude' })).toBe('claude');
   });
 
   it('opencode: threads a discovered context length into the model limit as the full window (issue #749)', () => {

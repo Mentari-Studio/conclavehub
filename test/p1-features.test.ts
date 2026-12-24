@@ -96,7 +96,7 @@ describe('Track 3: Gemini MCP export & expanded agent MCP toolset', () => {
     expect(exp?.value).toEqual({ engine: 'agentMcpConfigFile' });
   });
 
-  it('registers worktree_create, worktree_merge, channel_history, meeting_list, learn_skill, canvas_render, dream_view', async () => {
+  it('registers worktree_create, worktree_merge, channel_history, learn_skill, canvas_render, dream_view', async () => {
     const responses: Array<{ result?: { tools?: Array<{ name: string }> } }> = [];
     const srv = createMcpServer({
       config: resolveMcpConfig({ version: '1.0.0' }),
@@ -112,7 +112,6 @@ describe('Track 3: Gemini MCP export & expanded agent MCP toolset', () => {
       'worktree_create',
       'worktree_merge',
       'channel_history',
-      'meeting_list',
       'learn_skill',
       'canvas_render',
       'dream_view',

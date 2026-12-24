@@ -1,23 +1,20 @@
 #!/usr/bin/env node
 /**
- * Populate `src/web/public/vendor/` with the browser bundles the mobile tests need.
+ * Populate `src/web/public/vendor/` with the browser bundles the browser tests need.
  *
- * The mobile suite (test/mobile/**) drives a real browser against a WebServer
+ * The browser suite drives a real browser against a WebServer
  * started from TypeScript source, so fastify-static serves
  * `join(__dirname, 'public')` = `src/web/public`, NOT `dist/web/public`, where
  * `npm run build` puts the vendor bundles. Without them every `/vendor/xterm*`
  * request 404s, so `Terminal` is never defined, `initTerminal()` never runs, and
  * every test touching `app.terminal` dies with `Cannot read properties of null`.
  *
- * That stayed invisible because config/vitest.ci.config.ts excludes
- * `test/mobile/**`, so CI never ran the suite.
- *
  * ⚠️ scripts/postinstall.js:238-303 already writes these same 7 outputs (same
  * names, same alias tail), so a plain `npm install` leaves the suite working. What
  * this script adds is FRESHNESS and independence from install time: a checkout
  * installed with `--ignore-scripts`, or one borrowing another tree's
  * `node_modules`, never ran postinstall, and an edit to the zerolag package after
- * install leaves the bundle stale. It runs as `pretest:mobile` and `pretest:browser`.
+ * install leaves the bundle stale. It runs as `pretest:browser`.
  *
  * Mirrors the vendor steps in scripts/build.mjs, targeting the source tree. Same
  * inputs and output names, so the page markup needs no test-only branch. That

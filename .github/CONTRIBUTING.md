@@ -44,20 +44,19 @@ npm test                          # the gate — exactly what CI runs
 npm test -- test/<file>.test.ts   # one file
 ```
 
-`npm test` is the same suite CI runs, so a green run locally means a green run there. It leaves out three suites that cannot pass on an arbitrary machine, each with its own command:
+`npm test` is the same suite CI runs, so a green run locally means a green run there. It leaves out two suites that cannot pass on an arbitrary machine, each with its own command:
 
 ```bash
-npm run test:browser   # Playwright + chromium (+ a live server; codex-predictive-echo needs a real codex binary)
-npm run test:mobile    # the above plus environment-specific PNG baselines
+npm run test:browser   # Playwright + chromium (+ a live server)
 npm run test:perf      # wall-clock benchmarks — run on an otherwise idle machine
 npm run test:all       # literally everything, environmental failures included
 ```
 
-Expect `test:browser`/`test:mobile`/`test:perf` to fail where the machine cannot provide what they need; read that as "not runnable here", not as a regression. `config/test-suites.ts` holds the globs, and both configs derive from it, so the exclusions and those runners cannot drift apart.
+Expect `test:browser`/`test:perf` to fail where the machine cannot provide what they need; read that as "not runnable here", not as a regression. `config/test-suites.ts` holds the globs, and both configs derive from it, so the exclusions and those runners cannot drift apart.
 
 The browser suite also runs nightly (and on demand) in `.github/workflows/browser-suite.yml`; it is informational, not a gate.
 
-If you add a test that binds a port, bind port 0 (`new WebServer(0, …)` + `server.boundPort`, or `listen({ port: 0 })` + `address().port`), or use `app.inject()` when no socket is needed; mobile tests call `createTestServer()` and read `server.boundPort`. `test/test-ports-guard.test.ts` fails a `WebServer` built on any other port and a raw `listen` on a fixed one. Never 3000.
+If you add a test that binds a port, bind port 0 (`new WebServer(0, …)` + `server.boundPort`, or `listen({ port: 0 })` + `address().port`), or use `app.inject()` when no socket is needed. `test/test-ports-guard.test.ts` fails a `WebServer` built on any other port and a raw `listen` on a fixed one. Never 3000.
 
 Tests are tmux-safe by design: under vitest, the tmux layer becomes an in-memory mock, so tests cannot touch real sessions.
 

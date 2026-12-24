@@ -1,0 +1,722 @@
+/* Widths and composer of the chat, top bar, workspace bar and channel header. */
+
+/* ---- chat (step 4) ---- */
+/* Panel widths, Mattermost's rules. The sidebar (LHS) is 240px by default and can be dragged
+   between --lhs-min and --lhs-max. The right panel (RHS: thread, agent, saved…) is 400px by
+   default; its range depends on the window: 304–400px from 901px, fixed 304px up to 1200px,
+   304–464px from 1201px, 304–776px (default 500px) from 1681px. A dragged width is --side-w or
+   --thread-w; clamp() keeps it inside the current range when the window changes. */
+.chat {
+  --lhs-min: 200px;
+  --lhs-max: 440px;
+  --rhs-min: 400px;
+  --rhs-max: 400px;
+  --rhs-default: 400px;
+  --lhs: clamp(var(--lhs-min), var(--side-w, 240px), var(--lhs-max));
+  --rhs: clamp(var(--rhs-min), var(--thread-w, var(--rhs-default)), var(--rhs-max));
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--lhs) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+#app:has(.ws-shell) {
+  height: 100dvh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+#app:has(.ws-shell) > div:has(> .ws-shell) {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+@media (min-width: 901px) {
+  .chat {
+    --rhs-min: 304px;
+  }
+}
+@media (min-width: 901px) and (max-width: 1200px) {
+  .chat {
+    --rhs-max: 304px;
+    --rhs-default: 304px;
+  }
+}
+@media (min-width: 1201px) {
+  .chat {
+    --rhs-max: 464px;
+  }
+}
+@media (min-width: 1681px) {
+  .chat {
+    --rhs-max: 776px;
+    --rhs-default: 500px;
+  }
+}
+.hash {
+  color: var(--muted);
+  width: 14px;
+  text-align: center;
+}
+.chat-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+.chat-head .meta {
+  color: var(--muted);
+  padding-left: 12px;
+  border-left: 1px solid var(--border-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-head h1,
+.chat-head h2 {
+  margin: 0;
+}
+.msgs {
+  /* Our own bottom-follow decides the scroll; browser anchoring moved it and read as the reader scrolling up. */
+  overflow-anchor: none;
+  list-style: none;
+  margin: 0;
+  padding: 8px 0 16px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  flex: 1;
+}
+.msg {
+  position: relative;
+  display: grid;
+  margin-top: 6px;
+}
+.msg.grouped {
+  margin-top: 0;
+}
+.msg-who {
+  font-size: 14px;
+}
+.msg.system {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 20px 6px 30px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.msg.system time {
+  font-size: 12px;
+}
+.mention {
+  color: var(--accent);
+  background: rgba(29, 155, 209, 0.1);
+  border-radius: 4px;
+  padding: 0 3px;
+  font-weight: 600;
+}
+.day {
+  display: flex;
+  align-items: center;
+}
+.day::before,
+.day::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+}
+.empty {
+  color: var(--muted);
+  padding: 24px 20px;
+  flex: 1;
+}
+/* ---- Composer: Slack's shape. Formatting row on top, the text, then one row of tools with send on the right. ---- */
+.composer {
+  padding: 0 20px 16px;
+}
+.composer-box {
+  position: relative;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--ui-radius-lg);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  transition:
+    border-color 0.12s var(--ui-ease),
+    box-shadow 0.12s var(--ui-ease);
+}
+.composer-box:focus-within {
+  border-color: var(--muted);
+  box-shadow: var(--ui-elevation-1);
+}
+.composer-box:has(textarea:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.composer-box .chips {
+  padding: 10px 10px 0;
+}
+.composer textarea {
+  resize: none;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  padding: 10px 12px 4px;
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.45;
+  outline: none;
+  max-height: 220px;
+}
+.composer textarea::placeholder {
+  color: var(--muted);
+}
+.composer-format,
+.composer-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.composer-bar {
+  flex-wrap: wrap;
+  padding: 4px 6px 6px;
+}
+.composer-format .icon-btn:hover:not(:disabled),
+.composer-bar .icon-btn:hover:not(:disabled) {
+  background: var(--ui-hover);
+  border-color: transparent;
+  color: var(--text);
+}
+.composer-format .icon-btn:disabled,
+.composer-bar .icon-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.composer-bar .icon-btn.on {
+  background: var(--ui-accent-soft);
+  color: var(--accent);
+}
+.composer-bar .icon-btn.round {
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-hover);
+}
+.send-btn,
+.send-later {
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: var(--accent);
+  color: var(--accent-ink);
+  cursor: pointer;
+}
+.send-btn {
+  width: 32px;
+  border-radius: var(--ui-radius-sm) 0 0 var(--ui-radius-sm);
+}
+.send-btn:hover:not(:disabled),
+.send-later:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+/* Nothing to send: grey icons with no fill, as in Slack. */
+.send-btn:disabled,
+.send-later:disabled {
+  background: transparent;
+  color: var(--muted);
+  opacity: 0.6;
+  cursor: default;
+}
+.composer-box textarea:disabled {
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+.composer .error {
+  flex-basis: 100%;
+}
+@media (max-width: 768px) {
+  /* One-row top bar so the chat's composer stays on screen. */
+  .top .who.me {
+    display: none;
+  }
+  .chat-head .meta {
+    display: none;
+  }
+}
+.chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex-basis: 100%;
+}
+.picker {
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+}
+.tabs {
+  display: flex;
+  gap: 2px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+}
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 8px 16px;
+  margin: 0;
+}
+.facts dt {
+  color: var(--muted);
+}
+.term-frame {
+  flex: 1;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--ui-black);
+}
+.row.task {
+  align-items: flex-start;
+}
+.msg-who.link {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.msg-who.link:hover {
+  text-decoration: underline;
+}
+/* ---- meetings (step 7) ---- */
+.dialog {
+  width: min(560px, calc(100vw - 32px));
+}
+.radio {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+.row-btns {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+.pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 2px 0 0;
+}
+.meeting {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.mstate-running {
+  color: var(--ok);
+}
+.stage {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 260px;
+  flex: 1;
+}
+.invite {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.turns {
+  list-style: none;
+  margin: 0;
+  padding: 8px 16px;
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.turn.mine .msg-who {
+  color: var(--accent);
+}
+.search input:focus {
+  border-color: var(--accent);
+}
+.msg.flash {
+  animation: msg-flash 2s ease-out;
+}
+@keyframes msg-flash {
+  0%,
+  40% {
+    background: rgba(242, 199, 68, 0.45);
+  }
+}
+.edited {
+  font-size: 12px;
+  color: var(--muted);
+  margin-left: 4px;
+}
+/* Reactions */
+.reactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+.reaction {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+/* Search results and pins */
+.results {
+  list-style: none;
+  margin: 0;
+  padding: 8px;
+  overflow-y: auto;
+  flex: 1;
+}
+.result {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 10px 12px;
+  margin-bottom: 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.result:hover,
+.result:focus-visible {
+  border-color: var(--ui-border-hover);
+}
+.result-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+}
+.result-head .meta {
+  font-size: 12px;
+}
+.result-text {
+  font-size: 14px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+}
+.toast {
+  position: fixed;
+  bottom: 96px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 110;
+  padding: 10px 16px;
+  border-radius: 4px;
+  background: var(--chrome);
+  color: var(--ui-white);
+  font-size: 14px;
+  font-weight: 600;
+}
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.seg button {
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.seg button[aria-pressed='true'] {
+  background: var(--surface-3);
+  color: var(--text);
+}
+@container chatmain (max-width: 620px) {
+  /* A topic cut to a few letters says nothing: drop it (a DM's status stays). */
+  .chat-head .meta:not(:has(.status-dot)) {
+    display: none;
+  }
+}
+.chat-head .meta {
+  min-width: 0;
+}
+.chat-head > .btn,
+.chat-head > .icon-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.search {
+  flex: 0 1 260px;
+  min-width: 110px;
+}
+/* ==== Workspace layout, adapted from Mattermost's web app (our own code; see THIRD_PARTY_NOTICES.md) ====
+   A 44px global header and a 65px workspace bar in the darkest tone, a channel sidebar with uppercase
+   categories and 32px rows (the open one gets a 4px accent bar), and a white centre with 32px round avatars. */
+.brand span,
+.g-brand span {
+  color: var(--brand-ink);
+}
+/* Global header: brand left, search centred, help and the person right. */
+.g-head {
+  height: 44px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 8px 0 16px;
+  color: var(--side-text);
+}
+.g-icon {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  color: var(--side-text);
+}
+.ws-search {
+  flex: 0 1 560px;
+  min-width: 200px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  color: var(--side-text);
+}
+.ws-search:hover {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.32);
+}
+.ws-search:focus-within {
+  background: var(--ui-surface);
+  box-shadow: none;
+  color: var(--text);
+}
+.ws-search input::placeholder {
+  color: var(--side-text);
+}
+.ws-search:focus-within input::placeholder {
+  color: var(--muted);
+}
+.ws-search kbd {
+  font:
+    10px/1 ui-monospace,
+    monospace;
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.12);
+}
+.ws-search:focus-within kbd {
+  display: none;
+}
+.me {
+  position: relative;
+}
+/* Only the chat clips; a full page (.ws-page) keeps its own scroll (overflow-y: auto above). */
+.ws-body > .chat {
+  overflow: hidden;
+}
+.ws-body > .chat {
+  background: var(--side);
+}
+/* Workspace bar: one 40px tile per workspace, the open one ringed. */
+.team-bar {
+  width: 65px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 4px 0 12px;
+  background: var(--chrome);
+  overflow-y: auto;
+}
+/* The rail scrolls (wheel, touch) when it is taller than the window, but never shows a scrollbar:
+   on systems with overlay scrollbars one flashed up whenever the pointer crossed an icon. */
+.team-bar {
+  overflow-x: hidden;
+  scrollbar-width: none;
+}
+.team-bar::-webkit-scrollbar {
+  display: none;
+}
+.team-bar ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ws-logo-mini img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+/* Centre: Mattermost's 56px channel header (12px padding) with name, favourite star and the header text. */
+.chat-head {
+  min-height: 56px;
+  padding: 0 12px;
+  gap: 8px;
+  background: var(--ui-surface);
+  border-bottom: 1px solid var(--border);
+}
+.chat-head h1,
+.chat-head h2 {
+  font-size: 16px;
+  font-weight: 600;
+}
+.chat-head h1 {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.msg:hover,
+.msg:focus-within {
+  background: var(--ui-hover);
+}
+.msg-who {
+  font-weight: 630;
+  color: var(--text);
+}
+.msg.active {
+  background: rgba(240, 180, 76, 0.12);
+  box-shadow: inset 3px 0 0 var(--brand);
+}
+/* Date separator: centred bold text on a thin rule. */
+.day {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.day::before,
+.day::after {
+  background: var(--border);
+}
+/* Reactions: outlined chips, the link colour when yours. */
+.reaction {
+  height: 24px;
+  border-radius: 4px;
+  border-color: transparent;
+  background: var(--ui-hover-strong);
+  color: var(--text-2);
+}
+.reaction:hover {
+  border-color: var(--ui-border-hover);
+}
+.reaction.mine {
+  border-color: var(--accent);
+  background: rgba(11, 116, 128, 0.08);
+  color: var(--accent);
+}
+.toast {
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+}
+@media (max-width: 768px) {
+  .g-head {
+    padding: 0 8px;
+  }
+  .ws-search {
+    min-width: 0;
+    flex: 1;
+  }
+  .ws-search kbd {
+    display: none;
+  }
+  .chat-head h1,
+  .chat-head h2 {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+/* Pinned bar: stays under the channel header while the messages scroll. */
+.pin-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px 0 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--ui-surface);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+}
+.team-bar .spacer {
+  flex: 1;
+}
+.team-nav-item {
+  position: relative;
+  width: 48px;
+  min-height: 40px;
+  padding: 5px 2px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  color: rgba(255, 255, 255, 0.72);
+  text-decoration: none;
+}
+.team-nav-label {
+  font-size: 9.5px;
+  line-height: 1;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+/* Outstanding user action, separate from the unread and mention badges. */
+.action-dot {
+  display: inline-block;
+  flex: 0 0 auto;
+  inline-size: var(--ui-space-2);
+  block-size: var(--ui-space-2);
+  border-radius: 50%;
+  background: var(--error);
+  vertical-align: middle;
+}
+.pg-chips .action-dot,
+.thread-token-budget .action-dot {
+  margin-inline-start: var(--ui-space-1);
+}

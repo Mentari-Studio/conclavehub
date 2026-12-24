@@ -19,54 +19,11 @@
  * why these are a runnable suite (`npm run test:browser`) rather than skipped.
  */
 export const BROWSER_TEST_GLOBS = [
-  'test/workspace-meeting.browser.test.ts',
-  'test/wrapped-file-paths.browser.test.ts',
-  'test/command-palette-agent-arrows.browser.test.ts',
+  'test/workspace-pages.browser.test.ts',
   'test/tmux-capture-sgr.browser.test.ts',
-  'test/tab-rail-resize.browser.test.ts',
-  'test/tab-activation.browser.test.ts',
-  'test/tab-layout-editing.browser.test.ts',
-  'test/tab-rail-search.browser.test.ts',
-  'test/tab-focus.browser.test.ts',
-  'test/dialog-focus-return.browser.test.ts',
-  'test/header-divider.browser.test.ts',
-  'test/tab-strip-corner.browser.test.ts',
-  'test/header-host-sensors.browser.test.ts',
-  'test/session-options-responsive.browser.test.ts',
-  'test/inline-rename.test.ts',
-  'test/opencode-resize.test.ts',
-  'test/webgl-fallback.test.ts',
-  'test/terminal-copy-shortcut.test.ts',
-  'test/terminal-keycode229-recovery.browser.test.ts',
-  'test/ios-native-input.browser.test.ts',
-  'test/capture-load-window.browser.test.ts',
-  'test/history-gap-repair.browser.test.ts',
-  'test/capture-geometry-retry.browser.test.ts',
-  'test/codex-predictive-echo.test.ts', // also needs a real codex binary
-  'test/split-pane-terminal.browser.test.ts',
-  'test/terminal-tile-scroll.browser.test.ts',
-  'test/codex-wheel-routing.browser.test.ts',
-  'test/terminal-touch-paging.browser.test.ts',
-  'test/shift-enter-keypress.browser.test.ts',
-  'test/key-tester.browser.test.ts',
-  'test/webhook-settings.browser.test.ts',
-  'test/case-custom-path.browser.test.ts',
-  'test/doctor-settings.browser.test.ts',
-  'test/git-status.browser.test.ts',
-  'test/edit-history.browser.test.ts',
-  'test/sync-case-state.browser.test.ts',
-  'test/split-pane-orchestration.browser.test.ts',
-  'test/split-pane-auto-collapse.browser.test.ts',
-  'test/spreadsheet-preview.browser.test.ts',
-  'test/run-mode-menu-scroll.browser.test.ts',
-  'test/markdown-anchor-links.browser.test.ts',
-  'test/fullscreen-tab-switch-capture.browser.test.ts',
-  'test/terminal-touch-swipe-axis.browser.test.ts',
-  'test/phone-press-feedback.browser.test.ts',
+  'test/terminal-wheel.browser.test.ts',
   'test/desktop-connect-page.browser.test.ts', // no server: the page is served by request interception
   'test/desktop-tabs-pages.browser.test.ts', // no server: the pages are served by request interception
-  'test/home-breakpoint-swap.browser.test.ts',
-  'test/log-viewer-reconnect.browser.test.ts',
 ];
 
 /**
@@ -75,14 +32,5 @@ export const BROWSER_TEST_GLOBS = [
  */
 export const PERF_TEST_GLOBS = ['test/perf-*.test.ts'];
 
-/**
- * Browser + visual regression: chromium AND environment-specific PNG baselines
- * that are generated per machine. Has its own config
- * (test/mobile/vitest.config.ts) because it needs serial execution, a longer
- * timeout and the `pretest:mobile` vendor step — run it with
- * `npm run test:mobile`, not through the configs here.
- */
-export const MOBILE_TEST_GLOBS = ['test/mobile/**'];
-
 /** Everything `npm test` skips. */
-export const NON_CI_TEST_GLOBS = [...MOBILE_TEST_GLOBS, ...PERF_TEST_GLOBS, ...BROWSER_TEST_GLOBS];
+export const NON_CI_TEST_GLOBS = [...PERF_TEST_GLOBS, ...BROWSER_TEST_GLOBS];

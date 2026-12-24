@@ -133,54 +133,6 @@ describe('Session Cleanup', () => {
     }, 60000); // Extended timeout for multi-session test
   });
 
-  describe('Respawn Controller Cleanup', () => {
-    // TODO(test-harness): this exercises POST /interactive-respawn, but under the VITEST
-    // tmux no-op the session never becomes truly interactive, so the respawn controller
-    // has nothing to drive and unregisters before the GET — `enabled` reads false. It
-    // needs a real interactive session. Respawn-controller cleanup is covered by
-    // respawn-controller.test.ts (MockSession). Re-enable if interactive-respawn gains a
-    // test-mode path that keeps the controller registered.
-    it.skip('should cleanup respawn controller when session is deleted', async () => {
-      const caseName = `respawn-cleanup-${Date.now()}`;
-      createdCases.push(caseName);
-
-      // Create session
-      const sessionRes = await fetch(`${baseUrl}/api/sessions`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ workingDir: '/tmp' }),
-      });
-      const sessionData = await sessionRes.json();
-      expect(sessionData.success).toBe(true);
-
-      // Start interactive with respawn
-      const interactiveRes = await fetch(`${baseUrl}/api/sessions/${sessionData.data.session.id}/interactive-respawn`, {
-        method: 'POST',
-      });
-      const interactiveData = await interactiveRes.json();
-      expect(interactiveData.success).toBe(true);
-
-      // Verify respawn is running
-      const respawnRes = await fetch(`${baseUrl}/api/sessions/${sessionData.data.session.id}/respawn`);
-      const respawnData = await respawnRes.json();
-      expect(respawnData.data.enabled).toBe(true);
-
-      // Delete session
-      await fetch(`${baseUrl}/api/sessions/${sessionData.data.session.id}`, {
-        method: 'DELETE',
-      });
-
-      // Wait for cleanup to complete (exit event handler)
-      await new Promise((resolve) => setTimeout(resolve, 500));
-
-      // Verify respawn controller is cleaned up (enabled: false when controller doesn't exist)
-      const respawnAfterRes = await fetch(`${baseUrl}/api/sessions/${sessionData.data.session.id}/respawn`);
-      const respawnAfterData = await respawnAfterRes.json();
-      // The respawn endpoint returns enabled: false when there's no controller
-      expect(respawnAfterData.data.enabled).toBe(false);
-    });
-  });
-
   describe('Scheduled Run Cleanup', () => {
     it('should properly stop scheduled run', async () => {
       // Create a scheduled run

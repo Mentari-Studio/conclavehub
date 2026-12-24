@@ -3,14 +3,14 @@
  * Rules:
  * - HarnessPickerModal shows only installed harnesses (`installed === true`), grouped by
  *   Active Subscriptions vs Installed (API / Custom Models).
- * - ModelPickerModal shows models valid for the selected harness:
- *   - Harness subscription models ONLY if subscription is active (`signed-in` | `plan-required`).
- *   - Configured Model Providers (API / Free / Local) whenever `supportsCustomEndpoint !== false`.
+ *   It is asked only for a provider model that several harnesses can run.
+ * - ModelPickerModal comes first: the models of every signed-in harness and every configured provider.
  */
 import { html, useEffect, useMemo, useRef, useState } from './vendor/htm-preact-standalone-3.1.1.js';
 import { api } from './api.js';
 
 const cliModelsCache = new Map();
+const isTouch = () => matchMedia('(pointer: coarse)').matches;
 
 const unwrap = (r) => (r?.ok ? (r.json?.data ?? r.json) : null);
 
@@ -164,8 +164,16 @@ export function EffortSlider({
   </div>`;
 }
 
+/** The CLI a choice really runs in: free models always run in OpenCode (`runsIn`, src/custom-model-hosts.ts). */
+export function runningCli(sel, clis = [], endpoints = []) {
+  const runsIn =
+    sel?.endpoint && (Array.isArray(endpoints) ? endpoints : []).find((e) => e.id === sel.endpoint)?.runsIn;
+  const usable = (Array.isArray(clis) ? clis : []).some((c) => c.id === runsIn && c.installed);
+  return usable ? runsIn : sel?.cli || 'claude';
+}
+
 export function formatSelectionSummary(sel, clis = [], endpoints = []) {
-  const cliId = sel?.cli || 'claude';
+  const cliId = runningCli(sel, clis, endpoints);
   const cliObj = (Array.isArray(clis) ? clis : []).find((c) => c.id === cliId);
   const cliLabel = cliObj?.label || cliObj?.name || cliId;
   const epObj = sel?.endpoint ? (Array.isArray(endpoints) ? endpoints : []).find((e) => e.id === sel.endpoint) : null;
@@ -183,7 +191,7 @@ export function formatSelectionSummary(sel, clis = [], endpoints = []) {
 
 /**
  * The order an agent really runs on, and where it comes from. Mirrors `chainOf` in src/agents/auto-router.ts:
- * the agent's own order, else the Worker or Lead order from Usage, else its single preferred engine.
+ * the agent's own order, else the Worker or Lead order from Settings, else its single preferred engine.
  */
 export function effectiveChain(agent, quota, isLead) {
   if (agent.cliChain?.length) return { from: 'own', chain: agent.cliChain };
@@ -267,7 +275,7 @@ export function HarnessPickerModal({
   const installedHarnesses = useMemo(
     () =>
       (Array.isArray(clis) ? clis : []).filter(
-        (c) => c.kind === 'agent' && c.installed === true && c.enabled !== false
+        (c) => c.kind === 'agent' && c.installed === true && c.enabled !== false && c.supportsCustomEndpoint !== false
       ),
     [clis]
   );
@@ -362,45 +370,39 @@ export function HarnessPickerModal({
   </dialog>`;
 }
 
+/** Shown per group until the user searches: every CLI and provider must stay in view. */
+const GROUP_PREVIEW = 6;
+
+/**
+ * Every model of every usable source. `onSelect({ cli, endpoint, model })`: a CLI's own model names its CLI, a
+ * provider's model only when that provider runs in one CLI (`runsIn`); otherwise `cli` is empty and the caller asks.
+ */
 export function ModelPickerModal({
   open,
   onClose,
   onSelect,
-  cli = 'claude',
+  selectedCli = '',
   selectedEndpoint = '',
   selectedModel = '',
-  selectedEffort = '',
-  showEffort = false,
-  title,
-  clis: preloadedClis = null,
-  endpoints: preloadedEndpoints = null,
+  title = 'Choose model',
+  clis = [],
+  endpoints = [],
+  overview = null,
 }) {
   const dialogRef = useRef(null);
   const searchRef = useRef(null);
-
-  const [clis, setClis] = useState(() => (Array.isArray(preloadedClis) ? preloadedClis : []));
-  const [endpoints, setEndpoints] = useState(() => (Array.isArray(preloadedEndpoints) ? preloadedEndpoints : []));
-  const [overview, setOverview] = useState(null);
-  const [discoveredMap, setDiscoveredMap] = useState(() => Object.fromEntries(cliModelsCache.entries()));
-  const [loadingModels, setLoadingModels] = useState(false);
-
+  const [discovered, setDiscovered] = useState(() => Object.fromEntries(cliModelsCache.entries()));
+  const [fetching, setLoading] = useState(false);
+  const loading = fetching || clis === null || endpoints === null;
   const [query, setQuery] = useState('');
-  const [draftEndpoint, setDraftEndpoint] = useState(selectedEndpoint || '');
-  const [draftModel, setDraftModel] = useState(selectedModel || '');
-  const [draftEffort, setDraftEffort] = useState(selectedEffort || '');
-  const [customModel, setCustomModel] = useState('');
+  const [source, setSource] = useState(''); // one group's key; '' = every harness and provider
 
-  useEffect(() => {
-    if (Array.isArray(preloadedClis) && preloadedClis.length > 0) {
-      setClis(preloadedClis);
-    }
-  }, [preloadedClis]);
-
-  useEffect(() => {
-    if (Array.isArray(preloadedEndpoints) && preloadedEndpoints.length > 0) {
-      setEndpoints(preloadedEndpoints);
-    }
-  }, [preloadedEndpoints]);
+  const cliList = Array.isArray(clis) ? clis : [];
+  const epList = Array.isArray(endpoints) ? endpoints : [];
+  const usable = cliList.filter(
+    (c) => c.kind === 'agent' && c.installed && c.enabled !== false && c.auth?.state !== 'signed-out'
+  );
+  const usableIds = usable.map((c) => c.id).join(',');
 
   useEffect(() => {
     const dlg = dialogRef.current;
@@ -408,157 +410,128 @@ export function ModelPickerModal({
     if (open) {
       if (!dlg.open) dlg.showModal();
       setQuery('');
-      setDraftEndpoint(selectedEndpoint || '');
-      setDraftModel(selectedModel || '');
-      setDraftEffort(selectedEffort || '');
-      setCustomModel('');
-      setTimeout(() => searchRef.current?.focus(), 20);
+      setSource('');
+      // A phone would open its keyboard over the list.
+      if (!isTouch()) setTimeout(() => searchRef.current?.focus(), 20);
     } else if (dlg.open) {
       dlg.close();
     }
-  }, [open, selectedEndpoint, selectedModel, selectedEffort]);
-
-  useEffect(() => {
-    if (!open) return;
-    let cancelled = false;
-    Promise.all([api('api/clis?readiness=1'), api('api/model-endpoints'), api('api/agents/usage/overview')]).then(
-      ([cRes, eRes, oRes]) => {
-        if (cancelled) return;
-        const cData = unwrap(cRes);
-        if (Array.isArray(cData)) setClis(cData);
-        const eData = unwrap(eRes);
-        if (Array.isArray(eData)) setEndpoints(eData);
-        const oData = unwrap(oRes);
-        if (oData) setOverview(oData);
-      }
-    );
-    return () => {
-      cancelled = true;
-    };
   }, [open]);
 
-  const activeHarness = useMemo(() => {
-    const hit = (Array.isArray(clis) ? clis : []).find((c) => c.id === cli);
-    return hit || { id: cli || 'claude', label: cli || 'Claude Code', supportsCustomEndpoint: true };
-  }, [clis, cli]);
-
-  const effectiveCli = activeHarness.id || cli || 'claude';
-  const subActive = isSubscriptionActive(activeHarness, overview);
-  const allowBuiltInModels = subActive || activeHarness?.auth?.state !== 'signed-out';
-  const canUseProviders = activeHarness.supportsCustomEndpoint !== false;
-  const harnessLabel = activeHarness.label || activeHarness.name || effectiveCli;
-
   useEffect(() => {
-    if (!open || !effectiveCli || !allowBuiltInModels) return;
-    if (cliModelsCache.has(effectiveCli)) return;
+    const missing = usableIds.split(',').filter((id) => id && !cliModelsCache.has(id));
+    if (!open || !missing.length) return;
     let cancelled = false;
-    setLoadingModels(true);
-    api(`api/clis/models?ids=${encodeURIComponent(effectiveCli)}`)
+    setLoading(true);
+    api(`api/clis/models?ids=${encodeURIComponent(missing.join(','))}`)
       .then((r) => {
-        if (cancelled) return;
-        const payload = unwrap(r);
-        if (payload && typeof payload === 'object') {
-          for (const [k, v] of Object.entries(payload)) cliModelsCache.set(k, v);
-          setDiscoveredMap(Object.fromEntries(cliModelsCache.entries()));
-        }
+        for (const [k, v] of Object.entries(unwrap(r) ?? {})) cliModelsCache.set(k, v);
+        if (!cancelled) setDiscovered(Object.fromEntries(cliModelsCache.entries()));
       })
       .finally(() => {
-        if (!cancelled) setLoadingModels(false);
+        if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [open, effectiveCli, allowBuiltInModels]);
+  }, [open, usableIds]);
 
-  const subscriptionModels = useMemo(() => {
-    if (!allowBuiltInModels) return [];
-    const seen = new Set();
-    const out = [];
-    const ovProv = (overview?.providers ?? []).find((p) => p.id === effectiveCli);
-    const stripEffort =
-      effectiveCli === 'antigravity' || Boolean(ovProv?.modelEfforts && Object.keys(ovProv.modelEfforts).length > 0);
+  // OpenCode also lists `openrouter/…` on its own key. A provider set up here has its own group with the key that is
+  // managed here, so its models are not offered twice.
+  const ownGroup = new Set(
+    epList.flatMap((e) => [e.id, ...(URL.canParse(e.baseUrl) ? new URL(e.baseUrl).hostname.split('.') : [])])
+  );
+  const modelsOf = (cli) => {
+    const ov = (overview?.providers ?? []).find((p) => p.id === cli);
+    const stripEffort = cli === 'antigravity' || Object.keys(ov?.modelEfforts ?? {}).length > 0;
+    const out = new Map([['', { id: '', label: 'Default', note: 'CLI default' }]]);
     const push = (id, label, note) => {
       let v = String(id || '').trim();
-      if (!v) return;
       let lbl = String(label || v).trim();
       if (stripEffort) {
         v = v.replace(EFFORT_ID_SUFFIX_RE, '$1');
         lbl = lbl.replace(EFFORT_LABEL_SUFFIX_RE, '').trim() || v;
       }
-      if (seen.has(v)) return;
-      seen.add(v);
-      out.push({ id: v, label: lbl || v, note });
+      if (v.includes('/') && ownGroup.has(v.split('/')[0])) return;
+      if (v && !out.has(v)) out.set(v, { id: v, label: lbl || v, note });
     };
-    const disc = discoveredMap[effectiveCli];
-    for (const m of disc?.models ?? []) push(m.id, m.label, m.group);
-    for (const m of ovProv?.models ?? []) push(m, m);
-    return out;
-  }, [allowBuiltInModels, discoveredMap, overview, effectiveCli]);
+    for (const m of discovered[cli]?.models ?? []) push(m.id, m.label, m.group);
+    for (const m of ov?.models ?? []) push(m, m);
+    return [...out.values()];
+  };
 
-  const effortLevels = useMemo(() => {
-    if (!showEffort) return [];
-    const ovProv = (overview?.providers ?? []).find((p) => p.id === effectiveCli);
-    return (draftModel && ovProv?.modelEfforts?.[draftModel]) || ovProv?.effort?.levels || [];
-  }, [showEffort, overview, effectiveCli, draftModel]);
+  const cliFor = (endpoint) => {
+    const runsIn = epList.find((e) => e.id === endpoint)?.runsIn;
+    return usable.some((c) => c.id === runsIn) ? runsIn : '';
+  };
+  const labelOf = (id) => cliList.find((c) => c.id === id)?.label || id;
+  const groups = [
+    ...usable.map((c) => ({
+      key: `cli:${c.id}`,
+      cli: c.id,
+      title: c.label || c.id,
+      tag: isSubscriptionActive(c, overview) ? 'Subscription' : 'Built-in models',
+      models: modelsOf(c.id),
+    })),
+    ...epList.map((e) => {
+      const kind = e.freeModelsOnly ? 'Free' : isLocalUrl(e.baseUrl) ? 'Local' : 'API';
+      const only = cliFor(e.id);
+      return {
+        key: `ep:${e.id}`,
+        endpoint: e.id,
+        cli: only,
+        title: e.label || e.id,
+        tag: only ? `${kind} · runs in ${labelOf(only)}` : `${kind} · you choose the harness next`,
+        models: (e.models?.length ? e.models : ['']).map((id) => ({ id, label: id || 'Default model', note: e.id })),
+      };
+    }),
+  ];
 
   const q = query.trim().toLowerCase();
+  const chosen = groups.find((g) => g.key === source);
+  const shown = (chosen ? [chosen] : groups)
+    .map((g) => {
+      const whole = !q || (!chosen && (g.title.toLowerCase().includes(q) || g.tag.toLowerCase().includes(q)));
+      const hits = whole ? g.models : g.models.filter((m) => `${m.id} ${m.label}`.toLowerCase().includes(q));
+      return { ...g, total: hits.length, hits: hits.slice(0, q || chosen ? 60 : GROUP_PREVIEW) };
+    })
+    .filter((g) => g.total);
 
-  const filteredSubModels = useMemo(() => {
-    if (!allowBuiltInModels) return [];
-    if (!subActive && subscriptionModels.length === 0) return [];
-    const list = [{ id: '', label: 'Default', note: 'CLI default' }, ...subscriptionModels];
-    if (!q || harnessLabel.toLowerCase().includes(q) || 'subscription'.includes(q)) return list;
-    return list.filter((m) => m.label.toLowerCase().includes(q) || m.id.toLowerCase().includes(q));
-  }, [allowBuiltInModels, subActive, subscriptionModels, harnessLabel, q]);
-
-  const filteredProviderGroups = useMemo(() => {
-    if (!canUseProviders) return [];
-    return (Array.isArray(endpoints) ? endpoints : [])
-      .map((ep) => {
-        const epLabel = (ep.label || ep.id || '').toLowerCase();
-        const models = Array.isArray(ep.models) && ep.models.length ? ep.models : [''];
-        const epMatch = !q || epLabel.includes(q) || (ep.freeModelsOnly && 'free'.includes(q));
-        const matchedModels = epMatch ? models : models.filter((m) => String(m).toLowerCase().includes(q));
-        if (!matchedModels.length) return null;
-        const tag = ep.freeModelsOnly ? 'Free' : isLocalUrl(ep.baseUrl) ? 'Local' : 'API';
-        return { ep, tag, models: matchedModels };
-      })
-      .filter(Boolean);
-  }, [canUseProviders, endpoints, q]);
-
-  const commit = (endpoint, model, effort = draftEffort) => {
-    onSelect({
-      ...(endpoint ? { endpoint } : {}),
-      model: model || '',
-      ...(showEffort ? { effort: effort || '' } : {}),
-    });
+  const pick = (g, model) => {
     onClose();
+    onSelect({ cli: g.cli || '', endpoint: g.endpoint || '', model });
   };
+  const railItem = (key, name, count) =>
+    html`<button
+      key=${key}
+      type="button"
+      class=${source === key ? 'on' : ''}
+      aria-pressed=${source === key}
+      onClick=${() => {
+        setSource(key);
+        if (!isTouch()) searchRef.current?.focus();
+      }}
+    >
+      <span>${name}</span><span class="n">${count}</span>
+    </button>`;
+  const railGroup = (label, list) =>
+    list.length > 0 &&
+    html`<h3>${label}</h3>
+      ${list.map((g) => railItem(g.key, g.title, g.models.length))}`;
 
-  const handleModelCardClick = (endpoint, model) => {
-    setDraftEndpoint(endpoint || '');
-    setDraftModel(model || '');
-    if (!showEffort) {
-      commit(endpoint || '', model || '');
-    }
-  };
-
-  const handleCustomApply = () => {
-    const val = customModel.trim();
-    if (!val) return;
-    if (!showEffort) {
-      commit(draftEndpoint, val);
-    } else {
-      setDraftModel(val);
-      setCustomModel('');
-    }
-  };
-
-  const modalTitle = title || `Choose model for ${harnessLabel}`;
+  const optGroup = (label, list) =>
+    list.length > 0 &&
+    html`<optgroup label=${label}>
+      ${list.map((g) => html`<option key=${g.key} value=${g.key}>${g.title} (${g.models.length})</option>`)}
+    </optgroup>`;
+  // Named by where the models come from: a harness is not a kind of model.
+  const apps = groups.filter((g) => !g.endpoint);
+  const providers = groups.filter((g) => g.endpoint);
+  const total = groups.reduce((n, g) => n + g.models.length, 0);
 
   return html`<dialog
     ref=${dialogRef}
-    class="modal-sheet picker-modal"
+    class="modal-sheet picker-modal has-rail"
     aria-labelledby="model-picker-title"
     onCancel=${(e) => {
       e.preventDefault();
@@ -569,79 +542,59 @@ export function ModelPickerModal({
     }}
   >
     <div class="modal-sheet-head">
-      <h2 id="model-picker-title">${modalTitle}</h2>
+      <h2 id="model-picker-title">${title}</h2>
       <button type="button" class="btn small" aria-label="Close" onClick=${onClose}>×</button>
     </div>
-
+    <nav class="picker-rail" aria-label="Filter models">
+      ${railItem('', 'All models', total)} ${railGroup('Subscription', apps)} ${railGroup('Provider', providers)}
+    </nav>
     <div class="picker-search-wrap">
       <input
         ref=${searchRef}
         type="search"
         class="picker-search"
-        placeholder="Search providers or models…"
-        aria-label="Search providers or models"
+        placeholder=${chosen ? `Search in ${chosen.title}…` : 'Search every model…'}
+        aria-label=${chosen ? `Search models in ${chosen.title}` : 'Search every model'}
         value=${query}
         onInput=${(e) => setQuery(e.currentTarget.value)}
       />
+      <select
+        class="picker-source"
+        aria-label="Filter models"
+        value=${source}
+        onChange=${(e) => setSource(e.currentTarget.value)}
+      >
+        <option value="">All models (${total})</option>
+        ${optGroup('Subscription', apps)} ${optGroup('Provider', providers)}
+      </select>
     </div>
-
     <div class="modal-sheet-body picker-body">
-      ${allowBuiltInModels &&
-      filteredSubModels.length > 0 &&
-      html`<section class="picker-group">
-        <div class="picker-group-head">
-          <h3>${harnessLabel} ${subActive ? 'Subscription' : 'Models'}</h3>
-          <span class="badge">
-            ${loadingModels
-              ? 'Loading…'
-              : !q && filteredSubModels.length > 48
-                ? `48 of ${filteredSubModels.length} (search to filter)`
-                : `${filteredSubModels.length} options`}
-          </span>
-        </div>
-        <div class="picker-grid models">
-          ${(!q ? filteredSubModels.slice(0, 48) : filteredSubModels).map((m) => {
-            const normalizedDraft = draftModel ? draftModel.replace(EFFORT_ID_SUFFIX_RE, '$1') : '';
-            const selected = !draftEndpoint && (draftModel === m.id || (m.id && normalizedDraft === m.id));
-            const card = parseModelCardDisplay(m.id, m.label, m.id ? m.note || '' : 'CLI default');
-            return html`<button
-              key=${'sub:' + (m.id || 'default')}
-              type="button"
-              class=${'picker-card' + (selected ? ' is-selected' : '')}
-              aria-pressed=${selected}
-              title=${card.fullId}
-              onClick=${() => handleModelCardClick('', m.id)}
-              onDblClick=${() => showEffort && commit('', m.id)}
-            >
-              <span class="picker-card-title">${card.title}</span>
-              <span class="picker-card-foot">
-                <span class="picker-card-meta">${card.meta || 'CLI default'}</span>
-                ${card.size && html`<span class="picker-card-size">${card.size}</span>`}
-              </span>
-            </button>`;
-          })}
-        </div>
-      </section>`}
-      ${canUseProviders &&
-      filteredProviderGroups.map(
-        ({ ep, tag, models }) =>
-          html`<section key=${'ep:' + ep.id} class="picker-group">
+      ${loading && html`<p class="meta" role="status">Loading models…</p>`}
+      ${!shown.length &&
+      !loading &&
+      html`<p class="meta">
+        ${q ? 'No models match your search.' : 'No models yet. Sign in to a CLI or add a provider in Settings.'}
+      </p>`}
+      ${shown.map(
+        (g) =>
+          html`<section key=${g.key} class="picker-group">
             <div class="picker-group-head">
-              <h3>${ep.label || ep.id}</h3>
-              <span class="badge">${tag}</span>
+              <h3>${g.title}</h3>
+              <span class="badge"> ${g.tag}${g.total > g.hits.length ? ` · ${g.hits.length} of ${g.total}` : ''} </span>
             </div>
             <div class="picker-grid models">
-              ${(!q ? models.slice(0, 48) : models).map((mId) => {
-                const selected = draftEndpoint === ep.id && draftModel === mId;
-                const card = parseModelCardDisplay(mId, mId || 'Default model', ep.label || ep.id);
+              ${g.hits.map((m) => {
+                const selected =
+                  m.id === selectedModel &&
+                  (g.endpoint ? g.endpoint === selectedEndpoint : !selectedEndpoint && g.cli === selectedCli);
+                const card = parseModelCardDisplay(m.id, m.label, m.note || '');
                 return html`<button
-                  key=${ep.id + ':' + (mId || 'default')}
+                  key=${g.key + m.id}
                   type="button"
                   class=${'picker-card' + (selected ? ' is-selected' : '')}
                   aria-pressed=${selected}
                   title=${card.fullId}
-                  onClick=${() => handleModelCardClick(ep.id, mId)}
-                  onDblClick=${() => showEffort && commit(ep.id, mId)}
+                  onClick=${() => pick(g, m.id)}
                 >
                   <span class="picker-card-title">${card.title}</span>
                   <span class="picker-card-foot">
@@ -651,68 +604,16 @@ export function ModelPickerModal({
                 </button>`;
               })}
             </div>
+            ${g.total > g.hits.length &&
+            html`<button
+              type="button"
+              class="linkish small picker-more"
+              onClick=${() => (chosen ? searchRef.current?.focus() : setSource(g.key))}
+            >
+              ${chosen ? `Search to find the other ${g.total - g.hits.length}` : `Show all ${g.total}`}
+            </button>`}
           </section>`
       )}
-      ${!loadingModels &&
-      filteredSubModels.length === 0 &&
-      filteredProviderGroups.length === 0 &&
-      html`<p class="meta">
-        ${q
-          ? 'No models match your search.'
-          : !subActive && !canUseProviders
-            ? `Sign in to ${harnessLabel} in Settings / Models to use its subscription models.`
-            : `No subscription or Model Providers configured for ${harnessLabel} yet. Add an API/Free/Local provider in Settings or type a custom model ID below.`}
-      </p>`}
-      ${showEffort &&
-      (effortLevels.length > 0
-        ? html`<section class="picker-group">
-            <div class="picker-group-head">
-              <h3>Thinking / Effort</h3>
-            </div>
-            <div class="picker-effort-row" role="group" aria-label="Thinking level">
-              ${['', ...effortLevels].map((lvl) => {
-                const active = draftEffort === lvl;
-                return html`<button
-                  key=${lvl || 'default'}
-                  type="button"
-                  class=${'btn small' + (active ? ' primary' : '')}
-                  aria-pressed=${active}
-                  onClick=${() => setDraftEffort(lvl)}
-                >
-                  ${lvl || 'Default'}
-                </button>`;
-              })}
-            </div>
-          </section>`
-        : html`<p class="meta">Thinking / Effort: CLI default (no per-level flags for this model).</p>`)}
-
-      <div class="picker-custom-row">
-        <input
-          type="text"
-          class="field"
-          placeholder="Or type custom model ID…"
-          aria-label="Custom model ID"
-          value=${customModel}
-          onInput=${(e) => setCustomModel(e.currentTarget.value)}
-          onKeyDown=${(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              handleCustomApply();
-            }
-          }}
-        />
-        <button type="button" class="btn small" disabled=${!customModel.trim()} onClick=${handleCustomApply}>
-          Use custom
-        </button>
-      </div>
     </div>
-
-    ${showEffort &&
-    html`<div class="picker-footer">
-      <button type="button" class="btn small" onClick=${onClose}>Cancel</button>
-      <button type="button" class="btn small primary" onClick=${() => commit(draftEndpoint, draftModel, draftEffort)}>
-        Apply
-      </button>
-    </div>`}
   </dialog>`;
 }

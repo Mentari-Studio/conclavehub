@@ -1,14 +1,6 @@
-/** Live Room phase 3: a thread's synthetic meeting for the activity feed. */
+/** Live Room: what a thread's or a channel's room holds, and who may watch it. */
 import { describe, it, expect } from 'vitest';
-import {
-  canWatchLiveRoom,
-  liveRoomId,
-  liveRoomMeeting,
-  parseLiveRoomId,
-  loadLiveRoom,
-  liveWorker,
-} from '../src/web/live-room.js';
-import { MEETING_ID_PATTERN } from '../src/agents/meeting-store.js';
+import { canWatchLiveRoom, liveRoomId, loadLiveRoom, parseLiveRoomId } from '../src/web/live-room.js';
 import { startDiscussion } from '../src/agents/thread-discussion.js';
 import type { Task } from '../src/agents/task-store.js';
 
@@ -30,30 +22,29 @@ const task = (id: string, over: Partial<Task>): Task => ({
 });
 
 describe('live room id', () => {
-  it('round-trips, never looks like a meeting id, and refuses junk', () => {
+  it('round-trips and refuses junk', () => {
     const mid = liveRoomId(origin);
     expect(parseLiveRoomId(mid)).toEqual(origin);
-    expect(MEETING_ID_PATTERN.test(mid)).toBe(false);
     for (const bad of ['live~a~b', 'live~a~B C~x', 'mt-abcd-123456', 'live~a~b~c/../d'])
       expect(parseLiveRoomId(bad)).toBeNull();
   });
 });
 
-describe('live room meeting', () => {
+describe('live room contents', () => {
   it('scopes Watch all to active work across threads in one channel', () => {
     const scope = { workspace: origin.workspace, channel: origin.channel };
     const mid = liveRoomId(scope);
     expect(parseLiveRoomId(mid)).toEqual(scope);
-    const room = liveRoomMeeting(mid, [
+    const room = loadLiveRoom(mid, [
       task('running', { state: 'running', workerSessionId: 's-lena' }),
       task('queued', { state: 'queued', to: 'theo', origin: { ...origin, thread: 'm-next' } }),
       task('done', { to: 'closed' }),
       task('other-channel', { state: 'running', to: 'outside', origin: { ...origin, channel: 'elsewhere' } }),
       task('other-workspace', { state: 'running', to: 'outside', origin: { ...origin, workspace: 'ws-2' } }),
     ])!;
-    expect(room.meeting.participants).toEqual(['mira', 'lena', 'theo']);
-    expect([...room.workers]).toEqual([['lena', 's-lena']]);
-    expect(liveRoomMeeting(mid, [task('done', {})])).toBeUndefined();
+    expect(room.participants).toEqual(['mira', 'lena', 'theo']);
+    expect(room.workers).toEqual({ lena: 's-lena' });
+    expect(loadLiveRoom(mid, [task('done', {})])).toBeUndefined();
   });
 
   it('opens on a Discuss thread without delegated tasks and rejects discussions from a different thread', () => {
@@ -74,18 +65,11 @@ describe('live room meeting', () => {
       task('d', { from: 'lena', to: 'theo', workerSessionId: 's-theo', state: 'queued', createdAt: 4000 }),
       task('z', { to: 'arun', origin: { ...origin, thread: 'm-other' } }),
     ];
-    const room = liveRoomMeeting(liveRoomId(origin), tasks)!;
-    expect(room.meeting.participants).toEqual(['mira', 'lena', 'theo']);
-    expect(room.meeting.state).toBe('running');
-    expect(room.meeting.startedAt).toBe(1000);
-    expect(room.workers.get('lena')).toBe('s-run');
-    expect(room.workers.get('theo')).toBe('s-theo');
-    expect(liveRoomMeeting(liveRoomId({ ...origin, thread: 'm-none' }), tasks)).toBeUndefined();
-    const mid = liveRoomId(origin);
-    const meeting = loadLiveRoom(mid, tasks)!;
-    expect(liveWorker(meeting, 'lena')).toBe('s-run');
-    expect(liveWorker(meeting, 'mira')).toBeUndefined();
-    expect(liveWorker(room.meeting, 'lena')).toBeUndefined(); // a plain meeting has no workers
+    const room = loadLiveRoom(liveRoomId(origin), tasks)!;
+    expect(room.participants).toEqual(['mira', 'lena', 'theo']);
+    expect(room.startedAt).toBe(1000);
+    expect(room.workers).toEqual({ lena: 's-run', theo: 's-theo' });
+    expect(loadLiveRoom(liveRoomId({ ...origin, thread: 'm-none' }), tasks)).toBeUndefined();
   });
 });
 

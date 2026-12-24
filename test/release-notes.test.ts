@@ -1,16 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { execFileSync, spawnSync } from 'node:child_process';
 // @ts-expect-error plain .mjs helper shared with scripts/generate-release-notes.mjs
 import { buildReleaseNotes, previousVersion } from '../scripts/lib/release-notes.mjs';
-// @ts-expect-error plain .mjs helper shared with scripts/generate-whats-new.mjs
-import { versionSection, extractHighlights } from '../scripts/lib/whats-new.mjs';
-
-const root = resolve(import.meta.dirname, '..');
-// This repo keeps no CHANGELOG.md yet: the checks over the real file run once it exists.
-const hasChangelog = existsSync(resolve(root, 'CHANGELOG.md'));
-const realChangelog = hasChangelog ? readFileSync(resolve(root, 'CHANGELOG.md'), 'utf8') : '';
 
 /** A release the way changesets writes it: one hashed bullet, the rest nested under it. */
 const CHANGELOG = `# conclavehub
@@ -163,91 +153,5 @@ describe('release notes', () => {
   it('returns nothing for a version the changelog does not have', () => {
     expect(notes('9.9.9')).toBe('');
     expect(notes('1.0.0', '## 1.0.0\n\n### Patch Changes\n')).toBe('');
-  });
-});
-
-describe.skipIf(!hasChangelog)('release notes over every release in CHANGELOG.md', () => {
-  const versions: string[] = [...realChangelog.matchAll(/^## (\d+\.\d+\.\d+\S*)\s*$/gm)].map((m) => m[1]);
-
-  /** The words of a text, ignoring only what the page legitimately changes around them. */
-  const words = (text: string): string[] =>
-    text
-      .replace(/^### (?:Major|Minor|Patch) Changes\s*$/gm, '')
-      .replace(/^- [0-9a-f]{7,40}: /gm, '')
-      .replace(/[*#]/g, '')
-      .split(/\s+/)
-      .map((word) => word.replace(/[.:]+$/, ''))
-      .filter((word) => word && word !== '-');
-
-  it('reads the whole changelog', () => {
-    expect(versions.length).toBeGreaterThan(200);
-  });
-
-  it('never loses a word', () => {
-    const lost: string[] = [];
-    for (const version of versions) {
-      const available = new Map<string, number>();
-      for (const word of words(buildReleaseNotes(realChangelog, version))) {
-        available.set(word, (available.get(word) ?? 0) + 1);
-      }
-      for (const word of words(versionSection(realChangelog, version))) {
-        const left = available.get(word) ?? 0;
-        if (left === 0) lost.push(`${version}: ${word}`);
-        available.set(word, left - 1);
-      }
-    }
-    expect(lost).toEqual([]);
-  });
-
-  it('leaves no changesets scaffolding on any page, and opens with Thanks wherever there is one', () => {
-    for (const version of versions) {
-      const body: string = buildReleaseNotes(realChangelog, version);
-      expect(body, version).not.toMatch(/^- [0-9a-f]{7,40}: /m);
-      expect(body, version).not.toMatch(/^#+ (?:Major|Minor|Patch) Changes/m);
-      if (/^ *### Thanks|: ### Thanks/m.test(versionSection(realChangelog, version))) {
-        expect(body.startsWith('## Thanks'), version).toBe(true);
-      }
-    }
-  });
-
-  it('gives a page every headline the in-app toast announces for the same release', () => {
-    const body: string = buildReleaseNotes(realChangelog, '1.49.0');
-    const highlights: string[] = extractHighlights(versionSection(realChangelog, '1.49.0'));
-    expect(highlights.length).toBeGreaterThan(0);
-    for (const highlight of highlights) expect(body).toContain(highlight);
-  });
-});
-
-describe.skipIf(!hasChangelog)('generate-release-notes.mjs', () => {
-  const script = resolve(root, 'scripts/generate-release-notes.mjs');
-
-  it('prints the page for a version', () => {
-    const out = execFileSync(process.execPath, [script, '1.49.0'], { encoding: 'utf8' });
-    expect(out).toBe(buildReleaseNotes(realChangelog, '1.49.0'));
-  });
-
-  it('prints nothing and fails for an unknown version, so the workflow keeps the changesets text', () => {
-    const run = spawnSync(process.execPath, [script, '0.0.1-nope'], { encoding: 'utf8' });
-    expect(run.status).toBe(1);
-    expect(run.stdout).toBe('');
-  });
-});
-
-const releaseYml = resolve(root, '.github/workflows/release.yml');
-describe.skipIf(!existsSync(releaseYml))('Release workflow', () => {
-  const workflow = existsSync(releaseYml) ? readFileSync(releaseYml, 'utf8') : '';
-
-  it('titles the release after the product and keeps the tag the updater parses', () => {
-    expect(workflow).toContain('-f name="ConclaveHub ${VERSION}"');
-    expect(workflow).toContain('-f tag_name="$NEW_TAG"');
-  });
-
-  it('cannot lose the retag to a failed format: the script is guarded and the PATCH is not', () => {
-    const guard = workflow.indexOf('if node scripts/generate-release-notes.mjs "$VERSION"');
-    const patch = workflow.indexOf('gh api -X PATCH');
-    expect(guard).toBeGreaterThan(-1);
-    expect(guard).toBeLessThan(patch);
-    expect(workflow.slice(guard, patch)).toContain('fi\n');
-    expect(workflow.slice(patch)).toContain('"${BODY_ARGS[@]}"');
   });
 });

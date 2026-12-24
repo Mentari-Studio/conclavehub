@@ -2,17 +2,15 @@
 /**
  * Frontend dead-code check.
  *
- * `src/web/public/*.js` is loaded as plain <script> files: no imports, so knip cannot
- * follow it, and it is outside ESLint. A method that lost its last caller therefore
- * stays in the tree unnoticed (the November 2026 cleanup removed about 2,000 such
- * lines of JS and 1,500 lines of CSS). This script finds them.
+ * knip does not follow the browser modules under `src/web/public/`, and they are outside ESLint, so a function
+ * that lost its last caller, or a style whose element is gone, would stay unnoticed. This script finds them.
  *
  * JavaScript: every function, method and top-level binding the frontend files
  * define, checked against every identifier and every string or template literal in
  * those files, `index.html` (inline handlers), the gesture overlay's source and the
  * tests. A name that appears nowhere but at its own definition is reported.
  *
- * CSS: every class and id selector in `styles.css` and `mobile.css`, checked against
+ * CSS: every class and id selector in our own stylesheets, checked against
  * the same text. A class built at runtime (`tab-state-${state}`) is recognised by its
  * prefix and skipped, so the report holds only names no code can produce.
  *
@@ -44,7 +42,11 @@ const postcss = require('postcss');
  */
 const ALLOW = new Map([
   // ['exampleMethod', 'called from the browser console when debugging X'],
-  ['Archived', 'a key of SKILL_FILTERS (conclavehub/pages.js), read through Object.keys for the filter chips'],
+  ...['.pg-sec-head', '.pg-collab-bar', '.pg-collab-peers', '.pg-preview', '.pg-preview-code'].map((name) => [
+    name,
+    'used by the Pro edition, which adds its own panels to these pages',
+  ]),
+  ['.pg-form-grid-3', 'part of the documented page grid (docs/LAYOUT_RULES.md), next to .pg-form-grid'],
 ]);
 
 /** Class prefixes that belong to vendored code, which the scan does not read. */
@@ -72,7 +74,9 @@ const read = (path) => readFileSync(path, 'utf8');
 // Shipped scripts. The vendored bundles and the generated gesture bundle are not ours
 // to judge; the gesture overlay is read from its source instead.
 const frontendFiles = walk(PUBLIC_DIR, /\.js$/, ['vendor', 'gesture', 'fonts']);
-const htmlText = walk(PUBLIC_DIR, /\.html$/, ['vendor', 'gesture']).map(read).join('\n');
+const htmlText = walk(PUBLIC_DIR, /\.html$/, ['vendor', 'gesture'])
+  .map(read)
+  .join('\n');
 const gestureText = walk(join(ROOT, 'packages', 'gesture-control', 'src'), /\.(ts|js)$/)
   .map(read)
   .join('\n');
@@ -80,7 +84,9 @@ const serverText = walk(join(ROOT, 'src'), /\.ts$/, ['public']).map(read).join('
 const overlayText = walk(join(ROOT, 'packages', 'xterm-zerolag-input', 'src'), /\.(ts|js)$/)
   .map(read)
   .join('\n');
-const testText = walk(join(ROOT, 'test'), /\.(ts|mjs|js)$/).map(read).join('\n');
+const testText = walk(join(ROOT, 'test'), /\.(ts|mjs|js)$/)
+  .map(read)
+  .join('\n');
 
 const identifierCount = new Map();
 const literalParts = [];
@@ -210,12 +216,16 @@ const corpusWords = new Set(cssCorpus.match(/[A-Za-z_][\w-]*/g) ?? []);
 // `foo-${x}` and 'foo-' + x build a class at runtime: everything with that prefix may exist.
 const dynamicPrefixes = new Set();
 for (const m of cssCorpus.matchAll(/([A-Za-z_][\w-]*-)(?:\$\{|['"`]\s*\+)/g)) dynamicPrefixes.add(m[1]);
+// ` n${count}` builds `n1`, `n2`, ...
+const numberedPrefixes = new Set();
+for (const m of cssCorpus.matchAll(/[`'"\s]([a-z]+)\$\{/g)) numberedPrefixes.add(m[1]);
 // `${x}-suffix` and x + '-suffix' likewise, when the stem itself is a known word.
 const dynamicSuffixes = new Set();
 for (const m of cssCorpus.matchAll(/(?:\}|\+\s*['"`])(-[\w-]+)/g)) dynamicSuffixes.add(m[1]);
 
 const deadCss = [];
-for (const cssFile of [join(PUBLIC_DIR, 'styles.css'), join(PUBLIC_DIR, 'mobile.css')]) {
+const cssFiles = walk(PUBLIC_DIR, /\.css$/, ['vendor', 'gesture', 'fonts']);
+for (const cssFile of cssFiles) {
   const seen = new Map();
   postcss.parse(read(cssFile), { from: cssFile }).walkRules((rule) => {
     const selector = rule.selector.replace(/\[[^\]]*\]/g, ' ').replace(/"[^"]*"|'[^']*'/g, ' ');
@@ -229,7 +239,10 @@ for (const cssFile of [join(PUBLIC_DIR, 'styles.css'), join(PUBLIC_DIR, 'mobile.
     if (ALLOW.has(key) || corpusWords.has(name)) continue;
     if (EXTERNAL_CLASS_PREFIXES.some((prefix) => name === prefix || name.startsWith(prefix + '-'))) continue;
     if ([...dynamicPrefixes].some((prefix) => name.startsWith(prefix))) continue;
-    if ([...dynamicSuffixes].some((suffix) => name.endsWith(suffix) && corpusWords.has(name.slice(0, -suffix.length)))) {
+    if (numberedPrefixes.has(/^([a-z]+)\d+$/.exec(name)?.[1])) continue;
+    if (
+      [...dynamicSuffixes].some((suffix) => name.endsWith(suffix) && corpusWords.has(name.slice(0, -suffix.length)))
+    ) {
       continue;
     }
     if (deadCss.some((d) => d.key === key)) continue;
@@ -245,14 +258,16 @@ const sortByPlace = (a, b) => where(a.defs).localeCompare(where(b.defs), undefin
 if (productionMode && testOnlyJs.length > 0) {
   console.log(`Referenced by tests only (${testOnlyJs.length}):`);
   for (const item of testOnlyJs.sort(sortByPlace)) {
-    console.log(`  ${item.name}  ${where(item.defs)}  (${item.inTests} mention${item.inTests === 1 ? '' : 's'} in test/)`);
+    console.log(
+      `  ${item.name}  ${where(item.defs)}  (${item.inTests} mention${item.inTests === 1 ? '' : 's'} in test/)`
+    );
   }
   console.log('');
 }
 
 if (deadJs.length === 0 && deadCss.length === 0) {
   console.log(
-    `✓ no unreferenced frontend code: ${byName.size} names in ${frontendFiles.length} scripts and the selectors of 2 stylesheets checked`
+    `✓ no unreferenced frontend code: ${byName.size} names in ${frontendFiles.length} scripts and the selectors of ${cssFiles.length} stylesheets checked`
   );
   process.exit(0);
 }

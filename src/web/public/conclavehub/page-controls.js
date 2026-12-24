@@ -66,7 +66,7 @@ export function usePageAction() {
       setBusy('');
     }
   }
-  return { busy, result, run };
+  return { busy, result, run, clear: () => setResult({}) };
 }
 
 export async function actionRequest(path, options, recovery) {

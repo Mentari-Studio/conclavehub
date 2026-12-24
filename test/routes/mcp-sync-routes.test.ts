@@ -92,7 +92,7 @@ const disable = (...ids: string[]) => {
 
 const CLAUDE = '.claude.json';
 const CODEX = '.codex/config.toml';
-const GEMINI = '.gemini/settings.json';
+const AGY = '.gemini/config/mcp_config.json';
 
 beforeEach(() => {
   for (const k of RELOCATION_VARS) delete process.env[k];
@@ -102,9 +102,9 @@ beforeEach(() => {
   for (const d of ['.claude.json', '.codex', '.gemini', '.config', 'relocated'])
     rmSync(join(home(), d), { recursive: true, force: true });
   write(CLAUDE, JSON.stringify({ mcpServers: { fs: { type: 'stdio', command: 'npx', args: ['-y', 'fs'] } } }));
-  // Codex and Gemini have been set up on this machine (their config files exist).
+  // Codex and Antigravity have been set up on this machine (their config files exist).
   write(CODEX, 'model = "gpt-5"\n');
-  write(GEMINI, '{}');
+  write(AGY, '{}');
   setEnabled(true);
 });
 afterEach(() => {
@@ -157,7 +157,7 @@ describe('/api/mcp-sync', () => {
     const res = await app.inject({ method: 'POST', url: '/api/mcp-sync' });
     expect(res.json().data.applied).toBe(true);
     expect(readFileSync(join(home(), CODEX), 'utf8')).toContain('[mcp_servers.fs]');
-    expect(JSON.parse(readFileSync(join(home(), GEMINI), 'utf8')).mcpServers.fs.command).toBe('npx');
+    expect(JSON.parse(readFileSync(join(home(), AGY), 'utf8')).mcpServers.fs.command).toBe('npx');
   });
 
   it('never creates config for an enabled CLI that is not installed and has no config file', async () => {
@@ -176,9 +176,9 @@ describe('/api/mcp-sync', () => {
     const res = await app.inject({ method: 'POST', url: '/api/mcp-sync' });
     const ids = res.json().data.targets.map((t: { id: string }) => t.id);
     expect(ids).not.toContain('codex');
-    expect(ids).toContain('gemini');
+    expect(ids).toContain('antigravity');
     expect(readFileSync(join(home(), CODEX), 'utf8')).toBe(before);
-    expect(JSON.parse(readFileSync(join(home(), GEMINI), 'utf8')).mcpServers.fs.command).toBe('npx');
+    expect(JSON.parse(readFileSync(join(home(), AGY), 'utf8')).mcpServers.fs.command).toBe('npx');
   });
 
   it('lists installed, enabled agent CLIs without MCP support, and omits disabled, uninstalled ones and the shell', async () => {

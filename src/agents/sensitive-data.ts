@@ -116,12 +116,6 @@ export async function sensitiveLaunchRefusal(
   return undefined;
 }
 
-export const noAllowedOptionMessage = (agentName: string, ws: Workspace) =>
-  `"${ws.name}" holds sensitive data and ${agentName} has no allowed model. Add a model on this computer to its CLI list, or allow one of its sources in the workspace settings.`;
-
-export const noFreeCloudAllowedMessage = (agentName: string, ws: Workspace) =>
-  `"${ws.name}" refuses free cloud tiers and ${agentName} has no local or paid model.`;
-
 /** An agent working in a sensitive workspace may write only that workspace's own (project) memory. */
 export async function assertStaysHere(caseName: string | undefined, what: string): Promise<void> {
   const ws = await sensitiveWorkspaceForCase(caseName);

@@ -22,3 +22,11 @@ export function ProBanner() {
 export function SessionCollabBar() {
   return null;
 }
+
+/** Pro picks a person of the workspace to write to; Community Edition has one user. */
+export const NewDirectMessage = null;
+
+/** Pro says who can read a conversation with the person `name`. */
+export function directMessageNote(_name) {
+  return '';
+}

@@ -147,7 +147,7 @@ describe('Lead vs Worker tiered routing and $0 free fallback', () => {
     expect(v404?.modelScoped).toBe(true);
     const vFree = classifyLimit('Free usage exceeded, subscribe to Go [retrying in 1h 11m attempt #1]');
     expect(vFree?.modelScoped).toBeUndefined();
-    expect(vFree?.backoff).toBe(true);
+    expect(vFree?.cooldownMs).toBe(71 * 60_000);
   });
 
   it('spreads concurrent workers across different $0 free models instead of hammering slot #0 simultaneously', async () => {
