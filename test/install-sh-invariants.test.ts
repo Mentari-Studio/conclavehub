@@ -844,7 +844,6 @@ describe('install.sh review fixes for #460', () => {
     }
     const done = fn('print_done_screen', '\nupdate() {');
     expect(done).toContain('$(start_command_hint)');
-    expect(done).toContain('$(start_command_hint) --multiuser');
     expect(done).not.toMatch(/CONCLAVEHUB_HOST=0\.0\.0\.0 conclavehub web/);
   });
 
@@ -978,52 +977,13 @@ describe('install.sh multi-user guidance and reconfiguration', () => {
     }
   }
 
-  it('prints a binding-aware manual command after the aligned first-admin step', () => {
-    const output = drive(`
-      BIND_HOST=0.0.0.0; BIND_PASSWORD=x; BIND_BASE_URL=/conclavehub; CONCLAVEHUB_PORT=4000
-      print_done_screen 3 true
-    `);
-    expect(output).toMatch(/    Users     .*conclavehub users add <name> --admin/);
-    expect(output).toContain(
-      "CONCLAVEHUB_HOST=0.0.0.0 CONCLAVEHUB_PASSWORD='<your-password>' CONCLAVEHUB_BASE_URL=/conclavehub CONCLAVEHUB_PORT=4000 conclavehub web --multiuser"
-    );
-    expect(output.indexOf('conclavehub users add')).toBeLessThan(output.indexOf('conclavehub web --multiuser'));
-    expect(output).not.toMatch(/stop the running server|daemon-reload|launchctl (load|unload)/i);
-  });
-
-  it('prints the exact systemd edit and daemon reload', () => {
-    const output = drive('read_existing_binding; print_done_screen "" ""', { path: unit, content: '[Service]\n' });
-    expect(output).toContain('~/.config/systemd/user/conclavehub-web.service');
-    expect(output).toContain('Environment=CONCLAVEHUB_MULTIUSER=1');
-    expect(output).toContain('[Service]');
-    expect(output).toContain('systemctl --user daemon-reload && systemctl --user restart conclavehub-web');
-    expect(output).not.toContain('EnvironmentVariables');
-    // Next to a working service the manual start line would start a second server on the
-    // same data dir and tmux socket, so it is not printed there.
-    expect(output).not.toContain('conclavehub web --multiuser');
-  });
-
-  it('keeps the manual start line when the service setup failed', () => {
+  it('says so when the service setup failed, and offers no Pro accounts', () => {
     const output = drive('SERVICE_TYPE=systemd; read_existing_binding; print_done_screen 2 false', {
       path: unit,
       content: '[Service]\n',
     });
     expect(output).toContain('The service was set up but is not running yet');
-    expect(output).toContain('conclavehub web --multiuser');
-    expect(output).toContain('Environment=CONCLAVEHUB_MULTIUSER=1');
-  });
-
-  it('prints the exact LaunchAgent edit and unload/load sequence', () => {
-    const output = drive('read_existing_binding; print_done_screen "" ""', { path: agent, content: '<plist/>\n' });
-    const guidance = output.split('    Users     ')[1] ?? '';
-    expect(guidance).toContain('EnvironmentVariables');
-    expect(guidance).toContain('<key>CONCLAVEHUB_MULTIUSER</key><string>1</string>');
-    const unload = 'launchctl unload ~/Library/LaunchAgents/com.conclavehub.web.plist';
-    const load = 'launchctl load ~/Library/LaunchAgents/com.conclavehub.web.plist';
-    expect(guidance.indexOf(unload)).toBeGreaterThan(-1);
-    expect(guidance.indexOf(load)).toBeGreaterThan(guidance.indexOf(unload));
-    expect(guidance).not.toContain('daemon-reload');
-    expect(output).not.toContain('conclavehub web --multiuser');
+    expect(output).not.toMatch(/--multiuser|users add/);
   });
 
   it.each([
@@ -1069,7 +1029,7 @@ describe('install.sh multi-user guidance and reconfiguration', () => {
         /Environment=CONCLAVEHUB_MULTIUSER=1|<key>CONCLAVEHUB_MULTIUSER<\/key>\s*<string>1<\/string>/
       );
     } else {
-      expect(output).toContain('conclavehub users add');
+      expect(output).not.toContain('conclavehub users add');
       expect(service).toBe('');
     }
   });

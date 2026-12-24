@@ -360,7 +360,7 @@ print_security_notice() {
                 echo -e "      ${CYAN}•${NC} tailscale serve / cloudflared tunnel   ${DIM}(recommended)${NC}, or"
             fi
             echo -e "      ${CYAN}•${NC} ${CYAN}conclavehub web --host 0.0.0.0${NC}  AND set ${CYAN}CONCLAVEHUB_PASSWORD${NC}"
-            echo -e "    A non-loopback bind without a password still starts, but warns loudly."
+            echo -e "    Without a password it refuses to start on any other address."
             echo -e "    ${DIM}Details: docs/security-architecture.md${NC}"
         fi
     fi
@@ -4443,7 +4443,7 @@ print_done_screen() {
                 echo -e "    ${BOLD}Manage${NC}    ${CYAN}launchctl unload ~/Library/LaunchAgents/com.conclavehub.web.plist${NC}   # stop"
                 echo -e "              ${CYAN}launchctl load ~/Library/LaunchAgents/com.conclavehub.web.plist${NC}     # start"
                 echo -e "              ${CYAN}tail -f /tmp/conclavehub.log${NC}                                        # logs"
-                echo -e "    ${DIM}A LaunchAgent starts after you log in to this Mac. For a headless Mac see the wiki (Running As A Service).${NC}"
+                echo -e "    ${DIM}A LaunchAgent starts after you log in to this Mac.${NC}"
                 ;;
             launchd-daemon)
                 echo -e "    ${BOLD}Manage${NC}    ${CYAN}sudo launchctl kickstart -k system/com.conclavehub.web${NC}   # restart (picks up a new build)"
@@ -4466,39 +4466,13 @@ print_done_screen() {
             echo -e "              ${DIM}(the same variables apply to: conclavehub web -d)${NC}"
         fi
     fi
-    if [[ "$EXISTING_MULTIUSER" != "1" ]]; then
-        echo -e "    ${BOLD}Users${NC}     Create the first admin with ${CYAN}conclavehub users add <name> --admin${NC} before enabling multi-user mode."
-        # Only where no service runs: next to a working service this line would start a
-        # second server on the same data dir and tmux socket.
-        if [[ "$launch" != "2" || "$service_ok" != "true" ]]; then
-            echo -e "              To start manually, run ${CYAN}$(start_command_hint) --multiuser${NC}"
-        fi
-        if [[ "$launch" == "2" ]]; then
-            case "$svc" in
-                systemd)
-                    if [[ -f "$unit" ]]; then
-                        echo -e "              In ${CYAN}~/.config/systemd/user/conclavehub-web.service${NC}, add ${CYAN}Environment=CONCLAVEHUB_MULTIUSER=1${NC} under [Service]."
-                        echo -e "              Then run ${CYAN}systemctl --user daemon-reload && systemctl --user restart conclavehub-web${NC}"
-                    fi
-                    ;;
-                launchd)
-                    if [[ -f "$agent_plist" ]]; then
-                        echo -e "              In ${CYAN}~/Library/LaunchAgents/com.conclavehub.web.plist${NC}, add this entry to EnvironmentVariables."
-                        echo -e "              ${CYAN}<key>CONCLAVEHUB_MULTIUSER</key><string>1</string>${NC}"
-                        echo -e "              Then run ${CYAN}launchctl unload ~/Library/LaunchAgents/com.conclavehub.web.plist${NC}"
-                        echo -e "              followed by ${CYAN}launchctl load ~/Library/LaunchAgents/com.conclavehub.web.plist${NC}"
-                    fi
-                    ;;
-            esac
-        fi
-    fi
     if [[ -f "$INSTALL_DIR/$SOURCE_MARKER" && ! -d "$INSTALL_DIR/.git" ]]; then
         echo -e "    ${BOLD}Update${NC}    re-run the install line ${DIM}(installed without git, so the in-app updater is off)${NC}"
     else
         echo -e "    ${BOLD}Update${NC}    re-run the install line, or App Settings -> System -> Updates"
     fi
     echo -e "    ${BOLD}Terminal${NC}  ${CYAN}conclavehub tui${NC}   ${DIM}(session dashboard over SSH, e.g. from Termius)${NC}"
-    echo -e "    ${BOLD}Docs${NC}      https://github.com/Mentari-Studio/conclavehub/wiki"
+    echo -e "    ${BOLD}Docs${NC}      https://github.com/Mentari-Studio/conclavehub/blob/main/docs/conclavehub/GUIDE.md"
     if [[ -z "$ts_url" ]] && [[ "$BIND_HOST" != "0.0.0.0" ]]; then
         echo -e "    ${BOLD}Phone${NC}     ${CYAN}bash $INSTALL_DIR/install.sh tailscale${NC}   ${DIM}(HTTPS on your tailnet, recommended)${NC}"
     fi
