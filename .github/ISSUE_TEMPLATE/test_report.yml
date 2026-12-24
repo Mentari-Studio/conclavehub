@@ -1,0 +1,28 @@
+name: Test report
+description: You tried ConclaveHub on a device, system or coding agent that needs testing. Good news counts too.
+title: "Tested: "
+body:
+  - type: input
+    id: where
+    attributes:
+      label: What did you test on?
+      placeholder: "e.g. MacBook Air M3, macOS 26 / iPhone 15, Safari / Windows 11 / Grok CLI 1.2 on Ubuntu"
+    validations:
+      required: true
+  - type: checkboxes
+    id: works
+    attributes:
+      label: What worked?
+      options:
+        - label: Installing it, following only the README
+        - label: The setup wizard
+        - label: An agent answers in the chat
+        - label: An agent hands work to another agent
+        - label: Watch live (the Live Room)
+        - label: Typing into a session
+        - label: Sessions are still there after a restart of ConclaveHub
+  - type: textarea
+    id: broken
+    attributes:
+      label: What did not work, or looked wrong?
+      description: Steps, screenshots and log lines help. Remove keys and private names first.

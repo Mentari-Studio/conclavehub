@@ -72,15 +72,54 @@ Tests are tmux-safe by design: under vitest, the tmux layer becomes an in-memory
 - [`ARCHITECTURE.md`](../docs/conclavehub/ARCHITECTURE.md) explains how the pieces work together, [`security-architecture.md`](../docs/security-architecture.md) what protects them.
 - Third-party extension surfaces are documented in [`docs/extending-conclavehub.md`](../docs/extending-conclavehub.md).
 
-## Great first contributions
+## Where we need help
 
-These are well-fenced areas where a first PR is genuinely easy to get right:
+We work on Linux with four coding agents every day: Claude Code, OpenCode, Codex and Antigravity. Everything else has
+been tried little or not at all, so this is where you make the biggest difference.
 
-- **A new starter role or skill.** They are plain text files in `roles/` and `skills/`; copy one that is close to yours.
+### Test it on what you have
+
+No code needed. Try it, then fill in a
+[test report](https://github.com/Mentari-Studio/conclavehub/issues/new?template=test_report.yml), also when it all works.
+
+| Where                        | State                                                                   | Most useful to try                                           |
+| ---------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------ |
+| **macOS**                    | Should work, not tested by us                                           | Install from the README, agents, start at boot               |
+| **Windows 10 and 11**        | Runs without WSL, new                                                   | `install.ps1`, agents, sessions after a restart              |
+| **iPhone and iPad**          | The web page in Safari; there is no app                                 | Chat, Live Room, keyboard, dictation, add to the Home Screen |
+| **Android phone or tablet**  | The web page, and an early app in `deploy/android/`                     | Chat, terminal, the app's updates                            |
+| **Other Linux, ARM boards**  | We use Arch-based and Ubuntu systems                                    | Fedora, Debian, Raspberry Pi: install and sessions           |
+| **Local models**             | Ollama, llama.cpp and other OpenAI-compatible servers, through OpenCode | Which model can really do agent work, and on what hardware   |
+| **Screen readers, keyboard** | Labels are there, no real user has checked them                         | The wizard, the chat and the Live Room                       |
+
+### Support for another coding agent
+
+| Level                                   | Coding agents                                                                                                              | What is missing                                                     |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| **Has its own adapter**                 | GitHub Copilot, Pi, Grok, DeepSeek, oh-my-pi, jcode, Gemini CLI (off)                                                      | Someone who uses it daily: test it and fix what differs             |
+| **Has only a name and a command** (off) | Aider, Goose, Cline, Qwen Code, Kimi, Crush, Amp, Roo, Kilocode, Cursor Agent, Windsurf CLI, Continue CLI, Plandex, Mentat | Start options, model choice, resume, "is it busy?", then turn it on |
+| **Not there yet**                       | See "Soon will be supported" in the [guide](../docs/conclavehub/GUIDE.md#supported-coding-agents), or bring your own       | Everything                                                          |
+
+How to do it:
+
+1. Try it without code first: describe the program in `~/.conclavehub/clis.json` on your own computer.
+2. Copy the closest file in `src/config/cli-registry/stock/` (`grok.ts` is a short one), or extend its entry in `byoa.ts`,
+   and list it in `src/config/cli-registry/stock.ts`. No other file may check for a program by name.
+3. Run `npm run generate:cli-catalog` and `npm test -- cli-registry`. When the entry is on, tests tell you where else
+   it must be listed (the installer, the Docker image, the guide).
+4. Use it for real: start, answer, stop, resume, hand over a task. Say in the pull request which version you used and what you saw.
+
+### Good first pull requests
+
+- **A starter role or skill.** They are plain text files in `roles/` and `skills/`; copy one that is close to yours.
 - **Docs.** If you got stuck on something and then figured it out, the sentence that would have unstuck you is a PR.
 - Anything labeled [`good first issue`](https://github.com/Mentari-Studio/conclavehub/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
 
-Bigger things worth discussing first: support for another coding agent (one file each in `src/config/cli-registry/stock/`), and reports from real phones and tablets, which always find things emulation cannot.
+### Talk to us first
+
+Open a [Discussion](https://github.com/Mentari-Studio/conclavehub/discussions) before you build something large, such as
+an iPhone app, translations of the interface, or a new way to run sessions. Accounts for several people, single sign-on
+and team backups belong to ConclaveHub Pro, so we do not take them here.
 
 ## PR expectations
 

@@ -36,7 +36,7 @@ The details behind the [README](../../README.md).
    | **Your profile**               | A few lines about you, so your agents know how you like to work.                                                                                                                                                                                                           |
 
 <p align="center">
-  <img src="../images/conclavehub/setup-agents.png" alt="Wizard step 1: the coding agents found on this computer" width="760">
+  <img src="../images/conclavehub/setup-agents.png" alt="Wizard step 2: the coding agents found on this computer" width="760">
 </p>
 
 3. **Create a workspace.** On the home page: **New workspace**, pick a folder (your project) and the agents.
@@ -80,7 +80,7 @@ work in that folder. You can add more folders to a workspace, read-only or edita
 ### Live Room
 
 <p align="center">
-  <img src="../images/conclavehub/meeting.png" alt="The Live Room: the code an agent is changing, and a tile for each agent" width="760">
+  <img src="../images/conclavehub/meeting.png" alt="The Live Room: every agent of the team in one meeting, with what each is doing" width="760">
 </p>
 
 When agents work on a thread, its card in the chat shows **Watch live**. It opens the Live Room: one tile per agent with
@@ -429,8 +429,8 @@ ConclaveHub runs natively on Windows 10 (1809+) and Windows 11 using a built-in 
 
 ## Status and roadmap
 
-ConclaveHub is **early**. It works day to day for its authors, on Linux, with Claude Code, OpenCode, Copilot,
-Antigravity and Codex. Expect rough edges and breaking changes.
+ConclaveHub is **early**. It works day to day for its authors, on Linux, with Claude Code, OpenCode, Codex
+and Antigravity. For other systems and coding agents we [need testers](../../.github/CONTRIBUTING.md#where-we-need-help). Expect rough edges and breaking changes.
 
 Done: agents with memory, skills and reviews; org chart and delegation (also across computers); quota-aware
 switching between coding agents; workspaces with chat; Live Room; free mode.

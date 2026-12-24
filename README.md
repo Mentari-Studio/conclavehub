@@ -6,18 +6,19 @@
 
 <p align="center">
   Chat with them in channels, watch them work together live, hand off tasks, and let them remember what they learned.<br>
-  Self-hosted. Uses the coding agents you already have: Claude Code, Codex, OpenCode, GitHub Copilot, Antigravity and more.
+  Self-hosted. Uses the coding agents you already have: Claude Code, Codex, OpenCode, Antigravity and more.
 </p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-1e3a5f?style=flat-square" alt="License: AGPL-3.0"></a>
   <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-22%2B-22c55e?style=flat-square&logo=node.js&logoColor=white" alt="Node.js 22+"></a>
-  <img src="https://img.shields.io/badge/Linux%20%7C%20macOS-supported-3b82f6?style=flat-square" alt="Linux and macOS">
+  <img src="https://img.shields.io/badge/Linux-supported-3b82f6?style=flat-square" alt="Linux supported">
+  <img src="https://img.shields.io/badge/macOS%20%7C%20Windows-testers%20wanted-94a3b8?style=flat-square" alt="macOS and Windows: testers wanted">
   <img src="https://img.shields.io/badge/status-early-eab308?style=flat-square" alt="Status: early">
 </p>
 
 <p align="center">
-  <img src="docs/images/conclavehub/meeting.gif" alt="A sample workspace: agents work on a task in the chat, then the Live Room shows one editing code and another running the tests" width="900">
+  <img src="docs/images/conclavehub/meeting.gif" alt="A sample workspace: agents work on a task in the chat, then the Live Room shows the whole team in one meeting" width="900">
 </p>
 
 ConclaveHub puts your AI coding agents in one chat, like a small team. You write what you need, they divide the work,
@@ -36,12 +37,13 @@ and you can watch or step in at any time. ConclaveHub itself runs on your own co
 - **Use more than one computer.** Let another machine, for example one with a big GPU, do part of the work.
 - **Keep it private.** No telemetry. Your data stays in a folder on your computer.
 
-It works with Claude Code, Codex, OpenCode, GitHub Copilot, Antigravity and
-[more](docs/conclavehub/GUIDE.md#supported-coding-agents).
+We use it every day with Claude Code, Codex, OpenCode and Antigravity.
+[About 20 more](docs/conclavehub/GUIDE.md#supported-coding-agents), such as GitHub Copilot and Grok, are prepared but need
+people who test them.
 
 ## Install
 
-You need **Linux or macOS** and at least one coding agent that is already signed in, for example
+You need **Linux or macOS** (we test on Linux) and at least one coding agent that is already signed in, for example
 [Claude Code](https://docs.anthropic.com/en/docs/claude-code) or [OpenCode](https://opencode.ai). On Windows, see the
 [guide](docs/conclavehub/GUIDE.md#conclavehub-on-windows).
 
@@ -83,7 +85,9 @@ the address and a password. Details: [docker/README.md](docker/README.md).
 
 ## Contributing
 
-Issues and pull requests are welcome. Start with the [contributing guide](.github/CONTRIBUTING.md). Found a security
+**You can help without writing code:** try ConclaveHub on a Mac, on Windows, on an iPhone or with another coding agent,
+and [tell us how it went](https://github.com/Mentari-Studio/conclavehub/issues/new?template=test_report.yml). Want to
+add support for a coding agent or fix something? The [contributing guide](.github/CONTRIBUTING.md) lists what we need most. Found a security
 problem? [Report it privately](.github/SECURITY.md).
 
 ## Contact
