@@ -96,7 +96,7 @@ internal fun DecisionGatesBanner(api: Api, nav: Nav, live: Live) {
     val gates = workData(nav, api, live.generation) { parseDecisionGates(api.get("api/decisions?status=pending")) }
     LaunchedEffect(live, gates) {
         live.events.collect { (event, _) ->
-            if (event == "decision:pending" || event == "decision:resolved") gates.reload()
+            if (event == "decision:pending" || event == "decision:answered") gates.reload()
         }
     }
     val pending = gates.value.orEmpty()

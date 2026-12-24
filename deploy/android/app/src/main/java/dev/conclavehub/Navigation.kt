@@ -22,7 +22,7 @@ sealed interface Screen {
     data object Support : Screen
     data object Setup : Screen
     data object NewWorkspace : Screen
-    data class Global(val destination: Destination) : Screen
+    data class Global(val destination: Destination, val tab: String? = null) : Screen
     data class Space(val ws: Workspace, val channel: String = "general", val message: String? = null, val thread: String? = null) : Screen
     data class WorkspaceSettings(val ws: Workspace, val channel: String = "general") : Screen
     data class AgentDetail(val id: String) : Screen

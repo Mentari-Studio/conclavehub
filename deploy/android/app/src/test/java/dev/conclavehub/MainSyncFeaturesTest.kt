@@ -23,8 +23,8 @@ class MainSyncFeaturesTest {
     fun nonAdminSeesOnlyMemberDestinationsAndSettingsTabs() {
         assertEquals(listOf(Destination.Activity, Destination.Settings), visibleDestinations(admin = false))
         assertEquals(Destination.entries, visibleDestinations(admin = true))
-        assertEquals(listOf("Your profile", "Appearance", "Notifications", "App updates"), visibleSettingsTabs(admin = false))
-        assertTrue("Appearance" in visibleSettingsTabs(admin = true))
+        assertEquals(listOf("Your profile", "Notifications", "App updates"), visibleSettingsTabs(admin = false))
+        assertTrue("Safety" in visibleSettingsTabs(admin = true))
     }
 
     @Test

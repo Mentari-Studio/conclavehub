@@ -184,9 +184,9 @@ internal fun WebMenuItem(
 
 
 @Composable
-internal fun <T> WorkGrid(items: List<T>, content: @Composable (T, Modifier) -> Unit) {
+internal fun <T> WorkGrid(items: List<T>, minWidth: Int = 280, content: @Composable (T, Modifier) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val columns = ((maxWidth.value + 16) / 296).toInt().coerceIn(1, items.size.coerceAtLeast(1))
+        val columns = ((maxWidth.value + 16) / (minWidth + 16)).toInt().coerceIn(1, items.size.coerceAtLeast(1))
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             items.chunked(columns).forEach { group ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -200,12 +200,24 @@ internal fun <T> WorkGrid(items: List<T>, content: @Composable (T, Modifier) -> 
 
 
 @Composable
-internal fun WorkPageHeading(title: String, lead: String = "", action: @Composable () -> Unit = {}) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Bottom) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Head(title)
-            if (lead.isNotEmpty()) Meta(lead)
+internal fun WorkPageHeading(title: String, lead: String = "", action: @Composable (() -> Unit)? = null) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val text: @Composable (Modifier) -> Unit = { modifier ->
+            if (maxWidth >= 640.dp) Row(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Head(title)
+                if (lead.isNotEmpty()) Meta(lead)
+            } else Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Head(title)
+                if (lead.isNotEmpty()) Meta(lead)
+            }
         }
-        action()
+        if (action == null) text(Modifier.heightIn(min = Web.buttonHeight))
+        else if (maxWidth >= 640.dp) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            text(Modifier.weight(1f))
+            action()
+        } else Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            text(Modifier)
+            action()
+        }
     }
 }

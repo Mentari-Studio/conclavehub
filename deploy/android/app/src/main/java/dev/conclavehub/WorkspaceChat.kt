@@ -228,16 +228,17 @@ internal fun WorkspaceScreen(api: Api, live: Live, screen: Screen.Space, nav: Na
             jumpTarget = message.takeIf { thread == null }
         } else nav.push(Screen.Space(ws, id, message, thread))
     }
-    fun watchLive(m: Message) {
-        val origin = ThreadOrigin(ws.id, m.channel, m.id)
+    var roomChat by remember { mutableStateOf(false) }
+    fun watchLive(origin: ThreadOrigin) {
+        roomChat = false
         liveRoom = origin
         pipRoom = null
-        if (m.channel == channel && !settings) {
-            threadId = m.id
+        if (origin.channel == channel && !settings) {
+            threadId = origin.thread
             threadWide = desktop
             panel = null
         } else {
-            nav.push(Screen.Space(ws, m.channel, null, m.id))
+            nav.push(Screen.Space(ws, origin.channel, null, origin.thread))
         }
     }
     fun closeThread() {
@@ -635,6 +636,10 @@ internal fun WorkspaceScreen(api: Api, live: Live, screen: Screen.Space, nav: Na
     val ch = channels.firstOrNull { it.id == channel } ?: Channel(channel, "#$channel", "", null)
     val dm = ch.agentId != null
 
+    val mentionNames = remember(agents, account) {
+        val mine = listOfNotNull(account.username, account.displayName).map { it.lowercase() }.toSet() + broadcastNames
+        Mentions(agents.flatMap { listOf(it.id.lowercase(), it.name.lowercase()) }.toSet() + mine, mine)
+    }
     val sidebar: @Composable (Modifier) -> Unit = { mod ->
         ChatSidebar(api, ws, agents, channels, activeChannel, unread, lastTs, sidebarPrefs, drafts, status, mod,
             onChannel = { id ->
@@ -658,16 +663,12 @@ internal fun WorkspaceScreen(api: Api, live: Live, screen: Screen.Space, nav: Na
         Column(mod) {
             Row(Modifier.fillMaxWidth().heightIn(min = 61.dp).padding(start = 14.dp, end = 16.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                if (compact) QuietButton({ drawer = true }) { Text("Channels") }
+                if (compact) ShellIcon("Channels", MENU_ICON) { drawer = true }
                 Box {
-                    val titlePrefix = when {
-                        dm -> ""
-                        ch.private -> "🔒 "
-                        ch.readOnly -> "📢 "
-                        else -> ""
-                    }
                     QuietButton({ titleMenu = true }, contentPadding = PaddingValues(horizontal = 6.dp)) {
-                        Text(titlePrefix + ch.label + " ⌄", color = Web.text, style = MaterialTheme.typography.titleMedium)
+                        if (!dm) WebIcon(channelIcon(ch), Web.text, Modifier.padding(end = 4.dp).size(16.dp))
+                        Text(ch.label.removePrefix("#"), color = Web.text, style = webHead(16, 22), maxLines = 1)
+                        WebIcon("M6 9l6 6 6-6", Web.muted, Modifier.padding(start = 4.dp).size(14.dp))
                     }
                     WebMenu(titleMenu, { titleMenu = false }) {
                         ChannelMenu(ch, sidebarPrefs, ch.id in unread, { titleMenu = false }, admin = account.admin, guest = guest) { channelAction(ch, it) }
@@ -689,6 +690,10 @@ internal fun WorkspaceScreen(api: Api, live: Live, screen: Screen.Space, nav: Na
                         else -> Unit
                     }
                 }
+                if (!dm) {
+                    val room = threadLive.values.filter { it.live && it.key.startsWith("${ws.id}:$channel:") }.maxByOrNull { it.startedAt }
+                    WatchButton(room, compact) { room?.let { watchLive(ThreadOrigin(ws.id, channel, it.key.substringAfterLast(':'))) } }
+                }
                 if (dm) QuietButton({ openPanel("Info", ch) }) { Text("About " + ch.label) }
                 else if (account.admin) {
                     QuietButton(::goSettings, Modifier.semantics { contentDescription = "Team · " + ws.agents.size }) {
@@ -700,9 +705,9 @@ internal fun WorkspaceScreen(api: Api, live: Live, screen: Screen.Space, nav: Na
             }
             HorizontalDivider(color = Web.border)
             val pinsTab = if (pins.isEmpty()) "Pins" else "Pins (${pins.size})"
-            val tabs = listOf("Messages", "Files and links", pinsTab)
+            val tabs = listOf("Messages", "Files", pinsTab)
             val tab = when (panel?.kind) {
-                "Files and links" -> "Files and links"
+                "Files and links" -> "Files"
                 "Pins" -> pinsTab
                 else -> "Messages"
             }
@@ -711,7 +716,7 @@ internal fun WorkspaceScreen(api: Api, live: Live, screen: Screen.Space, nav: Na
                     when (it) {
                         "Messages" -> { panel = null; threadId = null }
                         pinsTab -> openPanel("Pins", ch)
-                        else -> openPanel(it, ch)
+                        else -> openPanel("Files and links", ch)
                     }
                 }
             }
@@ -759,7 +764,7 @@ internal fun WorkspaceScreen(api: Api, live: Live, screen: Screen.Space, nav: Na
                     liveCard = { m ->
                         threadLive[threadKey(ws.id, m.channel, m.id)]?.let { summary ->
                             ThreadLiveCard(api, nav, summary, agents, onAgent = openAgentFromLive,
-                                onWatch = { watchLive(m) })
+                                onWatch = { watchLive(ThreadOrigin(ws.id, m.channel, m.id)) })
                         }
                     }, action = ::messageAction)
                 if (ch.archived) {
@@ -790,7 +795,20 @@ internal fun WorkspaceScreen(api: Api, live: Live, screen: Screen.Space, nav: Na
     }
     val threadPane: @Composable (Modifier, String, Boolean) -> Unit = { mod, rootId, canWiden ->
         Column(mod) {
+            val room = liveRoom?.takeIf { it.workspace == ws.id && it.channel == channel && it.thread == rootId }
+            val live0 = room?.let { threadLive[it.key] }
+            if (room != null && live0 != null && !roomChat) {
+                val root = messages.find { it.id == rootId } ?: replies.find { it.id == rootId }
+                ThreadLiveRoom(api, nav, live, room, live0, agents, channelLink(api, ws.id, channel) + "?m=" + enc(rootId),
+                    title = firstChatLine(root?.text.orEmpty()).ifBlank { ch.label }, me = account, compact = !desktop,
+                    onThread = { roomChat = true }, onClose = {
+                        if (live0.live) pipRoom = room
+                        liveRoom = null
+                    })
+                return@Column
+            }
             Bar("Thread", ch.label, null) {
+                if (live0 != null) QuietButton({ roomChat = false }) { Text("Live Room") }
                 if (canWiden) PanelWidthButton(threadWide) { threadWide = !threadWide }
                 ShellIcon("Close Thread", CLOSE_ICON) { closeThread() }
             }
@@ -803,13 +821,6 @@ internal fun WorkspaceScreen(api: Api, live: Live, screen: Screen.Space, nav: Na
                 if (!dm && !ch.archived && root != null && (account.admin || (ws.membersWakeAgents && !guest))) {
                     ThreadDiscussBar(api, nav, ws, channel, rootId, root.text, agents, list.size)
                 }
-                if (liveRoom == origin && summary != null) {
-                    val threadLink = channelLink(api, ws.id, channel) + "?m=" + enc(rootId)
-                    ThreadLiveRoom(api, nav, live, origin, summary, agents, threadLink, compact = !desktop, onClose = {
-                        if (summary.live) pipRoom = origin
-                        liveRoom = null
-                    })
-                }
                 ChatTimeline(api, ws.id, agents, list, Modifier.weight(1f), user = account.username, admin = account.admin,
                     saved = saved, follows = follows, jumpTo = replyTarget.takeIf { replies.isNotEmpty() },
                     onJumped = { replyTarget = null }, onFile = { m, f -> openAttachment(messages + list, m, f) },
@@ -817,7 +828,7 @@ internal fun WorkspaceScreen(api: Api, live: Live, screen: Screen.Space, nav: Na
                     liveCard = if (watchingThisRoom) null else ({ m ->
                         threadLive[threadKey(ws.id, m.channel, m.id)]?.let { s ->
                             ThreadLiveCard(api, nav, s, agents, onAgent = openAgentFromLive,
-                                onWatch = { watchLive(m) })
+                                onWatch = { watchLive(ThreadOrigin(ws.id, m.channel, m.id)) })
                         }
                     }), action = ::messageAction)
                 val hint = if (channel == "tasks") {
@@ -844,7 +855,8 @@ internal fun WorkspaceScreen(api: Api, live: Live, screen: Screen.Space, nav: Na
         }
     }
 
-    CompositionLocalProvider(LocalChatLink provides ::openChatLink, LocalCustomEmoji provides CustomEmojiState(api, customEmojiNames)) {
+    CompositionLocalProvider(LocalChatLink provides ::openChatLink, LocalCustomEmoji provides CustomEmojiState(api, customEmojiNames),
+        LocalMentions provides mentionNames) {
         BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
             val sidebarMax = maxWidth * .4f
             val side = (sidebarWidth.takeIf { it > 0.dp } ?: 240.dp).coerceIn(180.dp, sidebarMax.coerceAtLeast(180.dp))
@@ -886,8 +898,9 @@ internal fun WorkspaceScreen(api: Api, live: Live, screen: Screen.Space, nav: Na
                 }
             }
 
+            val inRoom = !roomChat && showThreadFull && liveRoom?.let { it.workspace == ws.id && it.channel == channel && it.thread == threadId && it.key in threadLive } == true
             Row(Modifier.fillMaxSize()) {
-                if (desktop) {
+                if (desktop && !inRoom) {
                     sidebar(Modifier.width(side).fillMaxHeight())
                     ResizeHandle("Resize the sidebar", side, 180.dp, sidebarMax, fromRight = false, deviceKey = "sidebarWidth", api = api) {
                         sidebarWidth = it
@@ -939,7 +952,7 @@ internal fun WorkspaceScreen(api: Api, live: Live, screen: Screen.Space, nav: Na
                         }
                     },
                     onClose = { pipRoom = null },
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 170.dp),
                 )
             }
         }
@@ -1026,6 +1039,19 @@ private fun agentPresence(status: JSONObject, id: String?): String {
         value?.optBoolean("working") == true -> "Working"
         value?.optBoolean("alive") == true -> "Idle"
         else -> "Offline"
+    }
+}
+
+/** Opens the live work of this channel; off while nothing runs, as on the web. */
+@Composable
+private fun WatchButton(room: ThreadLiveSummary?, compact: Boolean, click: () -> Unit) {
+    val ink = when { room == null -> Web.muted; room.needs -> Web.errorInk; else -> Web.accent }
+    WebButton(click, Modifier.semantics(mergeDescendants = true) { contentDescription = if (room?.needs == true) "Watch live, needs your approval" else "Watch live" },
+        room != null, ink, Color.Transparent, if (room == null) Color.Transparent else Web.border, Web.rowHeight, PaddingValues(horizontal = 8.dp)) {
+        WebIcon("M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6", ink, Modifier.size(16.dp))
+        if (!compact) Text("Watch live", Modifier.padding(start = 6.dp), style = webText(13, FontWeight.SemiBold, 18))
+        if (room != null) Box(Modifier.padding(start = 6.dp).size(8.dp)
+            .background(if (room.needs) Web.alert else Web.ok, androidx.compose.foundation.shape.CircleShape))
     }
 }
 

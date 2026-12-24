@@ -28,6 +28,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalContext
@@ -124,12 +125,17 @@ internal fun EmojiDialog(title: String, emoji: List<ChatEmoji>, close: () -> Uni
     }, confirmButton = { QuietButton(close) { Text("Close") } })
 }
 
-private data class Format(val label: String, val glyph: String, val prefix: String, val suffix: String = "", val line: Boolean = false)
+private data class Format(val label: String, val icon: String, val prefix: String, val suffix: String = "", val line: Boolean = false)
 private val formats = listOf(
-    Format("Bold", "B", "**", "**"), Format("Italic", "I", "_", "_"), Format("Strikethrough", "S", "~~", "~~"),
-    Format("Heading", "H", "### ", line = true), Format("Link", "🔗", "[", "](https://)"),
-    Format("Code", "</>", "\u0060", "\u0060"), Format("Quote", "❝", "> ", line = true),
-    Format("Bulleted list", "•", "- ", line = true), Format("Numbered list", "1.", "1. ", line = true),
+    Format("Bold", "M6 12h9a4 4 0 0 1 0 8H6V4h8a4 4 0 0 1 0 8", "**", "**"),
+    Format("Italic", "M19 4h-9M14 20H5M15 4 9 20", "_", "_"),
+    Format("Strikethrough", "M16 4H9a3 3 0 0 0-2.83 4M14 12a4 4 0 0 1 0 8H6M4 12h16", "~~", "~~"),
+    Format("Heading", "M6 12h12M6 20V4M18 20V4", "### ", line = true),
+    Format("Link", "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71", "[", "](https://)"),
+    Format("Code", "M16 18l6-6-6-6M8 6l-6 6 6 6", "\u0060", "\u0060"),
+    Format("Quote", "M17 6H3M21 12H8M21 18H8M3 12v6", "> ", line = true),
+    Format("Bulleted list", "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01", "- ", line = true),
+    Format("Numbered list", "M10 6h11M10 12h11M10 18h11M4 6h1v4M4 10h2M6 18H4c0-1 2-2 2-3s-1-1.5-2-1", "1. ", line = true),
 )
 internal val slashHelp = listOf(
     "/goal @agent text" to "give an agent a goal",
@@ -173,6 +179,16 @@ private fun fileBody(resolver: ContentResolver, uri: Uri, size: Long, progress: 
                 }
             }
         }
+    }
+}
+
+/** One tool of the message box: a line icon, as on the web. */
+@Composable
+private fun ToolIcon(icon: String, label: String, enabled: Boolean = true, active: Boolean = false, primary: Boolean = false, width: Int = 34, click: () -> Unit) {
+    val fill = when { primary && enabled -> Web.accent; primary -> Web.surface3; active -> Web.accentSoft; else -> Color.Transparent }
+    val ink = when { primary && enabled -> Web.accentInk; active -> Web.accent; else -> Web.text2 }
+    WebButton(click, Modifier.width(width.dp).semantics { contentDescription = label }, enabled, ink, fill, Color.Transparent, 34.dp, PaddingValues(0.dp)) {
+        WebIcon(icon, ink, Modifier.size(if (primary) 16.dp else 18.dp))
     }
 }
 
@@ -314,6 +330,20 @@ internal fun ChatComposer(api: Api, nav: Nav, user: String, workspace: String, c
     fun insert(start: Int, end: Int, text: String, selection: TextRange = TextRange(start + text.length)) {
         change(TextFieldValue(value.text.replaceRange(start, end, text), selection))
     }
+    fun applyFormat(format: Format) {
+        val start = value.selection.min
+        val end = value.selection.max
+        if (format.line) {
+            val from = value.text.lastIndexOf('\n', start - 1) + 1
+            val marked = value.text.substring(from, end).split('\n').mapIndexed { index, line ->
+                (if (format.prefix == "1. ") (index + 1).toString() + ". " else format.prefix) + line
+            }.joinToString("\n")
+            insert(from, end, marked)
+        } else {
+            val marked = format.prefix + value.text.substring(start, end) + format.suffix
+            insert(start, end, marked, TextRange(start + format.prefix.length, end + format.prefix.length))
+        }
+    }
 
     val before = value.text.take(value.selection.end)
     val match = completion.find(before)?.takeIf { value.selection.collapsed }
@@ -362,6 +392,12 @@ internal fun ChatComposer(api: Api, nav: Nav, user: String, workspace: String, c
         var focused by remember { mutableStateOf(false) }
         Column(Modifier.fillMaxWidth().background(Web.surface, Web.control)
             .border(Web.stroke, if (focused) Web.borderStrong else Web.border, Web.control)) {
+            if (enabled && formatting && !preview) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 2.dp)) {
+                    formats.forEach { format -> ToolIcon(format.icon, format.label, enabled = !busy) { applyFormat(format) } }
+                }
+                androidx.compose.material3.HorizontalDivider(color = Web.border)
+            }
             if (preview) {
                 Column(Modifier.heightIn(max = 140.dp).verticalScroll(rememberScrollState()).padding(12.dp)) {
                     ChatBody(value.text, collapse = false)
@@ -409,67 +445,47 @@ internal fun ChatComposer(api: Api, nav: Nav, user: String, workspace: String, c
                 }
             }
             if (enabled) {
-                FlowRow(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    GlyphButton("+", "Attach files", enabled = !busy && attachments.size < 10) { picker.launch("*/*") }
-                    GlyphButton("Aa", if (formatting) "Hide formatting" else "Show formatting", active = formatting) {
-                        formatting = !formatting
-                        api.saveDeviceInt("hideChatFormatting", if (formatting) 0 else 1)
-                    }
-                    if (formatting && !preview) {
-                        formats.forEach { format ->
-                            GlyphButton(format.glyph, format.label, enabled = !busy) {
-                                val start = value.selection.min
-                                val end = value.selection.max
-                                if (format.line) {
-                                    val from = value.text.lastIndexOf('\n', start - 1) + 1
-                                    val marked = value.text.substring(from, end).split('\n').mapIndexed { index, line ->
-                                        (if (format.prefix == "1. ") (index + 1).toString() + ". " else format.prefix) + line
-                                    }.joinToString("\n")
-                                    insert(from, end, marked)
-                                } else {
-                                    val marked = format.prefix + value.text.substring(start, end) + format.suffix
-                                    val cursor = TextRange(start + format.prefix.length, end + format.prefix.length)
-                                    insert(start, end, marked, cursor)
-                                }
-                            }
+                Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                        ToolIcon("M12 5v14M5 12h14", "Attach files", enabled = !busy && attachments.size < 10) { picker.launch("*/*") }
+                        ToolIcon("M4 7V4h16v3M9 20h6M12 4v16", if (formatting) "Hide formatting" else "Show formatting", active = formatting) {
+                            formatting = !formatting
+                            api.saveDeviceInt("hideChatFormatting", if (formatting) 0 else 1)
                         }
+                        ToolIcon("M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01", "Emoji", enabled = !busy) { popup = "emoji" }
+                        ToolIcon("M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94", "Mention someone", enabled = !busy && !preview) {
+                            val start = value.selection.min
+                            insert(start, value.selection.max, if (start > 0 && !value.text[start - 1].isWhitespace()) " @" else "@")
+                        }
+                        ToolIcon("M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20M12 8v4M12 16h.01", "Message priority", enabled = !busy,
+                            active = priority.isNotEmpty() || ack) { popup = "priority" }
+                        ToolIcon("M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6",
+                            if (preview) "Back to editing" else "Preview", active = preview) { preview = !preview }
+                        ToolIcon("M12 15a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v7a3 3 0 0 0 3 3M19 11a7 7 0 0 1-14 0M12 18v4", "Voice dictation", enabled = !busy) {
+                            runCatching { voiceLauncher.launch(buildSpeechIntent("Dictate message")) }
+                                .onFailure { status = "Voice input not available on this device" }
+                        }
+                        if (onToggleTalkMode != null) ToolIcon("M11 5L6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13",
+                            if (talkMode) "Stop reading answers aloud" else "Read answers aloud", active = talkMode, click = onToggleTalkMode)
                     }
-                    GlyphButton("🙂", "Emoji", enabled = !busy) { popup = "emoji" }
-                    GlyphButton("🎤", "Voice dictation", enabled = !busy) {
-                        runCatching { voiceLauncher.launch(buildSpeechIntent("Dictate message")) }
-                            .onFailure { status = "Voice input not available on this device" }
-                    }
-                    if (onToggleTalkMode != null) {
-                        GlyphButton(
-                            if (talkMode) "🔊" else "🔈",
-                            if (talkMode) "Disable Talk Mode" else "Enable Talk Mode",
-                            active = talkMode,
-                        ) { onToggleTalkMode() }
-                    }
-                    GlyphButton("!", "Message priority", enabled = !busy, active = priority.isNotEmpty() || ack) { popup = "priority" }
-                    GlyphButton("👁", if (preview) "Back to editing" else "Preview", active = preview) { preview = !preview }
-                    QuietButton({
+                    if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 900 && thread == null) QuietButton({
                         ctrlEnter = !ctrlEnter
                         api.saveDeviceInt("chatCtrlEnter", if (ctrlEnter) 1 else 0)
-                    }, modifier = Modifier.semantics { contentDescription = "Change how a message is sent" },
-                        contentPadding = PaddingValues(horizontal = 4.dp)) {
-                        Text(if (ctrlEnter) "Ctrl+Enter to send · Enter for a new line" else "Enter to send · Shift+Enter for a new line",
-                            style = MaterialTheme.typography.labelMedium)
+                    }, modifier = Modifier.semantics { contentDescription = "Change how a message is sent" }) {
+                        Text(if (ctrlEnter) "Ctrl+Enter to send" else "Enter to send", color = Web.muted, style = MaterialTheme.typography.labelMedium)
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
-                        GlyphButton("➤", "Send", enabled = canSend, primary = true) { submit() }
-                        Box {
-                            GlyphButton("▾", "Schedule message", enabled = canSend, primary = true) { popup = "schedule" }
-                            WebMenu(popup == "schedule", { popup = "" }) {
-                                scheduleChoices().forEach { (label, at) ->
-                                    WebMenuItem({ Text(label) }, { submit(at) })
-                                }
-                                WebMenuItem({ Text("Choose a time") }, {
-                                    popup = ""
-                                    chooseDate(context) { submit(it) }
-                                })
+                    ToolIcon("M22 2 11 13M22 2l-7 20-4-9-9-4z", "Send", enabled = canSend, primary = true) { submit() }
+                    Spacer(Modifier.width(1.dp))
+                    Box {
+                        ToolIcon("M6 9l6 6 6-6", "Schedule message", enabled = canSend, primary = true, width = 24) { popup = "schedule" }
+                        WebMenu(popup == "schedule", { popup = "" }) {
+                            scheduleChoices().forEach { (label, at) ->
+                                WebMenuItem({ Text(label) }, { submit(at) })
                             }
+                            WebMenuItem({ Text("Choose a time") }, {
+                                popup = ""
+                                chooseDate(context) { submit(it) }
+                            })
                         }
                     }
                     if (maxMessage - value.text.length <= 1000) Meta((maxMessage - value.text.length).toString() + " left")

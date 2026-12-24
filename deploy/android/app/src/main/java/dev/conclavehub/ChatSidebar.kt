@@ -191,7 +191,7 @@ internal fun ChatSidebar(
         HorizontalDivider(color = Color.White.copy(alpha = .12f))
         Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            val filterLabel = "Find a channel or agent"
+            val filterLabel = "Filter channels or DMs"
             WebField(query, { query = it }, Modifier.weight(1f).semantics { contentDescription = filterLabel },
                 placeholder = { Text(filterLabel, maxLines = 1, overflow = TextOverflow.Clip, softWrap = false) },
                 singleLine = true, height = 28.dp, dark = true)
@@ -206,14 +206,15 @@ internal fun ChatSidebar(
         }
 
         LazyColumn(Modifier.weight(1f)) {
-            items(listOf("Threads", "Workspace files", "Drafts", "Scheduled", "Saved")) { panel ->
-                QuietButton({ openPanel(panel) }, Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp)) {
-                    Text(if (panel == "Workspace files") "Files and links" else panel, Modifier.weight(1f), color = Web.sideText,
-                        style = MaterialTheme.typography.bodyMedium)
-                    if (panel == "Threads" && threadUnread > 0) Badge(containerColor = Web.brand, contentColor = Web.text) {
+            items(quickLinks, key = { it.panel }) { link ->
+                Row(Modifier.fillMaxWidth().height(Web.rowHeight).clickable(role = androidx.compose.ui.semantics.Role.Button) { openPanel(link.panel) }
+                    .padding(start = 20.dp, end = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    WebIcon(link.icon, Web.sideText, Modifier.size(16.dp))
+                    Text(link.label, Modifier.weight(1f), color = Web.sideText, style = MaterialTheme.typography.bodyMedium)
+                    if (link.panel == "Threads" && threadUnread > 0) Badge(containerColor = Web.brand, contentColor = Color(0xFF3A2600)) {
                         Text(threadUnread.toString())
                     }
-                    if (panel == "Saved" && saved > 0) Text(saved.toString(), color = Web.sideText)
+                    if (link.panel == "Saved" && saved > 0) Text(saved.toString(), color = Web.sideText)
                 }
             }
             groups.filter { group ->
@@ -311,18 +312,10 @@ internal fun ChatSidebar(
                                             .background(dot, circle).border(Web.stroke, Web.side, circle))
                                     }
                                 }
-                                val prefix = when {
-                                    ch.agentId != null -> ""
-                                    ch.private -> "🔒  "
-                                    ch.readOnly -> "📢  "
-                                    else -> "#  "
-                                }
-                                val label = if (ch.agentId == null) prefix + ch.label.removePrefix("#") else ch.label
+                                else WebIcon(channelIcon(ch), labelColor, Modifier.size(15.dp))
+                                val label = ch.label.removePrefix("#")
                                 Text(label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, color = labelColor,
                                     fontWeight = if (n > 0 || ch.id == current) FontWeight.Bold else FontWeight.Normal)
-                                ch.agentId?.let(agentById::get)?.cli?.takeIf(String::isNotBlank)?.let {
-                                    Text(it, color = Web.sideText, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                                }
                                 if (ch.id in drafts) Text("✎", color = Web.sideText, modifier = Modifier.semantics { contentDescription = "Draft" })
                                 if (n > 0) Badge { Text(if (n >= 50) "50+" else n.toString()) }
                             }
@@ -355,6 +348,23 @@ internal fun ChatSidebar(
         }
         dragging?.let { Text("Move " + it.label, Modifier.padding(8.dp), color = Color.White) }
     }
+}
+
+private class QuickLink(val panel: String, val label: String, val icon: String)
+
+private val quickLinks = listOf(
+    QuickLink("Threads", "Threads", "M21 12a8 8 0 0 1-11.6 7.2L4 20l1-4.6A8 8 0 1 1 21 12zM9 10h7M9 14h4"),
+    QuickLink("Workspace files", "All files", "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6"),
+    QuickLink("Drafts", "Drafts", "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"),
+    QuickLink("Scheduled", "Scheduled", "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20M12 6v6l4 2"),
+    QuickLink("Saved", "Saved", "M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"),
+)
+
+/** Lock for a private channel, megaphone for a read-only one, else the # sign. */
+internal fun channelIcon(ch: Channel) = when {
+    ch.private -> "M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4"
+    ch.readOnly -> "M3 11l15-6v14L3 13zM7 14.5V19a2 2 0 0 0 4 0v-3M21 10v4"
+    else -> "M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"
 }
 
 @Composable

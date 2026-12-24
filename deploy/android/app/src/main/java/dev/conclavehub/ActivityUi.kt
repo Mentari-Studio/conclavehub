@@ -1,5 +1,6 @@
 package dev.conclavehub
 
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -15,14 +16,6 @@ import org.json.JSONObject
 
 internal fun agentName(agents: List<Agent>, id: String) = if (id == "human") "you" else agents.find { it.id == id }?.name ?: id
 
-internal fun taskColumn(state: String) = when (state) {
-    "queued" -> "Queued"
-    "running" -> "Running"
-    "failed", "review" -> "Needs you"
-    "done", "cancelled" -> "Done"
-    else -> null
-}
-
 @Composable
 internal fun taskData(api: Api, nav: Nav, live: Live): WorkData<List<JSONObject>> {
     val tasks = workData(nav, api, live.generation) { api.get("api/tasks").rows() }
@@ -32,99 +25,7 @@ internal fun taskData(api: Api, nav: Nav, live: Live): WorkData<List<JSONObject>
     return tasks
 }
 
-@Composable
-internal fun TaskBoard(api: Api, nav: Nav, live: Live, workspaces: List<Workspace>) {
-    val tasks = taskData(api, nav, live)
-    val directory = workData(nav, api) { Parse.agents(api.get("api/agents")) }
-    var filter by remember { mutableStateOf("") }
-    WorkPage {
-        Head("Task board")
-        Meta("Every task in every workspace. Open one to jump to its thread in #tasks.")
-        Choice("Workspace", filter, listOf("" to "All workspaces") + workspaces.map { it.caseName to it.name }) { filter = it }
-        var active by remember { mutableStateOf<String?>(null) }
-        WithWorkActions(nav, showFeedback = false) { action, run ->
-            WorkResult(tasks) { all ->
-                val list = all.filter { filter.isEmpty() || filter == it.optString("caseName") }.sortedByDescending { it.optLong("updatedAt") }
-                val groups = list.groupBy { taskColumn(it.optString("state")) }
-                val lanes = listOf("Queued", "Running", "Needs you", "Done")
-                val lane: @Composable (String) -> Unit = { name ->
-                    val entries = groups[name].orEmpty()
-                    Section("$name · ${entries.size}")
-                    if (entries.isEmpty()) Meta("No tasks here.")
-                    entries.forEach { t -> key(t.id()) {
-                        TaskCard(api, nav, t, directory.value.orEmpty(), workspaces,
-                            workspaces.find { it.caseName == t.optString("caseName") },
-                            tasks::reload, action, active == t.id()) { work ->
-                            active = t.id()
-                            run(work)
-                        }
-                    } }
-                }
-                BoxWithConstraints {
-                    if (maxWidth >= 800.dp) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        lanes.forEach { name ->
-                            Column(Modifier.weight(1f).background(Web.surface2, Web.panel).padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)) { lane(name) }
-                        }
-                    } else Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { lanes.forEach { lane(it) } }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TaskCard(api: Api, nav: Nav, t: JSONObject, agents: List<Agent>, workspaces: List<Workspace>, ws: Workspace?,
-                     reload: () -> Unit, state: WorkActions, active: Boolean, run: (suspend () -> Unit) -> Unit) {
-    val stateName = t.optString("state")
-    val origin = t.optJSONObject("origin")
-    val originWs = origin?.str("workspace")?.let { id -> workspaces.find { it.id == id } }
-    val originCh = origin?.str("channel")
-    val originThread = origin?.str("thread")
-    WorkBox {
-        Strong(t.optString("title"))
-        Meta(listOfNotNull(agentName(agents, t.optString("from")) + " → " + agentName(agents, t.optString("to")),
-            t.str("cli"), (originWs ?: ws)?.name, ago(t.optLong("updatedAt"))).joinToString(" · "))
-        (t.str("reason") ?: t.optJSONObject("result")?.str("summary"))?.let { Meta(it.take(160)) }
-        if (stateName == "review") Meta("Needs lead check")
-        if (active && state.busy) Meta("Updating task…")
-        Actions {
-            if (originWs != null && originCh != null && originThread != null) {
-                WorkButton("Open thread", enabled = !state.busy) {
-                    nav.push(Screen.Space(originWs, originCh, thread = originThread))
-                }
-            } else if (ws != null) WorkButton("Open thread", enabled = !state.busy) {
-                run {
-                    nav.push(Screen.Space(ws, "tasks", thread = api.taskThread(ws, t.id())))
-                }
-            }
-            if (stateName == "review") {
-                WorkButton("Accept", primary = true, enabled = !state.busy) {
-                    run { api.post("api/tasks/${enc(t.id())}/accept"); state.status = "Task accepted."; reload() }
-                }
-                WorkButton("Reject", enabled = !state.busy) {
-                    run { api.post("api/tasks/${enc(t.id())}/reject", json("reason" to "Needs revision")); state.status = "Task returned for revision."; reload() }
-                }
-            } else {
-                val verb = when (stateName) {
-                    "queued", "running" -> "Cancel"
-                    "failed" -> "Retry"
-                    else -> null
-                }
-                if (verb != null) WorkButton(verb, primary = verb == "Retry", enabled = !state.busy) {
-                    run {
-                        api.post("api/tasks/${enc(t.id())}/${verb.lowercase()}")
-                        state.status = if (verb == "Retry") "Task queued again." else "Task cancelled."
-                        reload()
-                    }
-                }
-            }
-        }
-        if (active) WorkFeedback(state)
-    }
-}
-
-private suspend fun Api.taskThread(ws: Workspace, taskId: String): String? {
+internal suspend fun Api.taskThread(ws: Workspace, taskId: String): String? {
     val path = "api/workspaces/${enc(ws.id)}/channels/tasks/messages?limit=200"
     var before = ""
     do {
@@ -171,7 +72,7 @@ internal fun ActivityPage(api: Api, nav: Nav, live: Live, workspaces: List<Works
     LaunchedEffect(live, decisions) {
         if (decisions == null) return@LaunchedEffect
         live.events.collect { (event, _) ->
-            if (event == "decision:pending" || event == "decision:resolved") decisions.reload()
+            if (event == "decision:pending" || event == "decision:answered") decisions.reload()
         }
     }
     val reminders = workData(nav, api, live.generation) { api.get("api/me/reminders").rows() }
@@ -183,8 +84,7 @@ internal fun ActivityPage(api: Api, nav: Nav, live: Live, workspaces: List<Works
     LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
     val agents = directory?.value.orEmpty()
     WorkPage {
-        Head("Activity")
-        Meta(if (admin) "Everything that needs you, from every workspace. Approvals first." else "Reminders and replies from your workspaces.")
+        WorkPageHeading("Activity", if (admin) "Everything that needs you, from every workspace. Approvals first." else "Reminders and replies from your workspaces.")
         if (decisions != null) {
             val dList = decisions.value.orEmpty()
             if (dList.isNotEmpty()) {
@@ -194,7 +94,10 @@ internal fun ActivityPage(api: Api, nav: Nav, live: Live, workspaces: List<Works
         }
         if (approvals != null) {
             val size = approvals.value.orEmpty().size
-            Section("Needs your approval" + if (size > 0) " · $size" else "")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Section("Needs your approval" + if (size > 0) " · $size" else "")
+                if (size > 0) ActionDot()
+            }
             WorkResult(approvals) { items ->
                 if (items.isEmpty()) Meta("Nothing waits for your approval.")
                 items.forEach { a -> key(a.id()) { Approval(api, nav, a, approvals::reload) } }
@@ -231,17 +134,25 @@ internal fun ActivityPage(api: Api, nav: Nav, live: Live, workspaces: List<Works
             val verb = if (e.optString("status") == "draft") "wrote a skill that waits for your OK" else "learned"
             Update(e.optLong("at"), "${agentName(agents, e.optString("agentId"))} $verb: ${e.optString("name")} v${e.optInt("version")}", e.str("blocked"))
         } + chat.value.orEmpty()
-        if (updates.isEmpty() && chat.value != null) Meta("Mentions and task changes will appear here.")
-        updates.sortedByDescending { it.at }.take(40).forEach { item ->
-            Row(Modifier.fillMaxWidth().then(if (item.screen == null) Modifier else Modifier.clickable { nav.push(item.screen) })
-                .padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text(item.text, color = if (item.screen != null) Web.accent else Web.text)
-                    item.detail?.let { Meta(it.take(200)) }
+        if (updates.isEmpty()) {
+            if (chat.value != null) EmptyBox("Nothing yet", "Mentions, replies and task changes will appear here.")
+        } else {
+            var query by remember { mutableStateOf("") }
+            WebField(query, { query = it }, Modifier.widthIn(max = 420.dp).fillMaxWidth(), singleLine = true, placeholder = { Text("Search activity") })
+            val q = query.trim()
+            val shown = updates.filter { q.isEmpty() || "${it.text} ${it.detail.orEmpty()}".contains(q, ignoreCase = true) }.sortedByDescending { it.at }
+            if (shown.isEmpty()) Meta("Nothing matches.")
+            Paged(shown, q, size = 10) { item ->
+                Row(Modifier.fillMaxWidth().then(if (item.screen == null) Modifier else Modifier.clickable { nav.push(item.screen) })
+                    .padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text(item.text, style = MaterialTheme.typography.labelLarge)
+                        item.detail?.let { Meta(it.take(200)) }
+                    }
+                    Meta(ago(item.at))
                 }
-                Meta(ago(item.at))
+                HorizontalDivider(color = Web.border)
             }
-            HorizontalDivider()
         }
         chat.error?.let { ErrorBanner(it) }
     }

@@ -7,8 +7,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -35,20 +33,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import kotlin.math.roundToInt
 
-private val OPEN_TASK_STATES = setOf("queued", "running")
-private val LIVE_STATE_RANK = mapOf("needs" to 0, "failed" to 1, "working" to 2, "queued" to 3, "cancelled" to 4, "done" to 5)
-private val LIVE_STATE_LABEL = mapOf(
+private val OPEN_TASK_STATES = setOf("blocked", "queued", "running", "review")
+private val LIVE_STATE_RANK = mapOf("needs" to 0, "failed" to 1, "working" to 2, "review" to 3, "queued" to 4, "cancelled" to 5, "done" to 6)
+internal val LIVE_STATE_LABEL = mapOf(
     "needs" to "Needs you",
     "failed" to "Failed",
     "working" to "Working",
+    "review" to "In review",
     "queued" to "Queued",
     "cancelled" to "Cancelled",
     "done" to "Done",
 )
-private val ROOM_THEMES = listOf("office" to "Office", "cafe" to "Café", "base" to "Base", "space" to "Space")
-private val ROOM_REACTIONS = listOf("👍", "👏", "🎉", "❤️", "😂", "👀")
 
 internal data class ThreadOrigin(val workspace: String, val channel: String, val thread: String) {
     val key: String get() = "$workspace:$channel:$thread"
@@ -120,7 +116,8 @@ internal fun computeThreadSummaries(tasks: List<JSONObject>, waiting: Set<String
             val workerSid = t.str("workerSessionId")
             val state = when (st) {
                 "running" -> if (workerSid != null && workerSid in waiting) "needs" else "working"
-                "queued" -> "queued"
+                "queued", "blocked" -> "queued"
+                "review" -> "review"
                 "failed" -> "failed"
                 "cancelled" -> "cancelled"
                 else -> "done"
@@ -463,7 +460,10 @@ internal fun ThreadLiveRoom(
     summary: ThreadLiveSummary,
     agents: List<Agent>,
     link: String,
+    title: String,
+    me: Account,
     compact: Boolean,
+    onThread: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -478,12 +478,9 @@ internal fun ThreadLiveRoom(
     var chatSessions by remember(origin.key) { mutableStateOf<Map<String, SessionInfo>>(emptyMap()) }
     var feed by remember(origin.key) { mutableStateOf(RoomActivityFeed()) }
     var target by remember(origin.key) { mutableStateOf("") }
-    var watching by remember(origin.key) { mutableStateOf<Set<String>>(emptySet()) }
-    var look by remember { mutableStateOf(api.deviceText("liveRoomLook")?.takeIf { it in setOf("work", "fun") } ?: "work") }
-    var roomTheme by remember { mutableStateOf(api.deviceText("liveRoomTheme")?.takeIf { t -> ROOM_THEMES.any { it.first == t } } ?: "office") }
-    var stagePin by remember(origin.key) { mutableStateOf<RoomStage?>(null) }
-    var burst by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(burst) { if (burst != null) { delay(2200); burst = null } }
+    var watching by remember(origin.key) { mutableStateOf("") }
+    var focus by remember(origin.key) { mutableStateOf("") }
+    var speaker by remember { mutableStateOf(api.deviceInt("liveRoomSpeaker") == 1) }
 
     fun name(id: String) = if (id == "human") "You" else agentMap[id]?.name ?: id
 
@@ -527,199 +524,81 @@ internal fun ThreadLiveRoom(
     }
 
     val sessions = remember(summary.tasks, chatSessions) { computeRoomSessions(summary.tasks, chatSessions) }
-    val stage = roomStageView(participants, feed, sessions, stagePin)
+    val stage = roomStageView(participants, feed, sessions, null)
     val activeTarget = target.takeIf { it in participants }
         ?: stage?.agent?.takeIf { it in participants }
         ?: summary.agents.firstOrNull { it.state == "working" }?.id?.takeIf { it in participants }
         ?: participants.firstOrNull().orEmpty()
 
-    Column(
-        modifier.fillMaxWidth().background(Web.surface2).border(Web.stroke, Web.border),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+    val lines = remember(feed, summary.tasks) { participants.associateWith { id -> agentTile(feed.agents[id], stateByAgent[id]) } }
+    fun show(id: String) { focus = id; target = id; speaker = true; api.saveDeviceInt("liveRoomSpeaker", 1) }
+
+    Column(modifier.fillMaxSize().background(Web.chrome)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("● Live Room", color = Web.working, style = webText(13, FontWeight.Bold))
-            if (!compact && look == "fun") {
-                Text(if (stagePin != null) "Pinned" else "Following", color = Web.muted, style = MaterialTheme.typography.labelSmall)
-                if (stagePin != null) QuietButton({ stagePin = null }) { Text("Follow") }
+            Text(if (summary.live) "LIVE" else "ENDED", Modifier.background(if (summary.live) Web.alert else Web.muted, Web.control).padding(horizontal = 8.dp, vertical = 2.dp),
+                color = Color.White, style = webText(12, FontWeight.Bold))
+            if (compact) Spacer(Modifier.weight(1f))
+            else Text(title, Modifier.weight(1f), color = Color.White, style = webHead(15, 20), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Segments(listOf("Grid", "Speaker"), if (speaker) "Speaker" else "Grid") {
+                speaker = it == "Speaker"
+                api.saveDeviceInt("liveRoomSpeaker", if (speaker) 1 else 0)
             }
-            Spacer(Modifier.weight(1f))
-            if (!compact) {
-                if (look == "fun") {
-                    Choice("", roomTheme, ROOM_THEMES) {
-                        roomTheme = it
-                        api.saveDeviceText("liveRoomTheme", it)
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    listOf("work" to "Work", "fun" to "Fun").forEach { (id, label) ->
-                        val active = look == id
-                        WebButton({
-                            look = id
-                            api.saveDeviceText("liveRoomLook", id)
-                        }, Modifier, true, if (active) Web.accentInk else Web.text,
-                            if (active) Web.accent else Web.surface, Web.border, 28.dp, PaddingValues(horizontal = 10.dp)) {
-                            Text(label, style = webText(12, FontWeight.SemiBold))
-                        }
-                    }
-                }
-            }
-            QuietButton(onClose) { Text("Minimize") }
+            RoomButton(CHAT_ICON, "Thread", onThread)
+            RoomButton(LEAVE_ICON, "Leave", onClose)
         }
-
+        if (compact) Text(title, Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp), color = Color.White, style = webHead(14, 19),
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (participants.isEmpty()) {
-            Text(if (summary.live || summary.needs) "Waiting for agents…" else "Work finished. See the recap below.",
-                Modifier.padding(horizontal = 12.dp), color = Web.muted, style = MaterialTheme.typography.bodySmall)
-        } else if (compact) {
-            val pagerState = rememberPagerState(pageCount = { participants.size })
-            LaunchedEffect(pagerState.currentPage, participants) {
-                participants.getOrNull(pagerState.currentPage)?.let { target = it }
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text(if (summary.live || summary.needs) "Waiting for agents…" else "Work finished.", color = Web.sideText)
             }
-            HorizontalPager(pagerState, Modifier.fillMaxWidth().heightIn(min = 210.dp, max = 300.dp)) { page ->
-                val agentId = participants[page]
-                LiveAgentCell(api, nav, agentId, agentMap[agentId], stateByAgent[agentId], feed.agents[agentId],
-                    sessions[agentId], agentId in watching, {
-                        watching = if (agentId in watching) watching - agentId else watching + agentId
-                    }, { target = agentId }, ::name, feed.tasks, Modifier.fillMaxSize().padding(horizontal = 12.dp))
-            }
-            if (participants.size > 1) {
-                val scope = rememberCoroutineScope()
-                Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.Center) {
-                    participants.forEachIndexed { i, id ->
-                        val current = i == pagerState.currentPage
-                        Box(Modifier.padding(horizontal = 4.dp).size(if (current) 10.dp else 8.dp)
-                            .clip(CircleShape)
-                            .background(if (current) Web.accent else Web.borderStrong)
-                            .semantics { contentDescription = name(id) }
-                            .clickable(role = Role.Button) { scope.launch { pagerState.animateScrollToPage(i) } })
-                    }
-                }
-            }
-        } else if (look == "work") {
-            Column(Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                participants.forEach { agentId ->
-                    LiveAgentCell(api, nav, agentId, agentMap[agentId], stateByAgent[agentId], feed.agents[agentId],
-                        sessions[agentId], agentId in watching, {
-                            watching = if (agentId in watching) watching - agentId else watching + agentId
-                        }, { target = agentId }, ::name, feed.tasks, Modifier.fillMaxWidth().heightIn(min = 150.dp, max = 240.dp))
-                }
-            }
-        } else {
-            val themeBg = when (roomTheme) {
-                "cafe" -> Color(0xFF2B2118)
-                "base" -> Color(0xFF1A252C)
-                "space" -> Color(0xFF0E1428)
-                else -> Web.chrome
-            }
-            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp).background(themeBg, Web.panel).padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    participants.forEach { id ->
-                        val agent = agentMap[id]
-                        val st = stateByAgent[id]
-                        val sid = sessions[id]?.id?.takeIf { it.isNotEmpty() }
-                        Column(Modifier.width(120.dp).background(Color.White.copy(alpha = .08f), Web.panel)
-                            .border(Web.stroke, if (stage?.agent == id) Web.brand else Color.White.copy(alpha = .14f), Web.panel)
-                            .padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            ChatAvatar(api, id, agent?.name ?: id, "agent", agent?.avatar.orEmpty(), 40.dp)
-                            Text(agent?.name ?: id, color = Color.White, style = webText(12, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            st?.let {
-                                Text(LIVE_STATE_LABEL[it.state] ?: it.state, color = stateColor(it.state), style = webText(10, FontWeight.Bold))
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                if (sid != null) QuietButton({ stagePin = RoomStage("live", id, sessionId = sid) }, contentPadding = PaddingValues(horizontal = 4.dp)) {
-                                    Text("Watch", color = Web.brand, style = webText(11))
-                                }
-                                QuietButton({ target = id }, contentPadding = PaddingValues(horizontal = 4.dp)) {
-                                    Text("Step in", color = Color.White, style = webText(11))
-                                }
-                            }
+        } else if (!speaker) BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp)) {
+            val everyone = participants + "human"
+            val columns = tileColumns(everyone.size, maxWidth.value, maxHeight.value, 10f, if (compact) 150f else 220f)
+            val fit = (maxHeight - 10.dp * (((everyone.size + columns - 1) / columns) - 1)) / ((everyone.size + columns - 1) / columns) * (16f / 9f)
+            val width = minOf((maxWidth - 10.dp * (columns - 1)) / columns, fit.coerceAtLeast(if (compact) 150.dp else 220.dp))
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally) {
+                everyone.chunked(columns).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        row.forEach { id ->
+                            if (id == "human") MeTile(api, me, Modifier.width(width))
+                            else AgentTile(api, id, agentMap[id], lines[id], id == activeTarget && feed.agents[id]?.optJSONObject("active") != null, Modifier.width(width)) { show(id) }
                         }
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    ROOM_REACTIONS.forEach { e ->
-                        QuietButton({ burst = e }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text(e) }
-                    }
-                    burst?.let { Text("$it  (on this screen)", color = Web.sideText, style = MaterialTheme.typography.labelSmall) }
-                }
-            }
-            if (stage != null) {
-                val stageSession = stage.agent?.let(sessions::get)?.takeIf { it.id.isNotEmpty() }
-                RoomStageView(api, nav, stage, stageSession, feed.tasks, ::name,
-                    Modifier.fillMaxWidth().height(210.dp).padding(horizontal = 12.dp),
-                    pinned = stagePin != null, pin = { stagePin = it }, stop = { stagePin = null })
-            }
-        }
-
-        if (activeTarget.isNotEmpty()) {
-            LiveStepInBar(api, nav, origin, activeTarget, participants, ::name, { target = it }, link)
-        }
-    }
-}
-
-@Composable
-private fun LiveAgentCell(
-    api: Api,
-    nav: Nav,
-    agentId: String,
-    agent: Agent?,
-    st: ThreadAgentState?,
-    data: JSONObject?,
-    session: SessionInfo?,
-    watching: Boolean,
-    toggleWatch: () -> Unit,
-    onStepIn: () -> Unit,
-    name: (String) -> String,
-    tasks: List<JSONObject>,
-    modifier: Modifier,
-) {
-    val cell = computeCellStage(agentId, data, session, watching)
-    val usage = remember(data) {
-        listOfNotNull(
-            data?.str("model"),
-            data?.takeUnless { it.isNull("context") }?.optDouble("context")?.takeIf { !it.isNaN() }?.let { "context ${it.roundToInt()}%" },
-            data?.takeUnless { it.isNull("planRemaining") }?.optDouble("planRemaining")?.takeIf { !it.isNaN() }?.let { "plan ${it.roundToInt()}% left" },
-            data?.optLong("tokens")?.takeIf { it > 0L }?.let { "$it tokens" },
-        ).joinToString(" · ")
-    }
-    Column(modifier.background(Web.surface, Web.panel).border(Web.stroke, Web.border, Web.panel).padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            ChatAvatar(api, agentId, agent?.name ?: agentId, "agent", agent?.avatar.orEmpty(), 22.dp)
-            Text(agent?.name ?: agentId, style = webText(13, FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            st?.let {
-                Text(LIVE_STATE_LABEL[it.state] ?: it.state,
-                    Modifier.background(stateColor(it.state).copy(alpha = .14f), Web.control).padding(horizontal = 6.dp, vertical = 1.dp),
-                    color = stateColor(it.state), style = webText(10, FontWeight.Bold))
-            }
-            Spacer(Modifier.weight(1f))
-            if (session != null && session.id.isNotEmpty()) {
-                QuietButton(toggleWatch, contentPadding = PaddingValues(horizontal = 6.dp)) {
-                    Text(if (watching) "Latest" else "Watch", style = webText(12, FontWeight.SemiBold))
-                }
-            }
-            QuietButton(onStepIn, contentPadding = PaddingValues(horizontal = 6.dp)) {
-                Text("Step in", style = webText(12, FontWeight.SemiBold))
-            }
-        }
-        if (usage.isNotEmpty()) Text(usage, color = Web.muted, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (cell == null) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-                Text("No screen yet.", color = Web.muted, style = MaterialTheme.typography.bodySmall)
-            }
-        } else if (cell.kind == "live" && session != null && session.id.isNotEmpty()) {
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                key(session.id) {
-                    TerminalScreen(api, session, null, nav::signedOut, showHeader = false)
-                }
             }
         } else {
-            RoomStageView(api, nav, cell, session, tasks, name, Modifier.weight(1f).fillMaxWidth(),
-                pinned = false, pin = {}, stop = {})
+            val shown = focus.takeIf { it in participants } ?: activeTarget
+            val session = sessions[shown]?.takeIf { it.id.isNotEmpty() }
+            val screen = computeCellStage(shown, feed.agents[shown], session, watching == shown)
+            val stageView: @Composable (Modifier) -> Unit = { mod ->
+                Column(mod, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (screen == null) AgentTile(api, shown, agentMap[shown], lines[shown], true, Modifier.weight(1f).fillMaxWidth(), wide = true) {}
+                    else if (screen.kind == "live" && session != null) Box(Modifier.weight(1f).fillMaxWidth()) {
+                        key(session.id) { TerminalScreen(api, session, null, nav::signedOut, showHeader = false) }
+                    } else RoomStageView(api, nav, screen, session, feed.tasks, ::name, Modifier.weight(1f).fillMaxWidth(), pinned = false, pin = {}, stop = {})
+                    if (session != null) RoomButton(SCREEN_ICON, if (watching == shown) "Show latest step" else "Watch ${name(shown)}'s terminal") {
+                        watching = if (watching == shown) "" else shown
+                    }
+                }
+            }
+            val others = participants.filterNot { it == shown }
+            if (compact) Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                stageView(Modifier.weight(1f).fillMaxWidth())
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    others.forEach { id -> AgentTile(api, id, agentMap[id], lines[id], false, Modifier.width(140.dp)) { show(id) } }
+                }
+            } else Row(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                stageView(Modifier.weight(1f).fillMaxHeight())
+                Column(Modifier.width(200.dp).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    others.forEach { id -> AgentTile(api, id, agentMap[id], lines[id], false, Modifier.fillMaxWidth()) { show(id) } }
+                }
+            }
+        }
+        if (activeTarget.isNotEmpty()) Box(Modifier.padding(top = 8.dp).background(Web.surface).padding(top = 10.dp)) {
+            LiveStepInBar(api, nav, origin, activeTarget, participants, ::name, { target = it }, link)
         }
     }
 }

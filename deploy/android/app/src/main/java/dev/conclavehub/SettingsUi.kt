@@ -19,74 +19,88 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-private val adminSettingsTabs = listOf(
-    "Your profile", "Coding agents", "Models", "Computers", "Safety", "Remote access",
-    "Backups", "Appearance", "Announcement", "Notifications", "App updates", "Setup",
-)
-private val memberSettingsTabs = listOf("Your profile", "Appearance", "Notifications", "App updates")
+private class SettingsTab(val name: String, val icon: String, val lead: String, val memberToo: Boolean = false)
 
-internal fun visibleSettingsTabs(admin: Boolean): List<String> = if (admin) adminSettingsTabs else memberSettingsTabs
+private val settingsGroups = listOf(
+    "You" to listOf(
+        SettingsTab("Your profile", "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8", "Your name, your avatar, and how ConclaveHub looks for you.", true),
+        SettingsTab("Notifications", "M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0", "What reaches you, and where.", true),
+    ),
+    "AI & Agents" to listOf(
+        SettingsTab("Coding CLIs", "M4 17l6-6-6-6M12 19h8", "The programs that run your agents on this computer."),
+        SettingsTab("Model Providers", "M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10", "Where your agents get their models: your plans, free services, or your own keys."),
+        SettingsTab("Model priority", "M10 6h11M10 12h11M10 18h11M4 4v4M3 8h2M3 11h3l-3 3h3M3 16h3v4H3", "When agents move on to the next model on their list."),
+    ),
+    "Connections" to listOf(
+        SettingsTab("Computers", "M3 4h18v12H3zM8 20h8M12 16v4", "The computers your agents can run on."),
+        SettingsTab("Remote access", "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20M2 12h20M12 2c6 6 6 14 0 20M12 2c-6 6-6 14 0 20", "Open ConclaveHub from your phone or another computer."),
+    ),
+    "Workspace" to listOf(
+        SettingsTab("Announcement", "M3 11l15-6v14L3 13zM7 14.5V19a2 2 0 0 0 4 0v-3M21 10v4", "A banner everyone sees at the top of the app."),
+    ),
+    "Security & Privacy" to listOf(
+        SettingsTab("Safety", "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10M9 12l2 2 4-4", "What agents may not do, and how to stop them."),
+        SettingsTab("Backups", "M3 4h18v5H3zM5 9v11h14V9M10 13h4", "Save a copy of your data, or restore one."),
+    ),
+    "System" to listOf(
+        SettingsTab("App updates", "M12 3v12M7 10l5 5 5-5M4 21h16", "The version of this app.", true),
+        SettingsTab("Setup", "M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5", "Go through the first setup again. Nothing is deleted; every step can be skipped."),
+    ),
+)
+
+private fun settingsFor(admin: Boolean) =
+    settingsGroups.map { (group, tabs) -> group to tabs.filter { admin || it.memberToo } }.filter { it.second.isNotEmpty() }
+
+internal fun visibleSettingsTabs(admin: Boolean): List<String> = settingsFor(admin).flatMap { it.second }.map { it.name }
 
 @Composable
-internal fun SettingsScreen(api: Api, nav: Nav, account: Account, focused: Boolean, profileChanged: (JSONObject) -> Unit) {
-    val tabs = remember(account.admin) { visibleSettingsTabs(account.admin) }
-    var selected by remember(tabs) { mutableStateOf(tabs.first()) }
-    val uri = LocalUriHandler.current
-    val body: @Composable () -> Unit = {
-        key(selected) {
-            WorkColumn(Modifier.widthIn(max = 900.dp).fillMaxSize().imePadding()) {
-                val lead = when (selected) {
-                    "Setup" -> "Run the first-run setup again. Nothing is deleted; every step can be skipped."
-                    else -> ""
-                }
-                WorkPageHeading(selected, lead) {
-                    if (selected == "Setup" && account.admin) {
-                        WorkButton("Open setup", primary = true) { nav.push(Screen.Setup) }
+internal fun SettingsScreen(api: Api, nav: Nav, account: Account, focused: Boolean, start: String? = null, profileChanged: (JSONObject) -> Unit) {
+    val groups = remember(account.admin) { settingsFor(account.admin) }
+    val tabs = groups.flatMap { it.second }
+    var picked by remember(tabs.size, start) { mutableStateOf(start?.takeIf { name -> tabs.any { it.name == name } }) }
+    val current = tabs.find { it.name == picked } ?: tabs.first()
+    WorkSplit(picked != null, { picked = null }, "Settings", { modifier ->
+        WorkNav("Settings", null, {}, modifier) {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                groups.forEach { (group, items) ->
+                    Text(group, Modifier.padding(start = 16.dp, top = 10.dp, bottom = 4.dp), color = Web.muted,
+                        style = webText(12, androidx.compose.ui.text.font.FontWeight.SemiBold, 16))
+                    items.forEach { tab ->
+                        val on = tab == current
+                        WorkNavItem(tab.name, "", on, { picked = tab.name }) {
+                            WebIcon(tab.icon, if (on) Web.accent else Web.muted, Modifier.size(18.dp))
+                        }
                     }
                 }
-                when (selected) {
-                    "Your profile" -> ProfileForm(api, nav, account, onSaved = { profileChanged(it) })
-                    "Coding agents" -> CodingAgentsForm(api, nav, account.admin)
-                    "Models" -> ModelsForm(api, nav)
+            }
+        }
+    }) {
+        key(current.name) {
+            WorkColumn(Modifier.widthIn(max = 920.dp).fillMaxSize().imePadding()) {
+                WorkPageHeading(current.name, current.lead, if (current.name != "Setup") null else ({
+                    WorkButton("Open setup", primary = true) { nav.push(Screen.Setup) }
+                }))
+                when (current.name) {
+                    "Your profile" -> {
+                        ProfileForm(api, nav, account, onSaved = { profileChanged(it) })
+                        AppearanceSettings(api, focused)
+                    }
+                    "Coding CLIs" -> CodingAgentsForm(api, nav, account.admin)
+                    "Model Providers" -> ModelsForm(api, nav)
+                    "Model priority" -> {
+                        val usage = workData(nav, api) { api.get("api/agents/usage").rows() }
+                        QuotaFloors(api, nav, usage.value.orEmpty())
+                        Meta("The order of models for one agent is on that agent's page.")
+                    }
                     "Computers" -> MemberComputerForm(api, nav)
                     "Safety" -> SafetySettings(api, nav, account.admin)
                     "Remote access" -> RemoteAccessSettings(api, nav)
                     "Backups" -> BackupSettings(api, nav, account.admin)
-                    "Appearance" -> AppearanceSettings(api, focused)
                     "Announcement" -> AnnouncementSettings(api, nav, account.admin)
                     "Notifications" -> NotificationSettings(api, nav, focused)
                     "App updates" -> AppUpdatesSettings(api)
-                    "Setup" -> if (!account.admin) Meta("Only an admin can open setup.")
                 }
             }
-        }
-    }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        if (maxWidth >= 700.dp) Row(Modifier.fillMaxSize()) {
-            Column(Modifier.width(280.dp).fillMaxHeight().background(Web.side).verticalScroll(rememberScrollState())
-                .padding(vertical = 16.dp)) {
-                Text("Settings", Modifier.padding(start = 16.dp, bottom = 13.dp), color = Color.White,
-                    style = MaterialTheme.typography.titleLarge)
-                tabs.forEach { label ->
-                    val active = label == selected
-                    Box(Modifier.fillMaxWidth().heightIn(min = 38.dp)
-                        .background(if (active) Color.White.copy(alpha = .08f) else Color.Transparent)
-                        .selectable(active, role = Role.Tab) { selected = label }) {
-                        if (active) Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterStart) {
-                            Spacer(Modifier.width(4.dp).fillMaxHeight().background(Web.brand))
-                        }
-                        Text(label, Modifier.align(Alignment.CenterStart).padding(start = 20.dp),
-                            color = if (active) Color.White else Web.sideText)
-                    }
-                    Spacer(Modifier.height(8.dp))
-                }
-            }
-            Box(Modifier.weight(1f)) { body() }
-        } else Column(Modifier.fillMaxSize()) {
-            Box(Modifier.padding(horizontal = 16.dp)) {
-                Choice("Settings", selected, tabs.map { it to it }) { selected = it }
-            }
-            Box(Modifier.weight(1f)) { body() }
         }
     }
 }

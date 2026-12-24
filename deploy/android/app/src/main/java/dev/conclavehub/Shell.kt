@@ -80,13 +80,13 @@ import kotlinx.coroutines.Job
 import org.json.JSONArray
 import org.json.JSONObject
 
-private enum class Connection(val label: String) { Connecting("Connecting"), Connected("Connected"), Reconnecting("Reconnecting") }
+internal enum class Connection(val label: String) { Connecting("Connecting"), Connected("Connected"), Reconnecting("Reconnecting") }
 
 internal const val CLOSE_ICON = "M6 6l12 12M18 6L6 18"
-private const val HELP_ICON = "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"
-private const val MENU_ICON = "M3 6h18M3 12h18M3 18h18"
+internal const val HELP_ICON = "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"
+internal const val MENU_ICON = "M3 6h18M3 12h18M3 18h18"
 private const val SEARCH_ICON = "M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16M21 21l-4.3-4.3"
-private const val ADD_ICON = "M5 12h14M12 5v14"
+internal const val ADD_ICON = "M5 12h14M12 5v14"
 
 @Composable
 internal fun WebIcon(path: String, color: Color, modifier: Modifier = Modifier.size(20.dp)) {
@@ -99,17 +99,18 @@ internal fun WebIcon(path: String, color: Color, modifier: Modifier = Modifier.s
 }
 
 @Composable
-internal fun Brand(header: Boolean = false, modifier: Modifier = Modifier) {
+internal fun Brand(header: Boolean = false, compact: Boolean = false, modifier: Modifier = Modifier) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Image(painterResource(R.drawable.conclavehub_logo), null, Modifier.size(if (header) 22.dp else 32.dp))
+        if (compact) return@Row
         Spacer(Modifier.width(if (header) 8.dp else 10.dp))
         Text(
             buildAnnotatedString {
-                append("Con")
-                withStyle(SpanStyle(color = if (header) Web.brand else Web.brandInk)) { append("clave") }
+                append("Conclave")
+                withStyle(SpanStyle(color = if (header) Web.brand else Web.brandInk)) { append("Hub") }
             },
             color = if (header) Color.White else Web.text,
-            style = if (header) webText(16, FontWeight.Bold) else webText(28, FontWeight.SemiBold),
+            style = if (header) webHead(16) else webHead(28),
         )
     }
 }
@@ -223,6 +224,7 @@ internal fun Shell(
                 JSONArray(api.get("api/me/reminders")).objects { it }.count { it.optLong("due") <= now }
             } ?: 0
             globalBadges[Destination.Activity] = approvals + due
+            globalBadges[Destination.Assistant] = approvals + due
             delay(10_000)
         }
     }
@@ -328,8 +330,8 @@ internal fun Shell(
         val chatHeader = screen is Screen.Space || screen is Screen.WorkspaceSettings
         Column(Modifier.fillMaxSize()) {
             GlobalHeader(
-                api, nav, account, connection, prefs?.optJSONObject("status"),
-                showMenu = ready && !desktop,
+                api, nav, account, connection, live, prefs?.optJSONObject("status"),
+                phone = ready && !desktop,
                 search = workspace?.name?.takeIf { ready && chatHeader },
                 mentions = if (chatHeader && workspace != null) mentions.optInt(workspace.id) else totalMentions,
                 onSearch = { nav.workspaceAction?.invoke("Search") },
@@ -337,7 +339,6 @@ internal fun Shell(
                 onMentions = { nav.workspaceAction?.invoke("Recent mentions") },
                 onSaved = { nav.workspaceAction?.invoke("Saved") },
                 onHome = { if (ready) nav.push(Screen.Home) },
-                onDestination = { nav.push(Screen.Global(it)) },
                 onShortcuts = { shortcuts = true },
                 onSupport = { if (ready) nav.push(Screen.Support) },
                 onStatus = { status -> prefs = JSONObject(prefs?.toString() ?: "{}").put("status", status) },
@@ -376,6 +377,8 @@ internal fun Shell(
                 )
                 Box(Modifier.weight(1f).fillMaxHeight()) { content(live, workspaces, loadError, desktop, unread) { revision++ } }
             }
+            // The chat keeps the whole height for messages, as on the web.
+            if (ready && !desktop && !chatHeader) PhoneBar(api, account.admin, connection, shown, unread, mentions, globalBadges, screen, nav) { actionError = it }
         }
     }
     if (shortcuts) ShortcutsDialog { shortcuts = false }
@@ -387,8 +390,9 @@ private fun GlobalHeader(
     nav: Nav,
     account: Account,
     live: Connection,
+    events: Live,
     status: JSONObject?,
-    showMenu: Boolean,
+    phone: Boolean,
     search: String?,
     mentions: Int,
     onSearch: () -> Unit,
@@ -396,7 +400,6 @@ private fun GlobalHeader(
     onMentions: () -> Unit,
     onSaved: () -> Unit,
     onHome: () -> Unit,
-    onDestination: (Destination) -> Unit,
     onShortcuts: () -> Unit,
     onSupport: () -> Unit,
     onStatus: (JSONObject) -> Unit,
@@ -405,25 +408,16 @@ private fun GlobalHeader(
 ) {
     var menu by remember { mutableStateOf(false) }
     var help by remember { mutableStateOf(false) }
-    val fixedSearch = search != null && !showMenu
+    val fixedSearch = search != null && !phone
     val searchWidth = (LocalConfiguration.current.screenWidthDp.dp - 400.dp).coerceIn(200.dp, 560.dp)
     Row(
-        Modifier.fillMaxWidth().height(Web.headerHeight).background(Web.chrome).padding(start = if (showMenu) 8.dp else 16.dp, end = 8.dp),
+        Modifier.fillMaxWidth().height(Web.headerHeight).background(Web.chrome).padding(start = if (phone) 10.dp else 16.dp, end = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(if (fixedSearch) 12.dp else 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (showMenu) Box {
-            ShellIcon("Menu", MENU_ICON, Web.sideText) { menu = true }
-            WebMenu(menu, { menu = false }) {
-                WebMenuItem({ Text("Home") }, { menu = false; onHome() })
-                visibleDestinations(account.admin).forEach { entry ->
-                    WebMenuItem({ Text(entry.label) }, { menu = false; onDestination(entry) })
-                }
-                if (search != null) WebMenuItem({ Text("Jump to") }, { menu = false; onJump() })
-            }
-        }
         Box(if (fixedSearch) Modifier.weight(1f) else Modifier) {
-            Brand(header = true, modifier = Modifier.height(Web.headerHeight).clickable(role = Role.Button, onClick = onHome))
+            Brand(header = true, compact = phone && search != null,
+                modifier = Modifier.height(Web.headerHeight).clickable(role = Role.Button, onClickLabel = "Home", onClick = onHome))
             if (search == null && mentions > 0) Badge(Modifier.align(Alignment.TopEnd), containerColor = Web.error) {
                 Text(if (mentions > 99) "99+" else mentions.toString())
             }
@@ -437,7 +431,7 @@ private fun GlobalHeader(
                     WebIcon(SEARCH_ICON, Web.sideText, Modifier.size(16.dp))
                     Text("Search $search…", Modifier.weight(1f), color = Web.sideText, style = MaterialTheme.typography.bodySmall,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (!showMenu) Text("Ctrl ⇧ F", Modifier.background(Color.White.copy(alpha = .12f), Web.control)
+                    if (!phone) Text("Ctrl ⇧ F", Modifier.background(Color.White.copy(alpha = .12f), Web.control)
                         .padding(horizontal = 5.dp), color = Web.sideText, style = webText(10, line = 16), fontFamily = Web.mono)
                 }
             }
@@ -454,12 +448,16 @@ private fun GlobalHeader(
         }
         Row(if (fixedSearch) Modifier.weight(1f) else Modifier,
             horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
-            if (live != Connection.Connected && !showMenu) Text(live.label, color = Web.sideText, style = MaterialTheme.typography.bodySmall)
+            if (live != Connection.Connected && !phone) Text(live.label, color = Web.sideText, style = MaterialTheme.typography.bodySmall)
+            if (account.admin) {
+                if (search == null || !phone) SafetyPill(api, nav, live, compact = phone)
+                if (search == null || !phone) UsageRing(api, nav, events)
+            }
             Box {
                 ShellIcon("Help", HELP_ICON, Web.sideText) { help = true }
                 WebMenu(help, { help = false }) {
                     WebMenuItem({ Text("Keyboard shortcuts") }, { help = false; onShortcuts() })
-                    if (search != null && !showMenu) WebMenuItem({ Text("Jump to") }, { help = false; onJump() })
+                    if (search != null) WebMenuItem({ Text("Jump to") }, { help = false; onJump() })
                     if (account.admin) WebMenuItem({ Text("Ask Support to change ConclaveHub") }, { help = false; onSupport() })
                 }
             }
@@ -519,236 +517,6 @@ private fun ShortcutsDialog(close: () -> Unit) {
         },
         confirmButton = { QuietButton(close) { Text("Close") } },
     )
-}
-
-internal fun visibleDestinations(admin: Boolean): List<Destination> =
-    if (admin) Destination.entries else listOf(Destination.Activity, Destination.Settings)
-
-@Composable
-private fun WorkspaceRail(
-    api: Api,
-    admin: Boolean,
-    connection: Connection,
-    workspaces: List<Workspace>,
-    unread: Map<String, Int>,
-    mentions: JSONObject,
-    globalBadges: Map<Destination, Int>,
-    active: String?,
-    screen: Screen,
-    canReorder: Boolean,
-    nav: Nav,
-    reorder: (Int, Int) -> Unit,
-    onError: (String) -> Unit,
-) {
-    Column(
-        Modifier.width(Web.railWidth).fillMaxHeight().background(Web.chrome).padding(top = 4.dp, bottom = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        LazyColumn(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-            items(workspaces, key = { it.id }) { ws ->
-                val index = workspaces.indexOf(ws)
-                var move by remember { mutableStateOf(false) }
-                val selected = ws.id == active
-                val count = mentions.optInt(ws.id)
-                val hasUnread = (unread[ws.id] ?: 0) > 0
-                Box(
-                    Modifier.size(52.dp).semantics {
-                        contentDescription = ws.name + when { count > 0 -> ", $count mentions"; hasUnread -> ", unread messages"; else -> "" }
-                        this.selected = selected
-                    }
-                        .combinedClickable(role = Role.Button, onLongClickLabel = "Reorder workspace",
-                            onLongClick = if (canReorder && workspaces.size > 1) ({ move = true }) else null,
-                            onClick = { if (!selected || screen !is Screen.Space) nav.push(Screen.Space(ws)) }),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(Modifier.size(48.dp).then(if (selected) Modifier.border(2.dp, Web.sideText, Web.panel) else Modifier),
-                        contentAlignment = Alignment.Center) {
-                        WorkspaceLogoTile(api, ws, rail = true, active = selected)
-                    }
-                    if (count > 0) Badge(Modifier.align(Alignment.BottomEnd), containerColor = Color(0xFFE5484D)) {
-                        Text(if (count > 99) "99+" else count.toString())
-                    } else if (hasUnread) Box(Modifier.align(Alignment.BottomEnd).padding(4.dp).size(12.dp).background(Color(0xFFE5484D), CircleShape))
-                    WebMenu(move, { move = false }) {
-                        WebMenuItem({ Text("Move up") }, { move = false; reorder(index, index - 1) }, enabled = index > 0)
-                        WebMenuItem({ Text("Move down") }, { move = false; reorder(index, index + 1) }, enabled = index < workspaces.lastIndex)
-                    }
-                }
-            }
-            item {
-                Box(Modifier.size(52.dp, 40.dp).semantics { contentDescription = "All workspaces" }
-                    .clickable(role = Role.Button) { nav.push(Screen.Home) }, contentAlignment = Alignment.Center) {
-                    Box(Modifier.size(40.dp).border(1.dp, Color.White.copy(alpha = .32f), Web.panel), contentAlignment = Alignment.Center) {
-                        WebIcon(ADD_ICON, Web.sideText)
-                    }
-                }
-            }
-            item {
-                HorizontalDivider(Modifier.padding(bottom = 10.dp).width(40.dp),
-                    color = Color.White.copy(alpha = .16f))
-            }
-            items(visibleDestinations(admin)) { destination ->
-                val count = globalBadges[destination] ?: 0
-                val selected = screen == Screen.Global(destination) || (destination == Destination.Sessions && screen is Screen.Terminal) ||
-                    (destination == Destination.Agents && screen is Screen.AgentDetail)
-                Box(
-                    Modifier.size(48.dp, Web.buttonHeight).semantics {
-                        contentDescription = destination.label + if (count > 0) ", $count waiting" else ""
-                        this.selected = selected
-                    }
-                        .clickable(role = Role.Button) { nav.push(Screen.Global(destination)) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(Modifier.size(40.dp, 36.dp).background(if (selected) Color.White.copy(alpha = .16f) else Color.Transparent, Web.control),
-                        contentAlignment = Alignment.Center) {
-                        WebIcon(destination.icon, if (selected) Color.White else Web.sideText)
-                    }
-                    if (count > 0) Badge(Modifier.align(Alignment.BottomEnd), containerColor = Color(0xFFE5484D)) {
-                        Text(if (count > 99) "99+" else count.toString())
-                    }
-                }
-            }
-        }
-        if (admin) EmergencyStop(api, connection, nav, onError)
-    }
-}
-
-@Composable
-private fun EmergencyStop(api: Api, connection: Connection, nav: Nav, onError: (String) -> Unit) {
-    var stopped by remember { mutableStateOf<Boolean?>(null) }
-    var confirm by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-
-    LaunchedEffect(connection, api.estopRevision) {
-        if (connection != Connection.Connected || busy) return@LaunchedEffect
-        runCatching { JSONObject(api.get("api/agents/estop")).getBoolean("active") }
-            .onSuccess { stopped = it }
-            .onFailure { if (it is Unauthorized) nav.signedOut() }
-    }
-    val active = stopped ?: return
-    fun set(on: Boolean) {
-        busy = true
-        scope.launch {
-            runCatching { JSONObject(api.post("api/agents/estop", JSONObject().put("on", on))).getBoolean("active") }
-                .onSuccess { stopped = it }
-                .onFailure { if (it is Unauthorized) nav.signedOut() else onError(it.message ?: "The emergency stop did not change.") }
-            busy = false
-        }
-    }
-    Box(
-        Modifier.height(Web.smallButtonHeight).fillMaxWidth().semantics {
-            contentDescription = if (active) "Agents are stopped. Let them run again." else "Emergency stop: stop every agent"
-        }.clickable(enabled = !busy, role = Role.Button) { if (active) set(false) else confirm = true },
-        contentAlignment = Alignment.Center,
-    ) {
-        val red = Color(0xFFE5484D)
-        Box(Modifier.size(48.dp, 36.dp).background(if (active) red else red.copy(alpha = .16f), Web.control)
-            .border(1.dp, if (active) Color.Transparent else red.copy(alpha = .6f), Web.control),
-            contentAlignment = Alignment.Center) {
-            Text(if (active) "Resume" else "STOP", color = if (active) Color.White else Color(0xFFFFB4B6),
-                style = webText(11, FontWeight.Bold))
-        }
-    }
-    if (confirm) AlertDialog(
-        onDismissRequest = { confirm = false },
-        title = { Text("Emergency stop") },
-        text = { Text("Stop every agent now? Loops pause, reviews end, and no agent session can start.") },
-        dismissButton = { QuietButton({ confirm = false }) { Text("Cancel") } },
-        confirmButton = { PrimaryButton({ confirm = false; set(true) }) { Text("STOP") } },
-    )
-}
-
-@Composable
-internal fun HomeScreen(api: Api, name: String, workspaces: List<Workspace>?, error: String?, unread: Map<String, Int>,
-                        nav: Nav, admin: Boolean = true) {
-    var host by remember { mutableStateOf<String?>(null) }
-    var agents by remember { mutableStateOf<Map<String, Agent>>(emptyMap()) }
-    var cases by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    val uri = androidx.compose.ui.platform.LocalUriHandler.current
-    LaunchedEffect(api, admin) {
-        if (!admin) return@LaunchedEffect
-        apiAttempt(nav, {}) { JSONObject(api.get("api/member")) }?.let {
-            if (it.optBoolean("configured")) host = it.str("hostUrl")
-        }
-        if (host != null) return@LaunchedEffect
-        launch { apiAttempt(nav, {}) { Parse.agents(api.get("api/agents")).associateBy { it.id } }?.let { agents = it } }
-        launch {
-            apiAttempt(nav, {}) {
-                JSONArray(api.get("api/cases")).objects { it }.associate { it.optString("name") to it.optString("path") }
-            }?.let { cases = it }
-        }
-    }
-    val hostUrl = host
-    if (hostUrl != null) {
-        Page("This computer works for a host") {
-            Text("It is a member of the host at $hostUrl. Your workspaces, agents and chat live there.")
-            QuietButton({ openWebUrl(uri, hostUrl) }) { Text("Open the host's page") }
-            Text("Keep ConclaveHub running here so the host can send it work.", color = Web.muted)
-        }
-        return
-    }
-    val create: @Composable () -> Unit = {
-        PrimaryButton({ nav.push(Screen.NewWorkspace) }) { Text("+ Create a new workspace") }
-    }
-    Page("Welcome back" + if (name.isBlank()) "" else ", $name",
-        lead = if (admin) "Open a workspace, or make a new one for another project." else "Open a workspace you belong to.",
-        action = if (admin && !workspaces.isNullOrEmpty()) create else null) {
-        error?.let { ErrorBanner(it) }
-        if (workspaces == null && error == null) Text("Loading…", color = Web.muted)
-        if (workspaces != null) {
-            if (workspaces.isEmpty()) {
-                WorkBox {
-                    Strong("No workspaces yet")
-                    Meta(if (admin) "A workspace brings a project folder, agents and chat together." else "Ask an admin to add you to a workspace.")
-                    if (admin) create()
-                }
-            } else {
-                Section("Your workspaces")
-                WorkGrid(workspaces.sortedByDescending { api.deviceLong("opened:${it.id}") }) { ws, modifier ->
-                    Surface(modifier, shape = Web.panel, border = androidx.compose.foundation.BorderStroke(Web.stroke, Web.border)) {
-                        Column(Modifier.fillMaxWidth().clickable { nav.push(Screen.Space(ws)) }
-                            .padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                WorkspaceLogoTile(api, ws)
-                                Column(Modifier.weight(1f)) {
-                                    Text(ws.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    val team = "${ws.agents.size} " + if (ws.agents.size == 1) "agent" else "agents"
-                                    val lead = ws.lead?.let(agents::get)?.name?.let { " · led by $it" }.orEmpty()
-                                    val host = if (ws.host == "local") "this computer" else ws.host
-                                    Text("$team$lead · $host", color = Web.muted, style = MaterialTheme.typography.bodySmall)
-                                    Text(cases[ws.caseName] ?: ws.caseName, color = Web.muted, style = MaterialTheme.typography.bodySmall,
-                                        fontFamily = Web.mono, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                            Actions {
-                                val opened = api.deviceLong("opened:${ws.id}")
-                                if (opened > 0L) {
-                                    val seconds = (System.currentTimeMillis() - opened).coerceAtLeast(0L) / 1000
-                                    val whenOpened = when {
-                                        seconds < 60 -> "just now"
-                                        seconds < 3600 -> "${seconds / 60} min ago"
-                                        seconds < 86400 -> "${seconds / 3600} h ago"
-                                        else -> java.text.DateFormat.getDateInstance().format(java.util.Date(opened))
-                                    }
-                                    Text("opened $whenOpened", color = Web.muted, style = MaterialTheme.typography.bodySmall)
-                                }
-                                val count = unread[ws.id] ?: 0
-                                if (count > 0) Text("$count unread", color = Web.accent)
-                                Row(horizontalArrangement = Arrangement.spacedBy((-8).dp)) {
-                                    ws.agents.take(4).mapNotNull(agents::get).forEach { agent ->
-                                        Box(Modifier.background(Web.surface, CircleShape).padding(2.dp)) {
-                                            ChatAvatar(api, agent.id, agent.name, "agent", agent.avatar, 28.dp)
-                                        }
-                                    }
-                                }
-                                Text("→")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 @Composable

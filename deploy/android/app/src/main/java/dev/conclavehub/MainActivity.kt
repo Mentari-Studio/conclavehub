@@ -148,10 +148,12 @@ private fun App(api: Api, focused: Boolean, destination: ChatDestination?, consu
                             ProfileForm(api, nav, account, "Save and continue") { profileChanged(it) }
                         }
                         else -> when (val screen = nav.current) {
-                            Screen.Home -> HomeScreen(api, boot?.account?.displayName.orEmpty(), workspaces, loadError, unread, nav, account.admin)
+                            Screen.Home -> HomeScreen(api, boot?.account?.displayName.orEmpty(), workspaces, loadError, unread, nav, live, account.admin)
                             is Screen.Global -> key(screen.destination) {
                                 when (screen.destination) {
                                     Destination.Activity -> ActivityPage(api, nav, live, workspaces.orEmpty(), account.admin)
+                                    Destination.Assistant -> AssistantPage(api, nav, live, workspaces.orEmpty())
+                                    Destination.Traces -> TracesPage(api, nav)
                                     Destination.Tasks -> TaskBoard(api, nav, live, workspaces.orEmpty())
                                     Destination.Agents -> AgentsPage(api, nav, workspaces.orEmpty(), null, focused)
                                     Destination.Skills -> SkillsPage(api, nav, live)
@@ -159,7 +161,7 @@ private fun App(api: Api, focused: Boolean, destination: ChatDestination?, consu
                                     Destination.Usage -> UsagePage(api, nav, live)
                                     Destination.Computers -> ComputersPage(api, nav, workspaces.orEmpty(), boot?.account?.admin == true)
                                     Destination.Sessions -> SessionsScreen(api, nav)
-                                    Destination.Settings -> SettingsScreen(api, nav, account, focused) { profileChanged(it) }
+                                    Destination.Settings -> SettingsScreen(api, nav, account, focused, screen.tab) { profileChanged(it) }
                                 }
                             }
                             is Screen.AgentDetail -> AgentsPage(api, nav, workspaces.orEmpty(), screen.id, focused)

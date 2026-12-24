@@ -38,20 +38,22 @@ internal fun AgentsPage(api: Api, nav: Nav, workspaces: List<Workspace>, selecte
     var adding by remember(selected) { mutableStateOf(false) }
     val agents = directory.value.orEmpty()
     val current = selected ?: agents.firstOrNull()?.id
-    Row(Modifier.fillMaxSize()) {
-        WorkNav("Agents", "New agent", { adding = true }) {
+    WorkSplit(selected != null || adding, { adding = false; if (selected != null) nav.pop() }, "Agents", { modifier ->
+        WorkNav("Agents", "New agent", { adding = true }, modifier) {
             WebField(query, { query = it }, placeholder = { Text("Name, role, CLI") },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).semantics { contentDescription = "Find an agent" },
                 singleLine = true, height = Web.smallButtonHeight)
+            if (agents.isEmpty() && directory.value != null) Box(Modifier.padding(16.dp)) { Meta("No agents yet. Make the first one with New agent.") }
             LazyColumn(Modifier.weight(1f)) {
                 items(agents.filter { "${it.name} ${it.role} ${it.cli}".contains(query, ignoreCase = true) }, key = { it.id }) { a ->
                     WorkNavItem(a.name, listOf(a.role, a.cli).filter(String::isNotEmpty).joinToString(" · "), !adding && a.id == current,
                         { adding = false; nav.push(Screen.AgentDetail(a.id)) }) { ChatAvatar(api, a.id, a.name, "agent", a.avatar, shape = Web.panel) }
                 }
             }
-            Box(Modifier.padding(horizontal = 16.dp)) { AgentBackup(api, nav, directory::reload) }
+            Box(Modifier.padding(horizontal = 8.dp)) { AgentBackup(api, nav, directory::reload) }
         }
-        WorkColumn(Modifier.weight(1f).fillMaxHeight()) {
+    }) {
+        WorkColumn {
             WorkResult(directory) {
                 if (adding || (current == null && agents.isEmpty())) {
                     NewAgent(api, nav, { adding = false }) {
@@ -110,9 +112,9 @@ private fun AgentBackup(api: Api, nav: Nav, reload: () -> Unit) {
             }
         }
         Actions {
-            QuietButton({ export.launch("conclavehub-agents.json") }, enabled = !state.busy) { Text("Back up agents", color = Color.White) }
+            QuietButton({ export.launch("conclavehub-agents.json") }, enabled = !state.busy) { Text("Back up agents") }
             QuietButton({ importPicker.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }, enabled = !state.busy) {
-                Text("Import", color = Color.White)
+                Text("Import")
             }
         }
     }
@@ -179,13 +181,13 @@ private fun NewAgent(api: Api, nav: Nav, cancel: () -> Unit, created: (String) -
     }
 }
 
-private val agentTabs = listOf("Profile", "Appearance", "Personality", "Memory", "Skills", "Sessions", "Goals", "Usage")
+private val agentTabs = listOf("Overview", "Personality", "Memory", "Skills", "Activity")
 
 @Composable
 private fun AgentDetailPage(api: Api, nav: Nav, workspaces: List<Workspace>, id: String, foreground: Boolean, changed: () -> Unit) {
     val base = "api/agents/${enc(id)}"
     val detail = workData(nav, api, id) { JSONObject(api.get(base)) }
-    var tab by remember(id) { mutableStateOf("Profile") }
+    var tab by remember(id) { mutableStateOf("Overview") }
     WorkResult(detail) { agent ->
         val name = agent.optString("name", id)
         WithWorkActions(nav) { state, run ->
@@ -212,7 +214,7 @@ private fun AgentDetailPage(api: Api, nav: Nav, workspaces: List<Workspace>, id:
                     }
                 }
                 Actions {
-                    WorkButton("Give a goal") { tab = "Goals" }
+                    WorkButton("Give a goal") { tab = "Overview" }
                     WorkButton(if (state.busy) "Starting…" else "Start session", primary = true, enabled = !state.busy) {
                         run { api.post("$base/sessions"); nav.push(Screen.Global(Destination.Sessions)) }
                     }
@@ -220,19 +222,26 @@ private fun AgentDetailPage(api: Api, nav: Nav, workspaces: List<Workspace>, id:
             }
         }
         Meta("Give a goal to assign work, or start a session to work with the agent directly.")
-        WorkTabs(agentTabs, tab) { tab = it }
+        if (tab == "Appearance") QuietButton({ tab = "Overview" }) { Text("‹ Back to $name") }
+        else WorkTabs(agentTabs, tab) { tab = it }
         key(tab) {
             if (tab == "Appearance") AgentAppearance(api, nav, base, agent, foreground) { detail.reload(); changed() }
             else BoxWithConstraints {
                 val body: @Composable () -> Unit = {
                     when (tab) {
-                        "Profile" -> AgentProfile(api, nav, base, agent) { detail.reload(); changed() }
+                        "Overview" -> {
+                            AgentGoals(api, nav, base, workspaces)
+                            AgentProfile(api, nav, base, agent) { detail.reload(); changed() }
+                        }
                         "Personality" -> AgentPersonality(api, nav, base, name)
                         "Memory" -> AgentMemory(api, nav, base, empty = "$name remembers nothing yet.", editable = true)
                         "Skills" -> AgentSkillLibrary(api, nav, Agent(id, name, agent.optString("role"), agent.optString("preferredCli")))
-                        "Sessions" -> AgentSessionHistory(api, nav, agent)
-                        "Goals" -> AgentGoals(api, nav, base, workspaces)
-                        "Usage" -> AgentUsage(api, nav, base)
+                        "Activity" -> {
+                            Section("Sessions")
+                            AgentSessionHistory(api, nav, agent)
+                            Section("Usage")
+                            AgentUsage(api, nav, base)
+                        }
                     }
                 }
                 if (maxWidth >= 650.dp) Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -353,7 +362,7 @@ private fun AgentAppearance(api: Api, nav: Nav, base: String, a: JSONObject, for
     val originalSeed = avatar.substringAfter(':', "").takeIf { avatar.substringBefore(':') in avatarStyles && it.isNotEmpty() } ?: name
     val originalBg = a.str("background") ?: defaultOffice(id)
     val offices = (1..10).map { "office-" + it.toString().padStart(2, '0') }
-    var kind by remember { mutableStateOf(if (avatar.startsWith("character:")) "Character" else "DiceBear") }
+    var kind by remember { mutableStateOf(if (avatar.startsWith("character:")) "3D avatar" else "Avatar") }
     var style by remember(avatar) { mutableStateOf(originalStyle) }
     var seed by remember(avatar) { mutableStateOf(originalSeed) }
     var background by remember(originalBg) { mutableStateOf(originalBg) }
@@ -362,7 +371,7 @@ private fun AgentAppearance(api: Api, nav: Nav, base: String, a: JSONObject, for
     Column(Modifier.selectableGroup()) {
         Strong("Avatar type")
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            listOf("DiceBear", "Character").forEach { option ->
+            listOf("Avatar", "3D avatar").forEach { option ->
                 Row(Modifier.heightIn(min = Web.selectHeight)
                     .selectable(kind == option, role = Role.RadioButton) { kind = option },
                     verticalAlignment = Alignment.CenterVertically) {
@@ -372,7 +381,7 @@ private fun AgentAppearance(api: Api, nav: Nav, base: String, a: JSONObject, for
             }
         }
     }
-    if (kind == "Character") {
+    if (kind == "3D avatar") {
         CharacterMaker(api, nav, id, name, avatar, foreground, saved)
         return
     }
@@ -531,6 +540,7 @@ private fun AgentGoals(api: Api, nav: Nav, base: String, workspaces: List<Worksp
     var goal by remember { mutableStateOf("") }
     var finish by remember { mutableStateOf("") }
     WorkBox {
+        Section("Give a goal")
         Choice("Workspace", workspace, listOf("" to "Its default") + workspaces.map { it.caseName to it.name }) { workspace = it }
         WorkField("Goal", goal, 4) { goal = it }
         WorkField("Finish line (optional)", finish) { finish = it }

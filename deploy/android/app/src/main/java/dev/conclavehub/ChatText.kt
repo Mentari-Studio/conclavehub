@@ -104,6 +104,27 @@ internal fun chatBlocks(text: String): List<ChatBlock> = buildList {
 
 internal val LocalChatLink = staticCompositionLocalOf<(String) -> Boolean> { { false } }
 
+/** The names a message can call: everyone in the workspace, and the ones that mean the reader. */
+internal data class Mentions(val names: Set<String> = emptySet(), val mine: Set<String> = emptySet()) {
+    fun callsMe(text: String) = mentionMark.findAll(text).any { it.groupValues[1].lowercase() in mine }
+}
+
+internal val broadcastNames = setOf("here", "all", "channel", "everyone")
+private val mentionMark = Regex("(?<![\\w@/.])@([\\p{L}\\p{N}_-]+)")
+internal val LocalMentions = staticCompositionLocalOf { Mentions() }
+
+private fun androidx.compose.ui.text.AnnotatedString.Builder.appendCalls(text: String, mentions: Mentions, link: androidx.compose.ui.graphics.Color, mine: androidx.compose.ui.graphics.Color) {
+    var offset = 0
+    for (m in mentionMark.findAll(text)) {
+        val name = m.groupValues[1].lowercase()
+        if (name !in mentions.names) continue
+        append(text.substring(offset, m.range.first))
+        withStyle(if (name in mentions.mine) SpanStyle(color = link, background = mine, fontWeight = FontWeight.SemiBold) else SpanStyle(color = link)) { append(m.value) }
+        offset = m.range.last + 1
+    }
+    append(text.substring(offset))
+}
+
 private val inlineMarks = Regex("""(\x60[^\x60\n]+\x60)|(\*\*[^*\n]+\*\*)|(__[^_\n]+__)|(~~[^~\n]+~~)|(\*[^*\n]+\*)|(_[^_\n]+_)|\[([^\]\n]+)]\((https?://[^\s)]+)\)|(https?://[^\s<>()]+)|(?<![\w~])(~[a-z0-9][a-z0-9-]{0,39})|:([a-z0-9_-]{1,32}):""")
 
 @Composable
@@ -113,12 +134,15 @@ internal fun ChatInline(text: String, modifier: Modifier = Modifier) {
     val customEmoji = LocalCustomEmoji.current
     val openLink by rememberUpdatedState(chatLink)
     val codeBackground = Web.surface2
-    val (display, inlineNames) = remember(text, uri, codeBackground, customEmoji.names) {
+    val mentions = LocalMentions.current
+    val link = Web.link
+    val highlight = Web.highlight
+    val (display, inlineNames) = remember(text, uri, codeBackground, customEmoji.names, mentions) {
         val used = linkedSetOf<String>()
         val built = buildAnnotatedString {
             var offset = 0
             for (m in inlineMarks.findAll(text)) {
-                append(text.substring(offset, m.range.first))
+                appendCalls(text.substring(offset, m.range.first), mentions, link, highlight)
                 val mark = m.value
                 val labeled = m.groupValues[7]
                 val url = m.groupValues[8].ifEmpty { m.groupValues[9].trimEnd('.', ',', ':', ';', '!', '?') }
@@ -130,12 +154,12 @@ internal fun ChatInline(text: String, modifier: Modifier = Modifier) {
                         appendInlineContent("ce:$customName", mark)
                     }
                     m.groupValues[10].isNotEmpty() -> {
-                        withLink(LinkAnnotation.Clickable(mark, TextLinkStyles(style = SpanStyle(color = Web.accent)), {
+                        withLink(LinkAnnotation.Clickable(mark, TextLinkStyles(style = SpanStyle(color = Web.link)), {
                             openLink(mark)
                         })) { append(mark) }
                     }
                     safe != null -> {
-                        withLink(LinkAnnotation.Url(safe, TextLinkStyles(style = SpanStyle(color = Web.accent,
+                        withLink(LinkAnnotation.Url(safe, TextLinkStyles(style = SpanStyle(color = Web.link,
                             textDecoration = TextDecoration.Underline)), { if (!openLink(safe)) openWebUrl(uri, safe) })) {
                             append(labeled.ifEmpty { safe })
                         }
@@ -155,7 +179,7 @@ internal fun ChatInline(text: String, modifier: Modifier = Modifier) {
                 }
                 offset = m.range.last + 1
             }
-            append(text.substring(offset))
+            appendCalls(text.substring(offset), mentions, link, highlight)
         }
         built to used.toList()
     }

@@ -1,5 +1,6 @@
 package dev.conclavehub
 
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -171,7 +172,8 @@ internal fun ChatTimeline(api: Api, workspace: String, agents: List<Agent>, mess
 private fun TimelineDivider(label: String, color: Color) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         HorizontalDivider(Modifier.weight(1f), color = Web.border)
-        Text(label, Modifier.padding(horizontal = 10.dp), color = color, style = MaterialTheme.typography.labelMedium)
+        Text(label, Modifier.border(Web.stroke, Web.border, androidx.compose.foundation.shape.CircleShape).padding(horizontal = 12.dp, vertical = 2.dp),
+            color = color, style = webText(12, FontWeight.SemiBold, 18))
         HorizontalDivider(Modifier.weight(1f), color = Web.border)
     }
 }
@@ -186,7 +188,11 @@ private fun ChatMessageRow(api: Api, workspace: String, agents: List<Agent>, m: 
     val mine = m.authorKind == "human" && m.authorId == user
     var menu by remember { mutableStateOf(false) }
     var showImages by remember(collapseImages) { mutableStateOf(!collapseImages) }
-    Box(Modifier.fillMaxWidth().background(if (flashed) Web.errorFill else Color.Transparent)
+    val me = LocalMentions.current
+    val mentioned = !mine && !system && !m.deleted && !m.channel.startsWith("dm-") && remember(m.text, me) { me.callsMe(m.text) }
+    val mark = Web.brand
+    Box(Modifier.fillMaxWidth().background(when { flashed -> Web.highlight; mentioned -> Web.mentionFill; else -> Color.Transparent })
+        .drawBehind { if (mentioned) drawRect(mark, size = size.copy(width = 3.dp.toPx())) }
         .padding(horizontal = 20.dp, vertical = if (grouped) 2.dp else 6.dp)) {
         Row(Modifier.fillMaxWidth()) {
             val labeled = m.pinned || saved

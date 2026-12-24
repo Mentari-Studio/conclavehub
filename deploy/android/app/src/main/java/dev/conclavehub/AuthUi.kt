@@ -145,7 +145,7 @@ internal fun AuthScreen(
                     onBlur = { if (!busy) probe = runCatching { api.serverUrl(url) }.getOrNull() },
                 )
                 if (admin) AuthField("Setup code", code, { code = it }, enabled = !busy)
-                AuthField("Username", user, { user = it }, hint = if (admin) "Lowercase letters, digits, - or _." else null, enabled = !busy)
+                AuthField("Username", user, { user = it }, hint = if (admin) "Lowercase letters, digits, - or _." else "The first account is usually admin.", enabled = !busy)
                 val ready = if (admin) code.isNotBlank() && user.isNotBlank() && password.length >= 10 && confirm.isNotEmpty()
                     else url.isNotBlank() && user.isNotBlank() && password.isNotEmpty()
                 AuthField("Password", password, { password = it }, KeyboardType.Password,

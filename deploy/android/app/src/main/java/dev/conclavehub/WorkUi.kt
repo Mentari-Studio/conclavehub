@@ -2,6 +2,10 @@
 
 package dev.conclavehub
 
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
@@ -120,8 +124,8 @@ internal fun WorkFeedback(state: WorkActions) {
 
 @Composable
 internal fun WorkColumn(modifier: Modifier = Modifier.fillMaxSize(), content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 32.dp, vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp), content = content)
+    Column(modifier.verticalScroll(rememberScrollState()).padding(start = pageInset(), end = pageInset(), top = 16.dp, bottom = 72.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
 }
 
 @Composable
@@ -195,12 +199,29 @@ internal fun WorkTabs(
     }
 }
 
+/**
+ * A page with a list beside it, as the web has. A phone shows the list or, once something is picked, the detail alone.
+ * [narrowDetail] says which one a phone shows; [back] returns it to the list.
+ */
 @Composable
-internal fun WorkNav(title: String, action: String?, add: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.width(280.dp).fillMaxHeight().background(Web.side).padding(top = 16.dp, bottom = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f), color = Color.White, style = MaterialTheme.typography.titleLarge)
+internal fun WorkSplit(narrowDetail: Boolean, back: () -> Unit, backLabel: String, list: @Composable (Modifier) -> Unit, detail: @Composable () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        if (maxWidth >= Web.desktop - Web.railWidth) Row(Modifier.fillMaxSize()) {
+            list(Modifier.width(264.dp).fillMaxHeight())
+            Spacer(Modifier.width(1.dp).fillMaxHeight().background(Web.border))
+            Box(Modifier.weight(1f).fillMaxHeight()) { detail() }
+        } else if (narrowDetail) Column(Modifier.fillMaxSize()) {
+            QuietButton(back, Modifier.padding(start = 8.dp, top = 4.dp)) { Text("‹ $backLabel") }
+            Box(Modifier.weight(1f)) { detail() }
+        } else list(Modifier.fillMaxSize())
+    }
+}
+
+@Composable
+internal fun WorkNav(title: String, action: String?, add: () -> Unit, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(modifier.background(Web.surface2).padding(top = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
             if (action != null) WorkButton(action, primary = true, click = add)
         }
         content()
@@ -209,21 +230,80 @@ internal fun WorkNav(title: String, action: String?, add: () -> Unit, content: @
 
 @Composable
 internal fun WorkNavItem(name: String, sub: String, selected: Boolean, click: () -> Unit, icon: @Composable (() -> Unit)? = null) {
-    Box(Modifier.fillMaxWidth().background(if (selected) Color.White.copy(alpha = .08f) else Color.Transparent)
-        .clickable(onClick = click)) {
-        Row(Modifier.heightIn(min = Web.buttonHeight).padding(start = 20.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+    Box(Modifier.fillMaxWidth().background(if (selected) Web.accentSoft else Color.Transparent)
+        .selectable(selected, role = Role.Tab, onClick = click)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 38.dp).padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             icon?.invoke()
             Column(Modifier.weight(1f)) {
-                Text(name, color = Color.White, style = MaterialTheme.typography.labelLarge,
+                Text(name, color = if (selected) Web.accent else Web.text, style = MaterialTheme.typography.labelLarge,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (sub.isNotEmpty()) Text(sub, color = if (selected) Color.White else Web.sideText,
+                if (sub.isNotEmpty()) Text(sub, color = Web.muted,
                     style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         if (selected) Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterStart) {
-            Spacer(Modifier.width(4.dp).fillMaxHeight().background(Web.brand))
+            Spacer(Modifier.width(3.dp).fillMaxHeight().background(Web.accent))
         }
+    }
+}
+
+/** The web's empty state: what would be here, and the one thing to do about it. */
+@Composable
+internal fun EmptyBox(title: String, text: String, action: @Composable (() -> Unit)? = null) {
+    Column(Modifier.fillMaxWidth().background(Web.surface2, Web.panel).border(Web.stroke, Web.border, Web.panel)
+        .padding(horizontal = 20.dp, vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(title, style = MaterialTheme.typography.titleLarge)
+        Text(text, Modifier.widthIn(max = 520.dp), color = Web.muted, style = MaterialTheme.typography.bodyMedium,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        if (action != null) Box(Modifier.padding(top = 6.dp)) { action() }
+    }
+}
+
+/** A row of choices where one is on: views, periods, filters. */
+@Composable
+internal fun Segments(options: List<String>, selected: String, modifier: Modifier = Modifier, pick: (String) -> Unit) {
+    Row(modifier.horizontalScroll(rememberScrollState()).background(Web.surface3, Web.row).padding(2.dp)) {
+        options.forEach { option ->
+            val on = option == selected
+            Box(Modifier.heightIn(min = Web.rowHeight).background(if (on) Web.surface else Color.Transparent, Web.control)
+                .then(if (on) Modifier.border(Web.stroke, Web.border, Web.control) else Modifier)
+                .selectable(on, role = Role.Tab) { pick(option) }.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                Text(option, color = if (on) Web.accent else Web.text2, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            }
+        }
+    }
+}
+
+internal enum class Tone { Plain, Good, Warn, Bad, Info }
+
+@Composable
+internal fun Tag(text: String, tone: Tone = Tone.Plain) {
+    val (fill, ink) = when (tone) {
+        Tone.Plain -> Web.surface3 to Web.text2
+        Tone.Good -> Web.successFill to Web.successInk
+        Tone.Warn -> Web.warnFill to Web.warnInk
+        Tone.Bad -> Web.errorFill to Web.errorInk
+        Tone.Info -> Web.infoFill to Web.infoInk
+    }
+    Text(text, Modifier.background(fill, androidx.compose.foundation.shape.CircleShape).padding(horizontal = 8.dp, vertical = 1.dp),
+        color = ink, style = webText(12, FontWeight.SemiBold, 18), maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+internal const val PAGE_SIZE = 8
+
+/** Cuts a list into pages, as the web does; keeps the page when the list reloads. */
+@Composable
+internal fun <T> Paged(items: List<T>, vararg keys: Any?, size: Int = PAGE_SIZE, row: @Composable (T) -> Unit) {
+    var page by remember(*keys) { mutableIntStateOf(0) }
+    val pages = (items.size + size - 1) / size
+    val at = page.coerceIn(0, (pages - 1).coerceAtLeast(0))
+    items.drop(at * size).take(size).forEach { row(it) }
+    if (pages > 1) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        WorkButton("‹ Newer", enabled = at > 0) { page = at - 1 }
+        Meta("${at + 1} of $pages")
+        WorkButton("Older ›", enabled = at < pages - 1) { page = at + 1 }
     }
 }
 

@@ -51,11 +51,29 @@ internal fun SessionsScreen(api: Api, nav: Nav) {
     var restart by remember { mutableStateOf(0) }
     val rows = sessions.value.orEmpty()
     val open = if (view == null) rows.firstOrNull() else rows.find { it.id == view }
-    Row(Modifier.fillMaxSize()) {
-        val showSidebarActions = rows.isNotEmpty() || view != null
-        WorkNav("Sessions", if (showSidebarActions) "New session" else null, { view = "new" }) {
-            sessions.error?.let { Meta(it, Web.sideText) }
-            if (sessions.value == null && sessions.error == null) Meta("Loading…", Web.sideText)
+    val panel: @Composable () -> Unit = {
+        when (view) {
+            "new" -> NewSession(api, nav) { view = it; sessions.reload() }
+            "history" -> SessionHistory(api, nav) { view = it; sessions.reload() }
+            else -> if (sessions.value != null && sessions.error == null)
+                EmptyBox("No session is running", "Start a plain session in a folder, or give an agent a goal from Agents.")
+        }
+    }
+    if (rows.isEmpty()) return WorkPage {
+        WorkPageHeading("Sessions", "Terminals of your agents and your own plain sessions.") {
+            Actions {
+                if (view != null) WorkButton("‹ Sessions") { view = null }
+                WorkButton("History") { view = "history" }
+                WorkButton("New session", true) { view = "new" }
+            }
+        }
+        sessions.error?.let { ErrorBanner(it) }
+        if (sessions.value == null && sessions.error == null) Meta("Loading…")
+        panel()
+    }
+    WorkSplit(view != null, { view = null }, "Sessions", { modifier ->
+        WorkNav("Sessions", "New session", { view = "new" }, modifier) {
+            sessions.error?.let { Meta(it, Web.errorInk) }
             LazyColumn(Modifier.weight(1f)) {
                 items(rows, key = { it.id }) { s ->
                     val folder = s.workingDir.trimEnd('/').substringAfterLast('/').ifEmpty { s.workingDir }
@@ -65,34 +83,18 @@ internal fun SessionsScreen(api: Api, nav: Nav) {
                     }
                 }
             }
-            if (showSidebarActions) WorkNavItem("History and resume (past sessions)", "", view == "history", { view = "history" })
+            WorkNavItem("History", "Past sessions to resume", view == "history", { view = "history" })
         }
-        Box(Modifier.weight(1f).fillMaxHeight()) {
-            if (open != null) key(open.id, restart) {
-                TerminalScreen(api, open, null, nav::signedOut, controls = {
-                    SessionActions(api, nav, open, closed = {
-                        sessions.value = sessions.value.orEmpty().filterNot { it.id == open.id }
-                        view = null
-                        sessions.reload()
-                    }, restarted = { restart++; sessions.reload() })
-                })
-            } else WorkColumn {
-                when (view) {
-                    "new" -> NewSession(api, nav) { view = it; sessions.reload() }
-                    "history" -> SessionHistory(api, nav) { view = it; sessions.reload() }
-                    else -> if (sessions.value != null && sessions.error == null) {
-                        WorkBox {
-                            Section("No session is running")
-                            Meta("Start a plain session in a folder, or give an agent a goal from Agents.")
-                            Actions {
-                                WorkButton("New session", true) { view = "new" }
-                                WorkButton("History and resume (past sessions)") { view = "history" }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    }) {
+        if (open != null) key(open.id, restart) {
+            TerminalScreen(api, open, null, nav::signedOut, controls = {
+                SessionActions(api, nav, open, closed = {
+                    sessions.value = sessions.value.orEmpty().filterNot { it.id == open.id }
+                    view = null
+                    sessions.reload()
+                }, restarted = { restart++; sessions.reload() })
+            })
+        } else WorkColumn { panel() }
     }
 }
 
@@ -105,7 +107,7 @@ private fun NewSession(api: Api, nav: Nav, opened: (String) -> Unit) {
     val mode = cli.ifEmpty { clis.value.orEmpty().firstOrNull()?.first.orEmpty() }
     WorkBox {
         Section("New session")
-        Meta("A plain session in a folder. Agent sessions start from Agents → Goals.")
+        Meta("A plain session in a folder. Agent sessions start from Agents → Give a goal.")
         WorkResult(cases) {
             Choice("Folder", folder, listOf("" to "Default folder") + it.map { name -> name to name }) { folder = it }
         }

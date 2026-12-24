@@ -101,6 +101,7 @@ class Live {
     }
 
     companion object {
-        val KEPT = setOf("chat:message", "chat:read", "agent:meetingActivity", "agent:task")
+        val KEPT = setOf("chat:message", "chat:read", "chat:typing", "agent:meetingActivity", "agent:task", "agent:usage", "agent:skillLearned",
+            "approval:pending", "approval:resolved", "decision:pending", "decision:answered", "android:update")
     }
 }

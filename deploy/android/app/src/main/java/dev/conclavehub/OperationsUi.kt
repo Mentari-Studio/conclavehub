@@ -12,98 +12,7 @@ import org.json.JSONObject
 import kotlin.math.roundToInt
 
 @Composable
-internal fun UsagePage(api: Api, nav: Nav, live: Live) {
-    val usage = workData(nav, api) { api.get("api/agents/usage").rows() }
-    val tasks = taskData(api, nav, live)
-    val tokens = workData(nav, api) {
-        Parse.agents(api.get("api/agents")).map { a ->
-            a.name to JSONObject(api.get("api/agents/${enc(a.id)}/insights")).optLong("weekTokens")
-        }
-    }
-    WorkPage {
-        WithWorkActions(nav) { state, run ->
-            WorkPageHeading("Usage", "Plan limits per coding agent, tokens per agent. When one drops below its floor, new work moves to the next in the agent's chain.") {
-                WorkButton(if (state.busy) "Reading…" else "Read again", enabled = !state.busy) {
-                    run {
-                        api.post("api/agents/usage/refresh")
-                        usage.value = api.get("api/agents/usage").rows()
-                        usage.error = null
-                        tokens.reload()
-                        state.status = "Plan limits refreshed."
-                    }
-                }
-            }
-        }
-        Section("Plan limits")
-        WorkResult(usage) { readings ->
-            if (readings.isEmpty()) Meta("No plan readings yet.")
-            Actions {
-                readings.forEach { u ->
-                    WorkBox(Modifier.widthIn(max = 270.dp).width(270.dp)) {
-                        val pct = u.str("remainingPct")?.toDoubleOrNull()?.roundToInt()
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Box(Modifier.weight(1f)) { Strong(u.optString("label")) }
-                            val label = if (u.optString("tier") == "local") {
-                                if ((pct ?: 0) > 0) "Running" else "Not reachable"
-                            } else pct?.let { "$it%" } ?: "—"
-                            Strong(label)
-                        }
-                        if (u.optString("tier") == "local") {
-                            Meta("On this computer, no plan limit." + if ((pct ?: 0) > 0) "" else " Start the model server to use it.")
-                        } else {
-                            Meter((pct ?: 0) / 100f, pct != null && pct < 20)
-                            Meta(listOfNotNull(pct?.let { "$it% left" } ?: "No reading",
-                                u.optLong("resetsAt").takeIf { it > 0 }?.let { "resets " + dateTime(it) }, u.str("note")).joinToString(" · "))
-                        }
-                    }
-                }
-            }
-        }
-        val weekly: @Composable () -> Unit = {
-            Section("Tokens this week, by agent")
-            WorkResult(tokens) { list ->
-                val max = list.maxOfOrNull { it.second }?.coerceAtLeast(1) ?: 1
-                WorkBox {
-                    list.forEach { (name, n) ->
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(name, Modifier.weight(1f))
-                            Box(Modifier.weight(2f)) { Meter(n.toFloat() / max) }
-                            Meta("%,d".format(n))
-                        }
-                    }
-                    Meta("Claude sessions only: other coding agents keep no dated usage.")
-                }
-            }
-        }
-        val reroutes: @Composable () -> Unit = {
-            Section("Recent reroutes")
-            WorkResult(tasks) { list ->
-                val found = list.filter { it.optString("reason").contains("reroute", ignoreCase = true) }.take(15)
-                if (found.isEmpty()) Meta("No work was moved to another coding agent.")
-                found.forEach { t ->
-                    Text(t.optString("title"))
-                    Meta("${t.optString("reason")} · ${ago(t.optLong("updatedAt"))}")
-                }
-            }
-        }
-        BoxWithConstraints {
-            if (maxWidth >= 650.dp) Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) { weekly() }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) { reroutes() }
-            } else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { weekly(); reroutes() }
-        }
-        QuotaFloors(api, nav, usage.value.orEmpty())
-    }
-}
-
-@Composable
-private fun Meter(fraction: Float, low: Boolean = false) {
-    LinearProgressIndicator(progress = { fraction.coerceIn(0f, 1f) },
-        modifier = Modifier.fillMaxWidth(), color = if (low) Web.error else Web.accent, trackColor = Web.surface2)
-}
-
-@Composable
-private fun QuotaFloors(api: Api, nav: Nav, usage: List<JSONObject>) {
+internal fun QuotaFloors(api: Api, nav: Nav, usage: List<JSONObject>) {
     val quota = workData(nav, api) { JSONObject(api.get("api/agents/quota")) }
     WorkResult(quota) { q ->
         val base = "api/agents/quota"
@@ -169,10 +78,9 @@ internal fun ComputersPage(api: Api, nav: Nav, workspaces: List<Workspace>, admi
     val sessions = workData(nav, api) { api.sessions() }
     var adding by remember { mutableStateOf(false) }
     WorkPage {
-        WorkPageHeading("Computers", "This computer is the host. Other computers join as members and host their own workspaces.") {
+        WorkPageHeading("Computers", "Where your agents run. This computer is the host; others join over an encrypted outbound connection.") {
             if (admin) WorkButton("Add a computer", true) { adding = !adding }
         }
-        Meta("A member keeps working when the host is offline; its sessions rejoin the host when it comes back. Members connect only over Tailscale or your local network.")
         member.value?.takeIf { it.optBoolean("configured") }?.let {
             Meta("This computer works for a host: ${it.optJSONObject("status")?.optString("state") ?: "unknown"}.")
         }
@@ -182,7 +90,7 @@ internal fun ComputersPage(api: Api, nav: Nav, workspaces: List<Workspace>, admi
             WorkBox {
                 Section("This computer")
                 Meta("host · Online · $live session" + if (live == 1) "" else "s")
-                Facts("Workspaces" to computerWorkspaces(workspaces, "local"), "Coding agents" to clis.value.orEmpty().joinToString(", ") { it.first })
+                Facts("Workspaces" to computerWorkspaces(workspaces, "local"), "Coding CLIs" to clis.value.orEmpty().joinToString(", ") { it.second })
                 WorkButton("Sessions") { nav.push(Screen.Global(Destination.Sessions)) }
             }
         }
@@ -253,7 +161,7 @@ private fun MemberComputer(api: Api, nav: Nav, m: JSONObject, workspaces: List<W
     WorkBox {
         Section(name)
         Meta("member · $status", if (online) Web.ok else Web.muted)
-        Facts("Workspaces" to computerWorkspaces(workspaces, m.id()), "Coding agents" to m.optJSONArray("clis").strings().joinToString(", "))
+        Facts("Workspaces" to computerWorkspaces(workspaces, m.id()), "Coding CLIs" to m.optJSONArray("clis").strings().joinToString(", "))
         WithWorkActions(nav) { state, run ->
             Actions {
                 WorkButton(if (open) "Hide details" else "Details and log") { open = !open }

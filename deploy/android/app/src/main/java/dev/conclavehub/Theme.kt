@@ -59,6 +59,15 @@ internal data class ThemePalette(
     val warnFill: Color,
     val warnInk: Color,
     val avatarBg: Color,
+    val text2: Color,
+    val surface3: Color,
+    val accentSoft: Color,
+    val warnStroke: Color,
+    val infoFill: Color,
+    val infoInk: Color,
+    val mentionFill: Color,
+    val highlight: Color,
+    val link: Color,
 )
 
 private val LightPalette = ThemePalette(
@@ -85,6 +94,15 @@ private val LightPalette = ThemePalette(
     warnFill = Color(0xFFFFF6E0),
     warnInk = Color(0xFF8A5A00),
     avatarBg = Color(0xFFEFF4F5),
+    text2 = Color(0xFF4B5B62),
+    surface3 = Color(0xFFEFF4F5),
+    accentSoft = Color(0xFFE6F4F5),
+    warnStroke = Color(0xFFF2D38A),
+    infoFill = Color(0xFFE8F1FB),
+    infoInk = Color(0xFF1D5F99),
+    mentionFill = Color(0xFFFFFBE8),
+    highlight = Color(0xFFFFF3C4),
+    link = Color(0xFF1E6AD4),
 )
 
 private val DarkPalette = ThemePalette(
@@ -111,6 +129,15 @@ private val DarkPalette = ThemePalette(
     warnFill = Color(0xFF3A3016),
     warnInk = Color(0xFFF0C674),
     avatarBg = Color(0xFFDFE6E9),
+    text2 = Color(0xFFB4C4C8),
+    surface3 = Color(0xFF1E373D),
+    accentSoft = Color(0xFF163F45),
+    warnStroke = Color(0xFF6B5520),
+    infoFill = Color(0xFF172D45),
+    infoInk = Color(0xFF8CC3F0),
+    mentionFill = Color(0xFF33301C),
+    highlight = Color(0xFF4A3D12),
+    link = Color(0xFF79B8FF),
 )
 
 internal object Web {
@@ -144,6 +171,16 @@ internal object Web {
     val warnFill: Color get() = palette.warnFill
     val warnInk: Color get() = palette.warnInk
     val avatarBg: Color get() = palette.avatarBg
+    val text2: Color get() = palette.text2
+    val surface3: Color get() = palette.surface3
+    val accentSoft: Color get() = palette.accentSoft
+    val warnStroke: Color get() = palette.warnStroke
+    val infoFill: Color get() = palette.infoFill
+    val infoInk: Color get() = palette.infoInk
+    val mentionFill: Color get() = palette.mentionFill
+    val highlight: Color get() = palette.highlight
+    val link: Color get() = palette.link
+    val alert = Color(0xFFE5484D)
     val control = RoundedCornerShape(4.dp)
     val row = RoundedCornerShape(6.dp)
     val panel = RoundedCornerShape(8.dp)
@@ -163,6 +200,7 @@ internal object Web {
         Font(R.font.open_sans_semibold, FontWeight.SemiBold),
         Font(R.font.open_sans_bold, FontWeight.Bold),
     )
+    val display = FontFamily(Font(R.font.metropolis_semibold, FontWeight.SemiBold))
     val mono = FontFamily(Font(R.font.jetbrains_mono_regular))
 }
 
@@ -174,6 +212,10 @@ internal fun resolveDarkTheme(mode: String?, systemDark: Boolean): Boolean = whe
 
 internal fun webText(size: Int, weight: FontWeight = FontWeight.Normal, line: Int = size + 4) =
     TextStyle(fontFamily = Web.sans, fontSize = size.sp, fontWeight = weight, lineHeight = line.sp)
+
+/** Headings, in the web's display font (it ships one weight). */
+internal fun webHead(size: Int, line: Int = size + 6) =
+    TextStyle(fontFamily = Web.display, fontSize = size.sp, fontWeight = FontWeight.SemiBold, lineHeight = line.sp)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -202,13 +244,13 @@ internal fun ConclaveHubTheme(themeMode: String? = "light", content: @Composable
     MaterialTheme(
         colorScheme = colors,
         typography = Typography(
-            displayLarge = webText(32, FontWeight.Bold),
-            displayMedium = webText(28, FontWeight.SemiBold),
-            displaySmall = webText(26, FontWeight.Bold),
-            headlineLarge = webText(26, FontWeight.Bold, 36),
-            headlineMedium = webText(24, FontWeight.Bold, 32),
-            headlineSmall = webText(22, FontWeight.Bold, 30),
-            titleLarge = webText(18, FontWeight.Bold, 25),
+            displayLarge = webHead(32),
+            displayMedium = webHead(28),
+            displaySmall = webHead(26),
+            headlineLarge = webHead(22, 28),
+            headlineMedium = webHead(22, 28),
+            headlineSmall = webHead(20, 26),
+            titleLarge = webHead(16, 22),
             titleMedium = webText(16, FontWeight.Bold, 22),
             titleSmall = webText(14, FontWeight.Bold, 20),
             bodyLarge = webText(15, line = 23),
@@ -234,8 +276,8 @@ internal fun ConclaveHubTheme(themeMode: String? = "light", content: @Composable
 internal fun Page(title: String, lead: String = "", action: @Composable (() -> Unit)? = null, content: @Composable () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(
-            Modifier.widthIn(max = 880.dp).fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            Modifier.widthIn(max = 1100.dp).fillMaxWidth().padding(start = pageInset(), end = pageInset(), top = 16.dp, bottom = 72.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             if (action == null && lead.isEmpty()) Text(title, style = MaterialTheme.typography.headlineLarge)
             else WorkPageHeading(title, lead) { action?.invoke() }
@@ -243,3 +285,7 @@ internal fun Page(title: String, lead: String = "", action: @Composable (() -> U
         }
     }
 }
+
+/** Side padding of a page: a phone keeps its width for the content. */
+@Composable
+internal fun pageInset() = if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 640) 16.dp else 24.dp

@@ -1,5 +1,7 @@
 package dev.conclavehub
 
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -49,8 +51,15 @@ internal fun SkillsPage(api: Api, nav: Nav, live: Live) {
     var teach by remember { mutableStateOf(false) }
     var reviewResult by remember { mutableStateOf<String?>(null) }
     WorkPage {
-        Head("Skills")
-        Meta("Procedures agents reuse. New ones an agent learns stay off until you approve them.")
+        var tab by remember { mutableStateOf("Library") }
+        var importing by remember { mutableStateOf(false) }
+        val ready = !directory.value.isNullOrEmpty()
+        WorkPageHeading("Skills", "Step-by-step know-how your agents follow.", if (!ready) null else ({
+            Actions {
+                WorkButton("Import") { importing = !importing; teach = false }
+                WorkButton("Teach a skill") { teach = !teach; importing = false }
+            }
+        }))
         reviewResult?.let { Meta(it, Web.ok) }
         WorkResult(directory) { agents ->
             val all = workData(nav, api, agents, live.generation) {
@@ -64,17 +73,23 @@ internal fun SkillsPage(api: Api, nav: Nav, live: Live) {
                     JSONObject(api.get("api/agents/${enc(a.id)}/insights")).optJSONObject("skills").rows("uses")
                 }.groupBy { it.optString("name") }.mapValues { (_, rows) -> rows.sumOf { it.optInt("count") } }
             }
-            if (!all.value.isNullOrEmpty()) WorkButton("Teach a skill (/learn)") { teach = !teach }
+            if (importing) ImportSkill(api, nav, agents, { importing = false }) {
+                importing = false
+                filter = "Waiting for OK"
+                all.reload()
+            }
             if (teach) TeachSkill(api, nav, agents, all::reload) { teach = false }
-            WorkResult(all) { skills ->
+            WorkTabs(listOf("Library", "Skill Hub"), tab) { tab = it }
+            if (tab == "Skill Hub") SkillHub(api, nav, agents, all::reload)
+            else WorkResult(all) { skills ->
                 if (skills.isEmpty()) {
-                    Section("No skills yet")
-                    Meta("An agent writes a skill when it works out how to do something, and asks your OK before using it. You can also teach one yourself.")
-                    if (agents.isEmpty()) WorkButton("Open Agents", true) { nav.push(Screen.Global(Destination.Agents)) }
-                    else if (!teach) WorkButton("Teach a skill", true) { teach = true }
+                    EmptyBox("No skills yet", "An agent writes a skill when it works out how to do something, and asks your OK before using it. You can also teach one yourself or browse the Skill Hub.") {
+                        if (agents.isEmpty()) WorkButton("Open Agents", true) { nav.push(Screen.Global(Destination.Agents)) }
+                        else if (!teach) WorkButton("Teach a skill", true) { teach = true }
+                    }
                 } else {
                     val labels = skillFilters.map { f -> "$f ${skills.count { it.matches(f) }}" }
-                    WorkTabs(labels, labels[skillFilters.indexOf(filter)]) { filter = skillFilters[labels.indexOf(it)] }
+                    Segments(labels, labels[skillFilters.indexOf(filter)]) { filter = skillFilters[labels.indexOf(it)] }
                     if (filter == "All" || filter == "Waiting for OK") {
                         Section("Waiting for your OK")
                         val waiting = skills.filter { it.status == "draft" }
@@ -226,7 +241,7 @@ private fun SkillLibrary(api: Api, nav: Nav, skills: List<LibrarySkill>, counts:
         }
     }
     if (skills.isEmpty()) Meta(emptyText)
-    skills.forEach { s -> key(s.path) {
+    Paged(skills) { s -> key(s.path) {
         var previous by remember { mutableStateOf<Int?>(null) }
         WithWorkActions(nav) { state, run ->
             QuietButton({ open = s.path }) { Text(s.name) }
@@ -269,50 +284,137 @@ private fun SkillLibrary(api: Api, nav: Nav, skills: List<LibrarySkill>, counts:
 }
 
 @Composable
-internal fun LearningPage(api: Api, nav: Nav) {
-    val directory = workData(nav, api) { Parse.agents(api.get("api/agents")) }
-    val learned = workData(nav, api) { api.get("api/agents/learned?limit=200").rows() }
-    var pick by remember { mutableStateOf("") }
-    var period by remember { mutableStateOf("7") }
-    val agents = directory.value.orEmpty()
-    val agent = agents.find { it.id == pick } ?: agents.firstOrNull()
-    val graph: @Composable () -> Unit = {
-        Head("Learning graph")
-        Meta("What one agent knows: its skills and memories. Lines join related ones; dashed lines share words.")
-        WorkResult(directory) {
-            if (agent != null) {
-                Choice("Agent", agent.id, it.map { a -> a.id to a.name }) { pick = it }
-                KnowledgeGraph(api, nav, agent)
-                Meta("● skill · ○ memory · dashed line: shared words")
-            } else WorkBox {
-                Strong("No agents yet")
-                Meta("Agents' skills and memories appear here as they learn.")
-                WorkButton("Open Agents", primary = true) { nav.push(Screen.Global(Destination.Agents)) }
+private fun SaveTo(agents: List<Agent>, value: String, pick: (String) -> Unit) =
+    Choice("Save to", value, agents.map { it.id to it.name } + ("" to "Shared library"), pick = pick)
+
+/** Saves the skill behind a Skills.sh link as a draft that waits for the owner's OK. */
+private suspend fun Api.importSkill(agents: List<Agent>, target: String, link: String) =
+    JSONObject(post("api/agents/${enc(target.ifEmpty { agents.first().id })}/skills/import-link", json("url" to link, "shared" to target.isEmpty())))
+
+@Composable
+private fun ImportSkill(api: Api, nav: Nav, agents: List<Agent>, close: () -> Unit, done: () -> Unit) {
+    var link by remember { mutableStateOf("") }
+    var target by remember { mutableStateOf(agents.firstOrNull()?.id.orEmpty()) }
+    WorkBox {
+        Section("Import from Skills.sh")
+        WorkField("Skill link", link, hint = "https://skills.sh/owner/repo/skill") { link = it.take(250) }
+        SaveTo(agents, target) { target = it }
+        WithWorkActions(nav) { state, run ->
+            Actions {
+                WorkButton(if (state.busy) "Importing…" else "Import draft", true, link.isNotBlank() && !state.busy) {
+                    run { api.importSkill(agents, target, link.trim()); done() }
+                }
+                WorkButton("Close", enabled = !state.busy, click = close)
             }
         }
     }
-    val feed: @Composable () -> Unit = {
-        Section("What agents learned")
-        Choice("Period", period, listOf("1" to "Today", "7" to "Last 7 days", "30" to "Last 30 days", "0" to "All time")) { period = it }
-        QuietButton({ nav.push(Screen.Global(Destination.Skills)) }) { Text("Review waiting skills") }
-        WorkResult(learned) { all ->
-            val since = if (period == "0") 0 else System.currentTimeMillis() - period.toLong() * 86_400_000
-            val shown = all.filter { it.optLong("at") >= since }
-            if (shown.isEmpty()) Meta("Nothing learned in this period.")
-            shown.forEach { e ->
-                WorkBox {
-                    Meta("${agentName(agents, e.optString("agentId"))} · ${if (e.optString("status") == "draft") "skill waiting" else "skill"}")
-                    Text("${e.optString("name")} v${e.optInt("version")}")
-                    Meta(listOfNotNull(ago(e.optLong("at")), e.str("blocked")).joinToString(" · "))
+}
+
+@Composable
+private fun SkillHub(api: Api, nav: Nav, agents: List<Agent>, reload: () -> Unit) {
+    var query by remember { mutableStateOf("") }
+    var asked by remember { mutableStateOf("") }
+    var target by remember { mutableStateOf(agents.firstOrNull()?.id.orEmpty()) }
+    LaunchedEffect(query) { delay(300); asked = query.trim() }
+    val hub = workData(nav, api, asked) { api.get("api/skills/hub?q=${enc(asked)}").rows() }
+    Meta("Ready-made skills from the community. Each one waits for your OK in the Library before an agent uses it.")
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Bottom) {
+        WebField(query, { query = it }, Modifier.weight(1f), singleLine = true, label = "Find a skill", placeholder = { Text("For example: testing") })
+        SaveTo(agents, target) { target = it }
+    }
+    WithWorkActions(nav) { state, run ->
+        WorkResult(hub) { all ->
+            val shown = all.filter { asked.isNotEmpty() || it.optBoolean("recommended") }
+            if (shown.isEmpty()) Meta("No skill matches.")
+            Paged(shown.chunked(2), asked, size = 5) { pair ->
+                WorkGrid(pair, minWidth = 300) { item, modifier ->
+                    WorkBox(modifier) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f)) { Strong(item.optString("name")) }
+                            item.str("category")?.let { Tag(it) }
+                        }
+                        Meta(item.optString("summary").take(180))
+                        WorkButton("Install", enabled = !state.busy && agents.isNotEmpty()) {
+                            run {
+                                api.importSkill(agents, target, item.optString("link"))
+                                state.status = "${item.optString("name")} is waiting for your OK in the Library."
+                                reload()
+                            }
+                        }
+                    }
                 }
             }
         }
     }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        if (maxWidth >= 800.dp) Row {
-            WorkColumn(Modifier.weight(1f).fillMaxHeight()) { graph() }
-            WorkColumn(Modifier.width(360.dp).fillMaxHeight().background(Web.surface2)) { feed() }
-        } else WorkColumn { graph(); feed() }
+}
+
+@Composable
+internal fun LearningPage(api: Api, nav: Nav) {
+    val directory = workData(nav, api) { Parse.agents(api.get("api/agents")) }
+    val learned = workData(nav, api) { api.get("api/agents/learned?limit=200").rows() }
+    var pick by remember { mutableStateOf("") }
+    var tab by remember { mutableStateOf("Knowledge") }
+    val agents = directory.value.orEmpty()
+    val agent = agents.find { it.id == pick }
+    WorkPage {
+        WorkPageHeading("Learning", "What your agents know, what they learned lately, and what they remember.", if (agents.isEmpty()) null else ({
+            Choice("", pick, listOf("" to "All agents") + agents.map { it.id to it.name }) { pick = it }
+        }))
+        WorkResult(directory) {
+            if (agents.isEmpty()) return@WorkResult EmptyBox("No agents yet", "Agents' skills and memories appear here as they learn.") {
+                WorkButton("Open Agents", true) { nav.push(Screen.Global(Destination.Agents)) }
+            }
+            WorkTabs(listOf("Knowledge", "Learned", "Memory"), tab) { tab = it }
+            when {
+                tab == "Learned" -> Learned(nav, agents, learned, agent)
+                agent == null -> {
+                    if (tab == "Memory") Meta("Each agent has its own memory. Pick one to read or tidy it.")
+                    WorkGrid(agents) { a, modifier ->
+                        Row(modifier.border(Web.stroke, Web.border, Web.panel).clickable { pick = a.id }.padding(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            ChatAvatar(api, a.id, a.name, "agent", a.avatar, 40.dp)
+                            Column(Modifier.weight(1f)) {
+                                Strong(a.name)
+                                val count = learned.value.orEmpty().count { it.optString("agentId") == a.id }
+                                Meta(if (count == 0) "Nothing learned yet" else "$count learned")
+                            }
+                            Text("→", color = Web.muted)
+                        }
+                    }
+                }
+                tab == "Memory" -> AgentMemory(api, nav, "api/agents/${enc(agent.id)}", empty = "${agent.name} remembers nothing yet.", editable = true)
+                else -> {
+                    KnowledgeGraph(api, nav, agent)
+                    Meta("● skill · ○ memory · dashed line: shared words")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Learned(nav: Nav, agents: List<Agent>, learned: WorkData<List<JSONObject>>, agent: Agent?) {
+    val periods = listOf("Today" to 1L, "7 days" to 7L, "30 days" to 30L, "All" to 0L)
+    var period by remember { mutableStateOf("7 days") }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Segments(periods.map { it.first }, period) { period = it }
+        QuietButton({ nav.push(Screen.Global(Destination.Skills)) }) { Text("Review waiting skills") }
+    }
+    WorkResult(learned) { all ->
+        val days = periods.first { it.first == period }.second
+        val since = if (days == 0L) 0 else System.currentTimeMillis() - days * 86_400_000
+        val shown = all.filter { it.optLong("at") >= since && (agent == null || it.optString("agentId") == agent.id) }
+        if (shown.isEmpty()) EmptyBox("Nothing learned in this period", "Try a longer period, or give an agent some work.")
+        Paged(shown, period, agent?.id) { e ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Strong("${e.optString("name")} v${e.optInt("version")}")
+                    Meta(listOfNotNull(agentName(agents, e.optString("agentId")), ago(e.optLong("at")), e.str("blocked")).joinToString(" · "))
+                }
+                if (e.optString("status") == "draft") Tag("Waiting for OK", Tone.Warn)
+            }
+            HorizontalDivider(color = Web.border)
+        }
     }
 }
 
