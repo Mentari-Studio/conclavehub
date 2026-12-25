@@ -305,11 +305,11 @@ const PREPARE: Record<string, (p: Project) => string> = {
           ? '[ -d node_modules ] && [ ! package-lock.json -nt node_modules/.package-lock.json ] || npm ci --no-audit --no-fund'
           : '[ -d node_modules ] || npm install --no-package-lock --no-audit --no-fund'
         : `[ -d node_modules ] || ${pm(p)} install --frozen-lockfile`,
-  // shortcut: requirements*.txt and pyproject only; add poetry, uv or conda when a project needs them.
+  // shortcut: requirements*.txt (also in the tests folder) and pyproject only; add poetry, uv or conda when a project needs them.
   Python: () =>
-    'S=.venv/.conclavehub-ready; N=; for f in requirements*.txt pyproject.toml; do [ -f "$f" ] && { [ ! -f $S ] || [ "$f" -nt $S ]; } && N=1; done; ' +
+    'S=.venv/.conclavehub-ready; N=; for f in requirements*.txt test*/requirements*.txt pyproject.toml; do [ -f "$f" ] && { [ ! -f $S ] || [ "$f" -nt $S ]; } && N=1; done; ' +
     '[ -z "$N" ] || { { [ -d .venv ] || python3 -m venv .venv; } && ' +
-    'for f in requirements*.txt; do [ ! -f "$f" ] || .venv/bin/python -m pip install -q -r "$f" || exit 1; done && ' +
+    'for f in requirements*.txt test*/requirements*.txt; do [ ! -f "$f" ] || .venv/bin/python -m pip install -q -r "$f" || exit 1; done && ' +
     '{ [ ! -f pyproject.toml ] || .venv/bin/python -m pip install -q -e ".[dev,test]"; } && touch $S; }',
   PHP: () => '[ -d vendor ] || composer install --no-interaction',
 };

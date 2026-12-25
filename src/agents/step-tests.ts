@@ -182,6 +182,10 @@ const ASSERTS = /assert|expect|should|require\.|t\.(Error|Fatal)|verify\(|check\
 const BROKEN =
   /IndentationError|TabError|SyntaxError(?!: The requested module)|Unexpected token|Transform failed|error TS1\d{3}\b/;
 
+/** A test tool that is not there makes them red for the wrong reason too; any other missing module may be the step's own. */
+const NO_TOOL =
+  /No module named ['"]?(pytest|playwright|selenium|hypothesis|requests|httpx|freezegun|responses|faker)|Cannot find (package|module) ['"](@playwright\/|playwright|puppeteer|jsdom|happy-dom|supertest|fast-check|@testing-library\/|vitest|jest)|Executable doesn't exist at/;
+
 /** A test that is not run proves nothing, whatever its reason. */
 const SKIPS =
   /pytest\.(mark\.)?(skip|xfail)|importorskip|unittest\.(skip|expectedFailure)|\.skipTest\(|\b(it|test|describe|suite|t)\.(skip|todo|fixme)|\bskip:\s*(true|['"`])|\bt\.Skip|@(Disabled|Ignore)\b|#\[ignore/;
@@ -261,7 +265,12 @@ export async function lockTests(task: Task, skipped: string[] = []): Promise<voi
   // shortcut: a suite that was red before counts as red here; compare with the main checkout if that ever happens.
   const res = await runTests(task.caseName, dir);
   if (res?.ok) refuse('They all pass although the work is not done yet, so they prove nothing. Test what is missing.');
-  if (res && (res.outputTail.includes(NOT_SET_UP) || res.outputTail.includes('without running a single test')))
+  if (
+    res &&
+    (NO_TOOL.test(res.outputTail) ||
+      res.outputTail.includes(NOT_SET_UP) ||
+      res.outputTail.includes('without running a single test'))
+  )
     refuse(`The tests could not run. Set the test tool up as part of this task.\n${res.outputTail}\n`);
   if (res && BROKEN.test(res.outputTail)) refuse(`A test file is not valid code:\n${res.outputTail}\n`);
 

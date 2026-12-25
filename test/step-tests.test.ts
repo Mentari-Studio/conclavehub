@@ -184,6 +184,10 @@ it('asks for every drill: a test with its mark, or the reason why not', async ()
     /No test and no reason for: drill:many .*drill:kill .*drill:resend .*drill:together [^:]*:[^;]*\. Write/
   );
   const why = ['many', 'kill', 'resend', 'typing', 'together', 'phone'].map((d) => `${d}: it is one pure function`);
+  const good = await fs.readFile(join(wt, 'test/sum.test.js'), 'utf8');
+  await put(wt, { 'test/sum.test.js': `require('playwright');\n${good}` });
+  await expect(report(writer, { skipped_drills: why })).rejects.toThrow('The tests could not run');
+  await put(wt, { 'test/sum.test.js': good });
   await report(writer, { skipped_drills: why });
   expect((await live(writer)).state).toBe('done');
 });
