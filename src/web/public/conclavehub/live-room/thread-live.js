@@ -3,7 +3,7 @@
  */
 import { useEffect, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
 import { api } from '../api.js';
-import { subscribe } from '../events.js';
+import { onResync, reloadOn, subscribe } from '../events.js';
 import { parseTestOutput } from './screen-logic.js';
 
 export const OPEN = new Set(['blocked', 'queued', 'running', 'review']);
@@ -206,6 +206,7 @@ export function useThreadLive() {
       subscribe('approval:pending', loadWaiting),
       subscribe('approval:resolved', loadWaiting),
     ];
+    offs.push(reloadOn(['data:workspaces'], load), onResync(loadWaiting));
     const clock = setInterval(() => tick((n) => n + 1), 30_000);
     return () => {
       live = false;

@@ -10,13 +10,16 @@ import { PhoneNav } from './phone-nav.js';
 import { UsageMenu } from './usage-menu.js';
 import { HelpMenu } from './help-menu.js';
 import { MeMenu } from './me-menu.js';
+import { reloadOn } from '../events.js';
 
 /** The admin's banner for everyone, under the header; each person can close it (per device, per text). */
 function AnnouncementBar() {
   const [a, setA] = useState(null);
   const [gone, setGone] = useState(() => localStorage.getItem('conclavehub-announce-closed') ?? '');
   useEffect(() => {
-    api('api/announcement').then((r) => r.ok && setA(r.json.data));
+    const load = () => api('api/announcement').then((r) => r.ok && setA(r.json.data));
+    void load();
+    return reloadOn(['data:announcement'], load);
   }, []);
   if (!a || gone === String(a.at)) return null;
   return html`<div class="announce" role="status">
@@ -32,6 +35,22 @@ function AnnouncementBar() {
     >
       ×
     </button>
+  </div>`;
+}
+
+/** Says that the page is not live right now; a short drop stays silent. */
+function OfflineBar({ live }) {
+  const [late, setLate] = useState(false);
+  const off = live === 'offline';
+  useEffect(() => {
+    setLate(false);
+    if (!off) return;
+    const t = setTimeout(() => setLate(true), 4000);
+    return () => clearTimeout(t);
+  }, [off]);
+  if (!off || !late) return null;
+  return html`<div class="announce is-offline" role="status">
+    <span class="grow">Can't reach ConclaveHub. Trying again; this page updates itself once it is back.</span>
   </div>`;
 }
 
@@ -51,5 +70,6 @@ export function GlobalHeader({ me, shell, children }) {
       </div>
     </header>
     <${ProBanner} me=${me} />
+    <${OfflineBar} live=${shell?.live} />
     <${AnnouncementBar} />`;
 }

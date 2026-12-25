@@ -11,6 +11,7 @@ import { enc } from './shared.js';
 import { SidePanel } from './side-panel.js';
 import { inline } from './message-body.js';
 import { StatusDot, statusOf } from './people.js';
+import { reloadOn } from '../events.js';
 
 /** Per-channel notification level (Mattermost's channel notification preferences). */
 export function ChannelNotify({ wsId, ch, label, prefs, onClose }) {
@@ -206,12 +207,15 @@ function ChannelAccess({ wsId, ch, onChange }) {
   const url = `api/workspaces/${enc(wsId)}/channels/${enc(ch)}/access`;
   useEffect(() => {
     setData(null);
-    api(url).then((r) => {
-      if (!r.ok) return;
-      setData(r.json.data);
-      if (r.json.data.canManage)
-        api(`api/workspaces/${enc(wsId)}/members`).then((m) => m.ok && setPeople(m.json.data.members));
-    });
+    const load = () =>
+      api(url).then((r) => {
+        if (!r.ok) return;
+        setData(r.json.data);
+        if (r.json.data.canManage)
+          api(`api/workspaces/${enc(wsId)}/members`).then((m) => m.ok && setPeople(m.json.data.members));
+      });
+    void load();
+    return reloadOn(['data:workspaces'], load);
   }, [wsId, ch]);
   if (!data || (!data.private && !data.canManage)) return null;
   const open = ch === 'general' || ch === 'agent-chat';

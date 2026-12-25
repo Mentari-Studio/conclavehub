@@ -6,6 +6,7 @@ import { api } from '../api.js';
 import { uiConfirm } from '../modal.js';
 import { ActionStatus, actionRequest, usePageAction } from '../page-controls.js';
 import { SettingList, SettingRow, SettingSection, Sheet } from '../settings-ui.js';
+import { reloadOn } from '../events.js';
 
 /** User groups (Pro): `@name` notifies every member of the group, never an agent. */
 export function GroupsSettings() {
@@ -15,7 +16,9 @@ export function GroupsSettings() {
   const [adding, setAdding] = useState(false);
   const action = usePageAction();
   useEffect(() => {
-    api('api/groups').then((r) => r.ok && setData(r.json.data));
+    const load = () => api('api/groups').then((r) => r.ok && setData(r.json.data));
+    void load();
+    return reloadOn(['data:groups'], load);
   }, []);
   const call = (path, method, done) =>
     action.run('Saving…', async () => {

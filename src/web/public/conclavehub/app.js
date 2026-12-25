@@ -8,7 +8,7 @@
  */
 import './tooltip.js';
 import './button-icons.js';
-import { html, render, useEffect, useState } from './vendor/htm-preact-standalone-3.1.1.js';
+import { html, render, useEffect, useRef, useState } from './vendor/htm-preact-standalone-3.1.1.js';
 import { api, basic, errorText } from './api.js';
 import { avatarUrl } from './avatar.js';
 import { TaskBoardPage } from './pages/task-board.js';
@@ -360,7 +360,12 @@ function App() {
 
   useEffect(() => {
     (async () => {
-      const st = await api('api/conclavehub/state');
+      // The server may still be starting (a restart, an update): wait for it. No answer is not "signed out".
+      let st = await api('api/conclavehub/state');
+      while (!st.ok) {
+        await new Promise((r) => setTimeout(r, 2000));
+        st = await api('api/conclavehub/state');
+      }
       const needsAdmin = !!st.json?.data?.needsAdmin;
       const me = needsAdmin ? null : await api('api/me');
       const signed = me && me.ok ? me.json.data : null;
@@ -376,6 +381,12 @@ function App() {
   }, []);
 
   const live = useEvents(!!boot?.me);
+  const back = useRef('');
+  useEffect(() => {
+    if (live !== 'signed-out' || !boot?.me) return;
+    back.current = currentPath() + location.search;
+    setBoot({ ...boot, me: null, profile: null });
+  }, [live]);
   const meId = boot?.me?.username;
   const badges = useNavBadges(meId, boot?.me?.role === 'admin');
   useEffect(() => (meId ? startNotifications(meId) : undefined), [meId]);
@@ -400,7 +411,8 @@ function App() {
       profile: prof.ok ? prof.json.data.profile : null,
     };
     setBoot(nextBoot);
-    navigate(routeFor('/home', nextBoot) || '/home', true);
+    navigate(routeFor('/home', nextBoot) || back.current || '/home', true);
+    back.current = '';
   };
   if (path === '/setup/admin') return html`<${SetupAdmin} onDone=${signedIn} />`;
   if (path === '/login') return html`<${Login} onDone=${signedIn} />`;

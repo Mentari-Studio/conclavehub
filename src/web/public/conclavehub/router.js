@@ -1,6 +1,7 @@
 /** @fileoverview ConclaveHub client router: paths relative to <base href>, history API, link handler. */
 
 import { isDirty, markSaved } from './dirty.js';
+import { appUpdated } from './events.js';
 import { uiConfirm } from './modal.js';
 export { markSaved };
 
@@ -38,6 +39,7 @@ export function navigate(path, replace = false) {
   const url = BASE + path.replace(/^\//, '');
   // A replace is a redirect the app makes on its own (after a save, a login), never a user leaving.
   const go = () => {
+    if (appUpdated() && !replace) return location.assign(url); // the server was updated: load its pages, not our old ones
     history[replace ? 'replaceState' : 'pushState'](null, '', url);
     here = location.href;
     rerender();

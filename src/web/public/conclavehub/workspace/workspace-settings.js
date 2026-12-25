@@ -12,7 +12,7 @@ import { WorkspaceAdvanced } from './advanced.js';
 import { WorkspaceCheck } from './check.js';
 import { WorkspaceTeams } from './teams.js';
 import { SettingList, SettingRow, SettingSection, Sheet, State, Toggle } from '../settings-ui.js';
-import { Tabs, useQueryTab } from '../pages/shared.js';
+import { Tabs, useQueryTab, useLive } from '../pages/shared.js';
 import { useData } from './shared.js';
 import { OrgChart } from './org-chart.js';
 import { AddAgentsDialog, confirmRemoveAgent, orgWithLead } from './agents.js';
@@ -43,9 +43,9 @@ export function WorkspacePage({ id, onLogoChange }) {
   const [addFolder, setAddFolder] = useState(false);
   const [browsingFolder, setBrowsingFolder] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
-  const reload = async () => {
+  const reload = async (quiet) => {
     const r = await api('api/workspaces/' + encodeURIComponent(id));
-    if (!r.ok) return setErr(errorText(r, 'Workspace not found.'));
+    if (!r.ok) return quiet === true || setErr(errorText(r, 'Workspace not found.'));
     setWs(r.json.data);
     setNameDraft(r.json.data.name || '');
   };
@@ -55,6 +55,8 @@ export function WorkspacePage({ id, onLogoChange }) {
     void reload();
     api(`api/workspaces/${encodeURIComponent(id)}/webhooks`).then((r) => setConnections(r.ok));
   }, [id]);
+  // The chat page around this one handles a deleted workspace.
+  useLive('api/workspaces', () => reload(true));
 
   async function save(patch, done) {
     setErr('');
@@ -97,11 +99,14 @@ export function WorkspacePage({ id, onLogoChange }) {
   }
   async function remove() {
     if (deleting) return;
-    const sure = await uiConfirm('Only the workspace and its chat go away. Its folders, files and agents stay.', {
-      title: `Delete ${ws.name}?`,
-      tone: 'danger',
-      confirmText: 'Delete workspace',
-    });
+    const sure = await uiConfirm(
+      'The workspace and its chat go away, and work still running in it stops. Its folders, files and agents stay.',
+      {
+        title: `Delete ${ws.name}?`,
+        tone: 'danger',
+        confirmText: 'Delete workspace',
+      }
+    );
     if (!sure) return;
     setDeleting(true);
     const r = await api('api/workspaces/' + encodeURIComponent(id), { method: 'DELETE' });

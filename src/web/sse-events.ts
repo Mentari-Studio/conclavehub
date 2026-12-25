@@ -510,6 +510,8 @@ export const AgentUsage = 'agent:usage' as const;
 export const ChatMessage = 'chat:message' as const;
 /** ConclaveHub: a user's read mark moved (`{ user, workspace, channel, ts }`); their other devices follow. */
 export const ChatRead = 'chat:read' as const;
+/** ConclaveHub: something under `/api/<area>` was created, changed or removed (`{ area }`); pages that show it ask again. */
+export const DataChanged = 'data:changed' as const;
 /** ConclaveHub: active typers in a channel or thread (`{ workspace, channel, thread?, typers }`). */
 export const ChatTyping = 'chat:typing' as const;
 /** ConclaveHub: what the agents in a Live Room are doing (`{ mid, agents, tasks }`), sent only to its watchers. */
@@ -750,6 +752,7 @@ export const SseEvent = {
   ChatMessage,
   ChatRead,
   ChatTyping,
+  DataChanged,
   LiveRoomActivity,
   AndroidUpdate,
 } as const;

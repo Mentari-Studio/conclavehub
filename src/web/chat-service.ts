@@ -2537,6 +2537,15 @@ export function createChatService(deps: ChatDeps) {
     /** Whether any session (a task worker too) is alive and busy. */
     liveState: (sessionId: string) => ({ alive: deps.alive(sessionId), working: deps.working(sessionId) }),
 
+    /** Ends the chat sessions of a workspace that was deleted: nobody can see or answer them any more. */
+    async endWorkspace(ws: Workspace): Promise<void> {
+      for (const agentId of ws.agents) {
+        const id = getSession(`${ws.id}:${agentId}`)?.id;
+        sessions.delete(`${ws.id}:${agentId}`);
+        if (id && deps.alive(id)) await deps.stopSession?.(id).catch(() => {});
+      }
+    },
+
     /** For tests and the agent panel: the chat session of an agent in a workspace. */
     sessionOf: (wsId: string, agentId: string) => getSession(`${wsId}:${agentId}`)?.id,
     sessionState(

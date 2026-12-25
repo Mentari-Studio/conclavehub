@@ -1,6 +1,7 @@
 /**
  * @fileoverview Views of a channel next to its messages: files and pins.
  */
+import { reloadOn } from '../events.js';
 import { html, useEffect, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
 import { api } from '../api.js';
 import { ICON, Icon } from './icons.js';
@@ -84,9 +85,12 @@ export function FileLinks({ items, c, lists, channel, empty }) {
   const [q, setQ] = useState('');
   useEffect(() => {
     if (!channel) return setIndexed(null);
-    api(`api/workspaces/${enc(c.wsId)}/files?channel=${enc(channel)}&limit=100`).then((r) =>
-      setIndexed(r.ok ? (r.json?.data ?? []) : [])
-    );
+    const load = () =>
+      api(`api/workspaces/${enc(c.wsId)}/files?channel=${enc(channel)}&limit=100`).then((r) =>
+        setIndexed(r.ok ? (r.json?.data ?? []) : [])
+      );
+    void load();
+    return reloadOn(['chat:message'], load);
   }, [c.wsId, channel]);
   if (!items) return html`<p class="empty">Loading…</p>`;
   const kindOf = (name) => FILE_KINDS.find(([k, , test]) => k && test.test(name))?.[0] ?? 'other';

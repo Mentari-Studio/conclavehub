@@ -3,7 +3,7 @@
  */
 import { useEffect, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
 import { api } from '../api.js';
-import { subscribe } from '../events.js';
+import { reloadOn } from '../events.js';
 
 /** Unread counted from the last 50 messages; that many or more shows as "50+". */
 export const UNREAD_CAP = 50;
@@ -47,7 +47,7 @@ let marksReady = null;
 export function startReads() {
   if (!marksReady) {
     marksReady = loadReads();
-    subscribe('chat:read', loadReads);
+    reloadOn(['chat:read'], loadReads, 100);
   }
   return marksReady;
 }

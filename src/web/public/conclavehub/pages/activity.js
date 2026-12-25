@@ -15,7 +15,7 @@ import {
 } from '../page-controls.js';
 import { PickButton, workspaceItems } from '../pick.js';
 import { BASE, link } from '../router.js';
-import { subscribe } from '../events.js';
+import { reloadOn } from '../events.js';
 import { preview } from '../chat/chat-text.js';
 import { Pager } from '../settings-ui.js';
 import { ActiveGoalsPanel } from './active-goals.js';
@@ -165,54 +165,53 @@ export function ActivityPage() {
   const [page, setPage] = useState(0);
   const [chat, setChat] = useState([]); // agents' answers and replies to me, every workspace
   useEffect(() => {
-    api('api/workspaces').then(async (r) => {
-      if (!r.ok) return;
-      const out = [];
-      await Promise.all(
-        r.json.data.map(async (w) => {
-          const base = `api/workspaces/${enc(w.id)}`;
-          const [c, rp] = await Promise.all([api(base + '/channels'), api(base + '/replies?limit=15')]);
-          for (const msg of rp.ok ? rp.json.data : [])
-            out.push({
-              ws: w.id,
-              kind: 'mention',
-              at: msg.ts,
-              text:
-                msg.channel.startsWith('dm--') && !msg.thread
-                  ? `${msg.author.name} sent you a message in ${w.name}`
-                  : `${msg.author.name} replied in your thread in ${w.name}${msg.channel.startsWith('dm-') ? '' : ` #${msg.channel}`}`,
-              extra: msg.text,
-              href: `/w/${enc(w.id)}/c/${enc(msg.channel)}`,
-            });
-          const dms = c.ok ? c.json.data.dms : [];
-          await Promise.all(
-            dms.map((d) =>
-              api(`${base}/channels/${enc(d.id)}/messages?limit=5`).then((x) => {
-                for (const msg of x.ok ? x.json.data.messages : [])
-                  if (msg.author.kind !== 'human')
-                    out.push({
-                      ws: w.id,
-                      kind: 'mention',
-                      at: msg.ts,
-                      text: `${msg.author.name} answered you in ${w.name}`,
-                      extra: msg.text,
-                      href: `/w/${enc(w.id)}/c/${enc(d.id)}`,
-                    });
-              })
-            )
-          );
-        })
-      );
-      setChat(out);
-    });
+    const load = () =>
+      api('api/workspaces').then(async (r) => {
+        if (!r.ok) return;
+        const out = [];
+        await Promise.all(
+          r.json.data.map(async (w) => {
+            const base = `api/workspaces/${enc(w.id)}`;
+            const [c, rp] = await Promise.all([api(base + '/channels'), api(base + '/replies?limit=15')]);
+            for (const msg of rp.ok ? rp.json.data : [])
+              out.push({
+                ws: w.id,
+                kind: 'mention',
+                at: msg.ts,
+                text:
+                  msg.channel.startsWith('dm--') && !msg.thread
+                    ? `${msg.author.name} sent you a message in ${w.name}`
+                    : `${msg.author.name} replied in your thread in ${w.name}${msg.channel.startsWith('dm-') ? '' : ` #${msg.channel}`}`,
+                extra: msg.text,
+                href: `/w/${enc(w.id)}/c/${enc(msg.channel)}`,
+              });
+            const dms = c.ok ? c.json.data.dms : [];
+            await Promise.all(
+              dms.map((d) =>
+                api(`${base}/channels/${enc(d.id)}/messages?limit=5`).then((x) => {
+                  for (const msg of x.ok ? x.json.data.messages : [])
+                    if (msg.author.kind !== 'human')
+                      out.push({
+                        ws: w.id,
+                        kind: 'mention',
+                        at: msg.ts,
+                        text: `${msg.author.name} answered you in ${w.name}`,
+                        extra: msg.text,
+                        href: `/w/${enc(w.id)}/c/${enc(d.id)}`,
+                      });
+                })
+              )
+            );
+          })
+        );
+        setChat(out);
+      });
+    void load();
+    return reloadOn(['chat:message'], load, 5000);
   }, []);
   useEffect(() => {
     const t = setInterval(reloadAppr, 5000);
-    const off = subscribe('agent:task', reloadTasks);
-    return () => {
-      clearInterval(t);
-      off();
-    };
+    return () => clearInterval(t);
   }, []);
   const due = (Array.isArray(reminders) ? reminders : [])
     .filter((r) => r.due <= now && inWs(r.ws))

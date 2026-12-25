@@ -4,7 +4,7 @@
 import { taskNeedsAction } from '../action-dot.js';
 import { useEffect, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
 import { api } from '../api.js';
-import { subscribe } from '../events.js';
+import { reloadOn, subscribe } from '../events.js';
 
 const EMPTY_BADGES = Object.freeze({});
 
@@ -56,6 +56,7 @@ export function useNavBadges(user, admin) {
       subscribe('approval:pending', activity),
       subscribe('approval:resolved', activity),
     ];
+    off.push(reloadOn(['data:workspaces'], tasks));
     window.addEventListener('conclavehub:skills-changed', skills);
     window.addEventListener('conclavehub:reminders-changed', activity);
     return () => {

@@ -7,6 +7,7 @@
  * - 4-tab sidebar: Files, Search (Cmd+Shift+F), Changes (commit all, or only the picked files), Requests (gh CLI)
  * - Ask agent: a question about the file or the selected lines, sent to #general for the workspace lead
  */
+import { reloadOn } from '../events.js';
 import { html, useEffect, useRef, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
 import { api, errorText } from '../api.js';
 import { uiConfirm } from '../modal.js';
@@ -280,6 +281,12 @@ export function WorkspaceCodeEditor({ ws, leadName, renderMarkdown }) {
     const r = await api(`api/workspaces/${enc(ws.id)}/code/prs`);
     if (r.ok) setPrState(r.json?.data ?? null);
   };
+
+  // Agents write files while the user looks: open tabs keep their text, only the lists follow.
+  useEffect(() => {
+    if (!ws?.id) return;
+    return reloadOn(['agent:task', 'chat:message'], () => Promise.all([loadFiles(), loadGit()]), 3000);
+  }, [ws?.id]);
 
   useEffect(() => {
     void loadFiles();

@@ -1,8 +1,10 @@
 /**
  * @fileoverview Helpers every page uses: loading data (useApi), the agent list, relative times, tabs in the address bar.
  */
-import { html, useEffect, useLayoutEffect, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
+import { html, useEffect, useLayoutEffect, useRef, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
 import { api, errorText } from '../api.js';
+import { isDirty } from '../dirty.js';
+import { liveEvents, reloadOn } from '../events.js';
 
 export const enc = encodeURIComponent;
 
@@ -17,10 +19,22 @@ export const ago = (ts) => {
   return new Date(ts).toLocaleDateString();
 };
 
-/** Loads `path` once (and again on `deps`), returns [value, reload]. null while loading; no path = nothing loads. */
+/** Runs `load` again when what these API paths return has changed, but never under the user's unsaved edits. */
+export function useLive(paths, load) {
+  const latest = useRef(load);
+  latest.current = load;
+  const list = [paths].flat().filter(Boolean);
+  useEffect(
+    () =>
+      list.length ? reloadOn([...new Set(list.flatMap(liveEvents))], () => isDirty() || latest.current()) : undefined,
+    [list.join()]
+  );
+}
+
+/** Loads `path` once (and again on `deps`, and when the data changes), returns [value, reload]. null while loading; no path = nothing loads. */
 export function useApi(path, deps = []) {
   const [v, setV] = useState(null);
-  const load = async () => {
+  const load = async (quiet) => {
     if (!path) return;
     try {
       const r = await api(path);
@@ -29,12 +43,13 @@ export function useApi(path, deps = []) {
       setV(value);
       return value;
     } catch (err) {
-      setV({ error: err.message });
+      if (quiet !== true) setV({ error: err.message }); // a failed live reload keeps what is on screen
     }
   };
   useEffect(() => {
     load();
   }, deps);
+  useLive(path, () => load(true));
   return [v, load];
 }
 

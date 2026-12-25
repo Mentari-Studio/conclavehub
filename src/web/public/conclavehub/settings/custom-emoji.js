@@ -7,6 +7,7 @@ import { ActionStatus, actionRequest, usePageAction } from '../page-controls.js'
 import { CUSTOM_NAME, customImg, loadCustomEmoji } from '../custom-emoji.js';
 import { emojiFor } from '../emoji.js';
 import { SettingList, SettingRow, SettingSection, Sheet } from '../settings-ui.js';
+import { reloadOn } from '../events.js';
 
 /** Notifications (Mattermost parity C10): the levels follow the user; the browser permission is per device. */
 /** Custom emoji (Mattermost parity Phase 4): upload, list, delete. Used as `:name:` in messages and reactions. */
@@ -17,7 +18,10 @@ export function CustomEmojiSettings() {
   const [adding, setAdding] = useState(false);
   const action = usePageAction();
   const reload = async () => setList(await loadCustomEmoji(true));
-  useEffect(() => void reload(), []);
+  useEffect(() => {
+    void reload();
+    return reloadOn(['data:emoji'], reload);
+  }, []);
   const n = name.trim().toLowerCase();
   const nameErr = !n
     ? ''

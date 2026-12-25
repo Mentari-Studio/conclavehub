@@ -3,6 +3,7 @@
  */
 import { useEffect, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
 import { api } from '../api.js';
+import { reloadOn } from '../events.js';
 
 /** When this device last opened a workspace's chat ("opened 12 min ago"), kept per device. */
 export function noteOpened(wsId) {
@@ -41,16 +42,19 @@ export function useData(admin = true) {
   useEffect(() => {
     // A member (multi-user) has none of these: their home is the workspaces they are in.
     if (!admin) return setD((x) => ({ ...x, ready: true }));
-    Promise.all([api('api/agents'), api('api/cases'), api('api/org'), api('api/model-endpoints')]).then(
-      ([a, c, o, e]) =>
-        setD({
-          agents: a.ok ? list(a) : [],
-          cases: c.ok ? list(c) : [],
-          org: o.ok ? o.json.data : { nodes: {} },
-          endpoints: e.ok ? list(e) : [],
-          ready: true,
-        })
-    );
+    const load = () =>
+      Promise.all([api('api/agents'), api('api/cases'), api('api/org'), api('api/model-endpoints')]).then(
+        ([a, c, o, e]) =>
+          setD((old) => ({
+            agents: a.ok ? list(a) : old.agents,
+            cases: c.ok ? list(c) : old.cases,
+            org: o.ok ? o.json.data : old.org,
+            endpoints: e.ok ? list(e) : old.endpoints,
+            ready: true,
+          }))
+      );
+    void load();
+    return reloadOn(['data:agents', 'data:cases', 'data:org', 'data:model-endpoints'], load);
   }, []);
   return d;
 }

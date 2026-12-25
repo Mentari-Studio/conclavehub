@@ -154,7 +154,8 @@ export function registerAgentTeam(server: Host, ctx: RouteContext, authState: Au
       if (ws) await chat.deliver(ws, leadAgentId, prompt);
     },
     () => chat.checkLimitFallbacks(),
-    rt.checkChoice
+    rt.checkChoice,
+    (ws) => chat.endWorkspace(ws)
   );
   registerTraceRoutes(server.app, {
     screen: (sessionId) => {

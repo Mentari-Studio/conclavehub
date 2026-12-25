@@ -308,7 +308,8 @@ export function registerMyChatRoutes(
 
   app.get('/api/me/reminders', async (req, reply) => {
     if (!userGate(req, reply)) return;
-    return { success: true, data: openPrefs(req).reminders ?? [] };
+    const spaces = new Set((await listWorkspaces()).map((w) => w.id)); // a deleted workspace takes its reminders along
+    return { success: true, data: (openPrefs(req).reminders ?? []).filter((r) => spaces.has(r.ws)) };
   });
 
   app.post('/api/me/reminders', async (req, reply) => {

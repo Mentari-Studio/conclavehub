@@ -9,6 +9,8 @@
  */
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { SavedSignIns } from '../saved-sign-ins.js';
+import { dataPath } from '../../config/instance.js';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { StaleExpirationMap } from '../../utils/index.js';
 import type { AuthSessionRecord } from '../ports/auth-port.js';
@@ -473,11 +475,12 @@ export function registerAuthMiddleware(app: FastifyInstance, https: boolean, bas
   // without CONCLAVEHUB_PASSWORD.
   if (!multiUser && !authPassword) return state;
 
-  // Session token store — active sessions extend TTL on access
-  state.authSessions = new StaleExpirationMap<string, AuthSessionRecord>({
-    ttlMs: AUTH_SESSION_TTL_MS,
-    refreshOnGet: true,
-  });
+  // Session token store: active sessions extend their TTL on access, and a restart keeps them.
+  state.authSessions = new SavedSignIns(
+    AUTH_SESSION_TTL_MS,
+    dataPath('sign-ins.json'),
+    multiUser ? 'multi-user' : `${process.env.CONCLAVEHUB_USERNAME || 'admin'}:${authPassword}`
+  );
 
   // Failure counter per IP — decay naturally after 15 minutes
   state.authFailures = new StaleExpirationMap<string, number>({

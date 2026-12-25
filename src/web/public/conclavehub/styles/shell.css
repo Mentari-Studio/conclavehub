@@ -828,6 +828,10 @@ dialog.phone-menu::backdrop {
   font-size: 14px;
   font-weight: 600;
 }
+.announce.is-offline {
+  padding: 8px 16px;
+  background: var(--ui-ink, #0e2a30);
+}
 .me-live.st-online {
   background: var(--ui-online);
 }

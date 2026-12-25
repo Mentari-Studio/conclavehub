@@ -5,7 +5,7 @@ import { ActionDot, actionLabel } from '../action-dot.js';
 import { html, useEffect, useRef, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
 import { api } from '../api.js';
 import { NAV } from '../nav.js';
-import { subscribe } from '../events.js';
+import { reloadOn, subscribe } from '../events.js';
 import { BASE, link, navigate } from '../router.js';
 import { WorkspaceLogo } from '../workspace/workspace-logo.js';
 import { useDismiss } from '../page-controls.js';
@@ -114,15 +114,18 @@ export function TeamBar({ id, path = '', admin = true, badges = {} }) {
   const [last, setLast] = useState({}); // workspace -> { channel -> newest message ts }
   useEffect(() => {
     let live = true;
-    api('api/workspaces').then((r) => {
-      if (!r.ok || !live) return;
-      setList(r.json.data);
-      rememberRail(r.json.data);
-      for (const w of r.json.data)
-        api(`api/workspaces/${enc(w.id)}/channels`).then(
-          (c) => c.ok && live && setLast((x) => ({ ...x, [w.id]: c.json.data.lastTs ?? {} }))
-        );
-    });
+    const load = () =>
+      api('api/workspaces').then((r) => {
+        if (!r.ok || !live) return;
+        setList(r.json.data);
+        rememberRail(r.json.data);
+        for (const w of r.json.data)
+          api(`api/workspaces/${enc(w.id)}/channels`).then(
+            (c) => c.ok && live && setLast((x) => ({ ...x, [w.id]: c.json.data.lastTs ?? {} }))
+          );
+      });
+    void load();
+    const offList = reloadOn(['data:workspaces'], load);
     // Mention counts come from the server (it holds the read marks); asked again, at most every 2 s, after
     // a message or a read anywhere.
     let timer = null;
@@ -148,6 +151,7 @@ export function TeamBar({ id, path = '', admin = true, badges = {} }) {
       clearTimeout(timer);
       off();
       offRead();
+      offList();
     };
   }, []);
   // The person's own order (dragged), then the rest as the server lists them.

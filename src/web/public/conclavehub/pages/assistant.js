@@ -3,10 +3,11 @@
  * Shows an animated avatar stage (reusing tile.js AnimatedAvatar + tileBackground), direct desk
  * chat with quick-brief prompt chips, upcoming reminders, pending approvals, and cross-workspace scope.
  */
+import { useLive } from './shared.js';
 import { html, useEffect, useRef, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
 import { ActionDot, actionLabel } from '../action-dot.js';
 import { api, errorText } from '../api.js';
-import { subscribe } from '../events.js';
+import { onResync, subscribe } from '../events.js';
 import {
   ActionStatus,
   actionRequest,
@@ -109,13 +110,15 @@ export function AssistantPage() {
       api('api/me/reminders'),
       api('api/approvals'),
     ]);
-    setAgents(a.ok && a.json?.success !== false ? list(a) : { error: errorText(a, 'Could not load agents.') });
-    setEndpoints(list(e));
-    setWorkspaces(list(w));
-    setReminders(list(r));
-    setApprovals((ap.ok ? (ap.json?.data?.approvals ?? []) : []).filter((x) => x.kind !== 'idle'));
+    if (a.ok && a.json?.success !== false) setAgents(list(a));
+    else setAgents((old) => (Array.isArray(old) ? old : { error: errorText(a, 'Could not load agents.') }));
+    if (e.ok) setEndpoints(list(e));
+    if (w.ok) setWorkspaces(list(w));
+    if (r.ok) setReminders(list(r));
+    if (ap.ok) setApprovals((ap.json?.data?.approvals ?? []).filter((x) => x.kind !== 'idle'));
   };
 
+  useLive(['api/agents', 'api/model-endpoints', 'api/workspaces', 'api/me/reminders', 'api/approvals'], loadAll);
   useEffect(() => {
     void loadAll();
     const timer = setInterval(() => setNow(Date.now()), 30_000);
@@ -151,12 +154,14 @@ export function AssistantPage() {
         setMsgs((prev) => (prev.some((m) => m.id === message.id) ? prev : [...prev, message]));
       }
     });
+    const offMissed = onResync(() => void loadChat(activeWs, pa));
     const offTyping = subscribe('chat:typing', ({ workspace, channel, typers }) => {
       if (workspace === activeWs.id && channel === ch) setTyping(typers.length > 0);
     });
     return () => {
       offChat();
       offTyping();
+      offMissed();
     };
   }, [activeWs?.id, pa?.id]);
 

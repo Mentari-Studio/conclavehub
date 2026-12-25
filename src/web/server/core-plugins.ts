@@ -5,6 +5,7 @@ import fastifyCompress from '@fastify/compress';
 import fastifyCookie from '@fastify/cookie';
 import fastifyWebsocket from '@fastify/websocket';
 import fastifyMultipart from '@fastify/multipart';
+import { SseEvent } from '../sse-events.js';
 import { joinBasePath } from '../../config/base-path.js';
 import { httpStatusForErrorCode, createErrorResponse, ApiErrorCode } from '../../types.js';
 import { MAX_PASTE_IMAGE_BYTES } from '../../config/buffer-limits.js';
@@ -29,6 +30,7 @@ type Host = Pick<
   | 'app'
   | 'authFailures'
   | 'authSessions'
+  | 'broadcast'
   | 'basePath'
   | 'getHostPolicy'
   | 'hookSecretFailures'
@@ -39,6 +41,20 @@ type Host = Pick<
   | 'userFailures'
   | 'userIpFailures'
 >;
+
+// Writes that change nothing a page lists, or that have an event of their own (chat, tasks in work, terminals). Everything
+// else is announced, so a new route is live without anyone remembering to add it.
+const QUIET_ROUTE = new RegExp(
+  '^/api/(events|hook-event|mcp|client-errors|crash-diag|status-telemetry|clipboard|meetings|bot|browser|html-view' +
+    '|host/m|tab-layout|session-order|mux-sessions|push|voice|filesystem|research|heartbeat|subagent[\\w-]*)(/|$)' +
+    '|^/api/sessions/:id/|^/api/agents/usage/' +
+    '|/(typing|reads|read|messages|post|reactions|ack|threads|drafts|code|probe|preview|html-view|viewed|sync-workers)(/|$)'
+);
+/** The part of the API a write to this route changes (`/api/<area>/…`), or undefined when no list depends on it. */
+export function changedArea(route: string | undefined): string | undefined {
+  if (!route || QUIET_ROUTE.test(route)) return undefined;
+  return /^\/api\/([\w-]+)/.exec(route)?.[1];
+}
 
 /**
  * One warn per escaped path per few minutes.
@@ -99,6 +115,13 @@ export async function registerCorePlugins(server: Host) {
       done(null, payload);
     });
   }
+
+  // Lists on screen follow what was created, changed or removed, whoever did it: another tab, the CLI, an agent.
+  server.app.addHook('onResponse', (req, reply, done) => {
+    const area = req.method === 'GET' || reply.statusCode >= 300 ? undefined : changedArea(req.routeOptions.url);
+    if (area) server.broadcast(SseEvent.DataChanged, { area });
+    done();
+  });
 
   // Uniform response envelope (stable HTTP contract — docs/api-reference.md):
   // wrap bare JSON payloads as { success:true, data } and map { success:false }

@@ -1,6 +1,7 @@
 /**
  * @fileoverview Skills page: the skills agents have, import, teach, approve and edit.
  */
+import { reloadOn } from '../events.js';
 import { html, useEffect, useRef, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
 import { ActionDot } from '../action-dot.js';
 import { api } from '../api.js';
@@ -43,6 +44,9 @@ export function useAllSkills(agents, directory, waitingCount) {
   useEffect(() => {
     if (Array.isArray(directory)) void load();
   }, [directory, waitingCount]);
+  const latest = useRef(load);
+  latest.current = load;
+  useEffect(() => reloadOn(['agent:skillLearned'], () => latest.current()), []);
   return [all, load, error];
 }
 

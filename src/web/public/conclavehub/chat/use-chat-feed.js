@@ -5,9 +5,11 @@ import { useEffect } from '../vendor/htm-preact-standalone-3.1.1.js';
 import { noteOpened } from '../workspace/shared.js';
 import { UNREAD_CAP, markRead, readMarks, startReads } from './read-marks.js';
 import { api, errorText } from '../api.js';
+import { inAppNotice } from '../notify.js';
+import { navigate } from '../router.js';
 import { enc } from './shared.js';
 import { mentionsMe, pendingRepliers } from './chat-text.js';
-import { onEventConnection, subscribe } from '../events.js';
+import { onResync, reloadOn, subscribe } from '../events.js';
 import { isTalkModeEnabled, speakText } from '../voice/talk.js';
 
 /** Workspace, channel, thread, agent state and typing: loaded once, then followed through live events. */
@@ -63,54 +65,74 @@ export function useChatFeed({
     }
   };
   useEffect(() => {
+    let first = true;
+    let live = true;
     // A member who is not an admin cannot list every agent: only this workspace's (names, roles, avatars).
-    Promise.all([api(base), api(base + '/channels'), api(amAdmin ? 'api/agents' : base + '/agents')]).then(
-      ([w, c, a]) => {
-        if (!w.ok) return setErr(errorText(w, 'Workspace not found.'));
-        setWs(w.json.data);
-        if (c.ok) {
-          setLists(c.json.data);
-          seedUnread(c.json.data.lastTs);
-        }
-        const list = a.ok ? (Array.isArray(a.json) ? a.json : (a.json.data ?? [])) : [];
-        setAgents(new Map(list.map((x) => [x.id, x])));
+    const load = async () => {
+      const [w, c, a] = await Promise.all([
+        api(base),
+        api(base + '/channels'),
+        api(amAdmin ? 'api/agents' : base + '/agents'),
+      ]);
+      if (!live) return;
+      if (!w.ok) {
+        if (first) return setErr(errorText(w, 'Workspace not found.'));
+        if (w.status !== 404 && w.status !== 403) return;
+        inAppNotice('This workspace is gone', 'It was deleted, or you are no longer in it.', () => {});
+        return navigate('/home', true);
       }
-    );
+      first = false;
+      setWs(w.json.data);
+      if (c.ok) {
+        setLists(c.json.data);
+        seedUnread(c.json.data.lastTs);
+      }
+      if (!a.ok) return;
+      const list = Array.isArray(a.json) ? a.json : (a.json.data ?? []);
+      setAgents(new Map(list.map((x) => [x.id, x])));
+    };
+    void load();
+    const off = reloadOn(['data:workspaces', 'data:agents'], load);
+    return () => {
+      live = false;
+      off();
+    };
   }, [id]);
 
-  // Agent state for the sidebar dots: no event carries it, so ask every 10 s while the page is visible.
+  // Agent state for the sidebar dots: a task change moves it at once, the rest is asked every 10 s while visible.
   useEffect(() => {
     const load = () =>
       document.visibilityState === 'visible' &&
       api(`${base}/agents/status`).then((r) => r.ok && setStatus(r.json.data));
     load();
     const t = setInterval(load, 10_000);
-    return () => clearInterval(t);
+    const off = reloadOn(['agent:task'], load, 500);
+    return () => {
+      clearInterval(t);
+      off();
+    };
   }, [id]);
 
-  // Catch up missed messages whenever SSE recovers from an offline gap.
-  useEffect(() => {
-    let wasOffline = false;
-    return onEventConnection((connected) => {
-      if (!connected) {
-        wasOffline = true;
-        return;
-      }
-      if (!wasOffline) return;
-      wasOffline = false;
-      const ch = chRef.current;
-      api(`${base}/channels/${enc(ch)}/messages?limit=50`).then((r) => {
-        if (!r.ok || chRef.current !== ch) return;
-        const incoming = r.json?.data?.messages ?? [];
-        if (!incoming.length) return;
-        setMsgs((cur) => {
-          const seen = new Set(cur.messages.map((m) => m.id));
-          const added = incoming.filter((m) => !seen.has(m.id));
-          return added.length ? { ...cur, messages: [...cur.messages, ...added] } : cur;
-        });
-      });
-    });
-  }, [id]);
+  // Events were missed: read the open channel and thread again. A card that changed comes with the same id.
+  useEffect(
+    () =>
+      onResync(async () => {
+        const ch = chRef.current;
+        const th = sideRef.current?.kind === 'thread' ? sideRef.current.id : null;
+        const read = (q) => api(`${base}/channels/${enc(ch)}/messages?${q}`);
+        const [r, t] = await Promise.all([read('limit=50'), th && read(`thread=${enc(th)}`)]);
+        if (chRef.current !== ch) return;
+        if (r.ok)
+          setMsgs((cur) => {
+            const fresh = new Map(r.json.data.messages.map((m) => [m.id, m]));
+            const kept = cur.messages.map((m) => fresh.get(m.id) ?? m);
+            const have = new Set(kept.map((m) => m.id));
+            return { ...cur, messages: [...kept, ...[...fresh.values()].filter((m) => !have.has(m.id))] };
+          });
+        if (t?.ok && sideRef.current?.id === th) setThreadMsgs(t.json.data.messages);
+      }),
+    [id]
+  );
 
   // A DM with a person (Pro; the entry names them) has no agent in it: nothing of the agents' shows there.
   const peer = lists.dms.find((d) => d.id === channel && d.username);

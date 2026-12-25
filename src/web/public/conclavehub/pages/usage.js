@@ -14,7 +14,7 @@ import {
   usePageAction,
 } from '../page-controls.js';
 import { BASE, link } from '../router.js';
-import { subscribe } from '../events.js';
+import { reloadOn } from '../events.js';
 import { SettingList, SettingRow, SettingSection, State } from '../settings-ui.js';
 import { ago, data, useApi } from './shared.js';
 import { clockOpts } from '../appearance.js';
@@ -310,7 +310,7 @@ function UsageStatsSection() {
     setPick(null);
     load();
   }, [period]);
-  useEffect(() => subscribe('agent:usage', () => void load()), [period]);
+  useEffect(() => reloadOn(['agent:usage', 'agent:task'], load), [period]);
 
   const ok = stats && !stats.error;
   const t = ok ? stats.totals : null;
@@ -613,7 +613,7 @@ export function UsagePage() {
       window.dispatchEvent(new Event('conclavehub:usage-changed'));
     };
     const onFocus = () => void syncLive(false);
-    const offSse = subscribe('agent:usage', () => {
+    const offSse = reloadOn(['agent:usage', 'agent:task'], () => {
       void Promise.all([reload(), reloadOverview()]);
       setUpdatedAt(Date.now());
     });

@@ -6,6 +6,7 @@
 import { html, useEffect, useRef, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
 import { api, errorText } from '../api.js';
 import { ActionStatus, actionRequest, LoadStatus, PageHead, PromptChips, usePageAction } from '../page-controls.js';
+import { reloadOn } from '../events.js';
 
 const STATE = {
   working: 'Working',
@@ -286,10 +287,19 @@ export function SupportPage() {
   };
   useEffect(() => {
     load();
-    api('api/agents').then((r) => r.ok && setAgents(r.json?.data ?? []));
-    api('api/clis').then((r) => r.ok && setClis((r.json?.data ?? []).filter((c) => c.kind === 'agent' && c.installed)));
+    const loadRunners = () => {
+      api('api/agents').then((r) => r.ok && setAgents(r.json?.data ?? []));
+      api('api/clis').then(
+        (r) => r.ok && setClis((r.json?.data ?? []).filter((c) => c.kind === 'agent' && c.installed))
+      );
+    };
+    loadRunners();
+    const off = reloadOn(['data:agents', 'data:clis'], loadRunners);
     const t = setInterval(() => document.visibilityState === 'visible' && load(), 3000);
-    return () => clearInterval(t);
+    return () => {
+      clearInterval(t);
+      off();
+    };
   }, []);
 
   const defaultRunner = clis.find((c) => c.id === 'claude')?.id

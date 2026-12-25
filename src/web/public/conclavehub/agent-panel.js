@@ -9,7 +9,7 @@ import { html, useEffect, useState } from './vendor/htm-preact-standalone-3.1.1.
 import { api } from './api.js';
 import { uiConfirm } from './modal.js';
 import { BASE, link } from './router.js';
-import { subscribe } from './events.js';
+import { reloadOn } from './events.js';
 import { agentAvatar } from './avatar.js';
 import { EngineList, effectiveChain } from './model-picker.js';
 
@@ -27,10 +27,14 @@ function About({ agent, ws, agents }) {
   const [clis, setClis] = useState([]);
   const [endpoints, setEndpoints] = useState([]);
   useEffect(() => {
-    api('api/agents/usage').then((r) => setUsage(data(r) ?? []));
-    api('api/agents/quota').then((r) => setQuota(data(r) ?? {}));
-    api('api/clis?readiness=1').then((r) => setClis(data(r) ?? []));
-    api('api/model-endpoints').then((r) => setEndpoints(data(r) ?? []));
+    const load = () => {
+      api('api/agents/usage').then((r) => r.ok && setUsage(data(r) ?? []));
+      api('api/agents/quota').then((r) => r.ok && setQuota(data(r) ?? {}));
+      api('api/clis?readiness=1').then((r) => r.ok && setClis(data(r) ?? []));
+      api('api/model-endpoints').then((r) => r.ok && setEndpoints(data(r) ?? []));
+    };
+    load();
+    return reloadOn(['agent:usage', 'data:agents', 'data:clis', 'data:model-endpoints'], load);
   }, [agent.id]);
   const isLead = ws.lead === agent.id || agent.roleId === 'lead' || !!agent.permissions?.assistant;
   const { chain, from } = effectiveChain(agent, quota, isLead);
@@ -187,9 +191,7 @@ function Tasks({ agent, agents }) {
     );
   useEffect(() => {
     load();
-    return subscribe('agent:task', ({ task }) => {
-      if (task.to === agent.id || task.from === agent.id) load();
-    });
+    return reloadOn(['agent:task', 'data:workspaces'], load);
   }, [agent.id]);
   if (!tasks) return html`<p class="hint">Loading…</p>`;
   if (!tasks.length) return html`<p class="hint">No tasks to or from ${agent.name} yet.</p>`;
@@ -226,7 +228,9 @@ function Memory({ agent, ws }) {
         target,
         data(r),
       ]);
-    Promise.all([get('memory'), get('project')]).then(setViews);
+    const load = () => Promise.all([get('memory'), get('project')]).then(setViews);
+    void load();
+    return reloadOn(['data:agents', 'agent:skillLearned', 'agent:task'], load);
   }, [agent.id, ws.caseName]);
   if (!views) return html`<p class="hint">Loading…</p>`;
   return views.map(
@@ -248,7 +252,9 @@ function Memory({ agent, ws }) {
 function Skills({ agent }) {
   const [skills, setSkills] = useState(null);
   useEffect(() => {
-    api(`api/agents/${enc(agent.id)}/skills`).then((r) => setSkills(data(r) ?? []));
+    const load = () => api(`api/agents/${enc(agent.id)}/skills`).then((r) => setSkills((old) => data(r) ?? old ?? []));
+    void load();
+    return reloadOn(['data:agents', 'agent:skillLearned'], load);
   }, [agent.id]);
   if (!skills) return html`<p class="hint">Loading…</p>`;
   if (!skills.length) return html`<p class="hint">${agent.name} has no skills yet. It saves them as it learns.</p>`;

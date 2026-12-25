@@ -3,6 +3,7 @@
  */
 import { html, useEffect, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
 import { api } from '../api.js';
+import { reloadOn } from '../events.js';
 
 /**
  * The emergency stop at the bottom of the workspace bar: one click stops every agent (respawn loops pause,
@@ -13,7 +14,9 @@ export function StopButton() {
   const [busy, setBusy] = useState(false);
   const [armed, setArmed] = useState(false);
   useEffect(() => {
-    api('api/agents/estop').then((r) => r.ok && setOn(!!r.json.data.active));
+    const load = () => api('api/agents/estop').then((r) => r.ok && setOn(!!r.json.data.active));
+    void load();
+    return reloadOn(['data:agents'], load);
   }, []);
   useEffect(() => {
     if (!armed) return;

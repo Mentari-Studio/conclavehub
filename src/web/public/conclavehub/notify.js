@@ -4,7 +4,7 @@
  * tab title. `notifyReason()` is the pure rule; the rest is browser IO, started once after sign-in.
  */
 import { api } from './api.js';
-import { subscribe } from './events.js';
+import { reloadOn, subscribe } from './events.js';
 import { BASE, navigate } from './router.js';
 import { NOTIFY0, notifyReason } from './chat/chat-text.js';
 import { approvalNotice, taskNotice } from './live-room/thread-live.js';
@@ -83,7 +83,7 @@ function openChannel() {
 }
 
 /** In-app notice: a small card at the bottom right, gone after 8 s or on click (which opens the thread). */
-function inAppNotice(title, body, open) {
+export function inAppNotice(title, body, open) {
   let box = document.querySelector('.app-notices');
   if (!box) {
     box = Object.assign(document.createElement('div'), { className: 'app-notices' });
@@ -112,8 +112,11 @@ function startLiveNotices() {
   let tasks = [];
   const names = new Map();
   const name = (id) => names.get(id) ?? id;
-  api('api/tasks').then((r) => r.ok && (tasks = r.json.data));
-  api('api/agents').then((r) => r.ok && r.json.data.forEach((a) => names.set(a.id, a.name)));
+  const load = () => {
+    api('api/tasks').then((r) => r.ok && (tasks = r.json.data));
+    api('api/agents').then((r) => r.ok && r.json.data.forEach((a) => names.set(a.id, a.name)));
+  };
+  load();
   const seen = new Set();
   const tell = async (notice, origin, tag) => {
     if (!notice || seen.has(tag)) return;
@@ -131,6 +134,7 @@ function startLiveNotices() {
     n.onclick = () => (open(), n.close());
   };
   const offs = [
+    reloadOn(['data:agents'], load),
     subscribe('agent:task', ({ task }) => {
       if (!task?.id) return;
       tasks = [task, ...tasks.filter((t) => t.id !== task.id)];
@@ -158,6 +162,7 @@ export function startNotifications(me) {
     );
   };
   counts();
+  const offMissed = reloadOn(['data:workspaces'], counts);
   const off = subscribe('chat:message', async ({ workspace: ws, message: m }) => {
     counts();
     if (m.editedAt || m.deleted || m.ts < Date.now() - 60_000 || seen.has(m.id)) return; // a change, not news
@@ -190,6 +195,7 @@ export function startNotifications(me) {
     clearTimeout(timer);
     off();
     offRead();
+    offMissed();
     offLive();
     badge(0);
   };

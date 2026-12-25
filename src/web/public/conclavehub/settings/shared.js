@@ -3,6 +3,7 @@
  */
 import { html, useEffect, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
 import { api, errorText } from '../api.js';
+import { useLive } from '../pages/shared.js';
 
 export const enc = encodeURIComponent;
 
@@ -11,16 +12,17 @@ export const unwrap = (r) => (r.ok ? (r.json?.data ?? r.json) : null);
 export function useFetch(path, deps = []) {
   const [val, setVal] = useState(null);
   const [err, setErr] = useState('');
-  const load = async () => {
+  const load = async (quiet) => {
     if (!path) return;
-    setErr('');
+    if (quiet !== true) setErr('');
     const r = await api(path);
     if (r.ok) setVal(unwrap(r));
-    else setErr(errorText(r, 'Could not load data.'));
+    else if (quiet !== true) setErr(errorText(r, 'Could not load data.'));
   };
   useEffect(() => {
     void load();
   }, [path, ...deps]);
+  useLive(path, () => load(true));
   return [val, load, err];
 }
 

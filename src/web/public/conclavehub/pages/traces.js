@@ -3,7 +3,8 @@
  * Lists recorded runs and renders a chronological, phase-filterable timeline with
  * JSON bundle export for smoke-test debugging.
  */
-import { html, useEffect, useMemo, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
+import { reloadOn } from '../events.js';
+import { html, useEffect, useMemo, useRef, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
 import { api } from '../api.js';
 import { uiConfirm } from '../modal.js';
 import { ActionStatus, Empty, PageHead, actionRequest, usePageAction, ListSearch } from '../page-controls.js';
@@ -51,8 +52,8 @@ export function TracesPage() {
   const [copied, setCopied] = useState(false);
   const action = usePageAction();
 
-  const loadTraces = async (keepSelection = true) => {
-    setLoadingList(true);
+  const loadTraces = async (keepSelection = true, quiet = false) => {
+    setLoadingList(!quiet);
     try {
       const r = await api('api/traces?limit=80');
       const list = unwrap(r) ?? [];
@@ -70,14 +71,20 @@ export function TracesPage() {
   useEffect(() => {
     void loadTraces(false);
   }, []);
+  const latest = useRef(loadTraces);
+  latest.current = loadTraces;
+  useEffect(() => reloadOn(['agent:task', 'chat:message'], () => latest.current(true, true), 3000), []);
 
+  const shownFor = useRef('');
+  const selectedCount = traces?.find((t) => t.traceId === selectedId)?.eventCount;
   useEffect(() => {
     if (!selectedId) {
       setEvents(null);
       return;
     }
     let cancelled = false;
-    setLoadingEvents(true);
+    setLoadingEvents(shownFor.current !== selectedId); // new events of the same trace come in without a flash
+    shownFor.current = selectedId;
     api(`api/traces/${encodeURIComponent(selectedId)}`)
       .then((r) => {
         if (cancelled) return;
@@ -90,7 +97,7 @@ export function TracesPage() {
     return () => {
       cancelled = true;
     };
-  }, [selectedId]);
+  }, [selectedId, selectedCount]);
 
   const filteredTraces = useMemo(() => {
     if (!Array.isArray(traces)) return [];

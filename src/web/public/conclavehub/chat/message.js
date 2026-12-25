@@ -17,6 +17,7 @@ import { Avatar } from './people.js';
 import { Body, Files } from './message-body.js';
 import { Icon } from './icons.js';
 import { MessageActions } from './message-actions.js';
+import { reloadOn } from '../events.js';
 
 const previews = new Map();
 
@@ -222,7 +223,10 @@ function TaskBrief({ taskId, c, onClose }) {
   const [err, setErr] = useState('');
   useEffect(() => {
     ref.current?.showModal?.();
-    api(`api/tasks/${encodeURIComponent(taskId)}`).then((r) => (r.ok ? setTask(r.json.data) : setErr(errorText(r))));
+    const load = () =>
+      api(`api/tasks/${encodeURIComponent(taskId)}`).then((r) => (r.ok ? setTask(r.json.data) : setErr(errorText(r))));
+    void load();
+    return reloadOn(['agent:task'], load);
   }, [taskId]);
   const name = (id) => (id === 'human' ? 'You' : (c.agents.get?.(id)?.name ?? id));
   return html`<dialog

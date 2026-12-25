@@ -3,7 +3,7 @@
  */
 import { html, useEffect, useRef, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
 import { api } from '../api.js';
-import { subscribe } from '../events.js';
+import { reloadOn } from '../events.js';
 import { BASE, link } from '../router.js';
 import { SegmentedUsageBar, segmentsForWindow, useDismiss } from '../page-controls.js';
 import { Icon } from '../chat/icons.js';
@@ -38,7 +38,7 @@ export function UsageMenu() {
       }
     };
     const onUsageChanged = () => void load(false);
-    const offSse = subscribe('agent:usage', onUsageChanged);
+    const offSse = reloadOn(['agent:usage'], onUsageChanged);
     const t = setInterval(() => {
       if (document.visibilityState === 'visible') void load(true);
     }, 60_000);

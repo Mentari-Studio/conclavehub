@@ -6,7 +6,6 @@ import { html, useEffect, useState } from '../vendor/htm-preact-standalone-3.1.1
 import { taskNeedsAction } from '../action-dot.js';
 import { agentAvatar } from '../avatar.js';
 import { preview } from '../chat/chat-text.js';
-import { subscribe } from '../events.js';
 import { ActionStatus, Empty, LoadStatus, PageHead, actionRequest, usePageAction } from '../page-controls.js';
 import { ago, useAgents, useApi, who } from './shared.js';
 import { PickButton, agentItems, workspaceItems } from '../pick.js';
@@ -434,12 +433,12 @@ export function TaskBoardPage() {
   const [view, setView] = useState('Board');
   const [openId, setOpenId] = useState(null);
   const [creating, setCreating] = useState(null); // ids the new task waits for; null = closed
-  useEffect(() => subscribe('agent:task', reload), []);
   const wsList = Array.isArray(wss) ? wss : [];
   const all = Array.isArray(tasks) ? tasks : [];
   const byCase = new Map(wsList.map((w) => [w.caseName, w]));
   const byId = new Map(all.map((t) => [t.id, t]));
-  const list = all.filter((t) => !ws.length || ws.includes(t.caseName));
+  const picked = ws.filter((name) => byCase.has(name)); // a workspace that was deleted leaves the filter
+  const list = all.filter((t) => !picked.length || picked.includes(t.caseName));
   const open = byId.get(openId);
   const card = (t, time, chip) =>
     html`<${TaskCard}
@@ -476,7 +475,7 @@ export function TaskBoardPage() {
           label="Workspaces"
           title="Show tasks from"
           items=${workspaceItems(wsList, 'caseName')}
-          value=${ws}
+          value=${picked}
           multi
           all=${{ title: 'All workspaces', meta: 'Every task' }}
           onPick=${setWs}
@@ -512,7 +511,7 @@ export function TaskBoardPage() {
     html`<${NewTask}
       agentList=${agentList}
       wsList=${wsList}
-      startCase=${byId.get(creating[0])?.caseName ?? ws[0] ?? wsList[0]?.caseName ?? ''}
+      startCase=${byId.get(creating[0])?.caseName ?? picked[0] ?? wsList[0]?.caseName ?? ''}
       openTasks=${all.filter((t) => ['blocked', 'queued', 'running', 'review'].includes(t.state))}
       after=${creating}
       reload=${reload}

@@ -1,6 +1,7 @@
 /**
  * @fileoverview Home: all workspaces, and what needs you.
  */
+import { reloadOn } from '../events.js';
 import { html, useEffect, useRef, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
 import { api, errorText } from '../api.js';
 import { Empty, LoadStatus, PageHead } from '../page-controls.js';
@@ -24,19 +25,30 @@ export function Home({ admin = true }) {
   const [me, setMe] = useState(null);
   const [hideGuide, setHideGuide] = useState(() => localStorage.getItem('conclavehub-hide-guide') === '1');
   useEffect(() => {
-    if (admin) api('api/member').then((r) => r.ok && setMember(r.json.data));
-    api('api/conclavehub/profile').then((r) => r.ok && setMe(r.json.data.profile));
-    api('api/workspaces').then((r) => {
-      if (!r.ok) return setErr(errorText(r, 'Could not load workspaces.'));
-      setList(r.json.data);
-      for (const w of r.json.data)
-        api(`api/workspaces/${encodeURIComponent(w.id)}/channels`).then((c) => {
-          if (!c.ok) return;
-          const marks = readMarks(w.id);
-          const n = Object.entries(c.json.data.lastTs ?? {}).filter(([ch, ts]) => ts > (marks[ch] ?? 0)).length;
-          setUnreadCount((x) => ({ ...x, [w.id]: n }));
-        });
-    });
+    const loadMe = () => {
+      if (admin) api('api/member').then((r) => r.ok && setMember(r.json.data));
+      api('api/conclavehub/profile').then((r) => r.ok && setMe(r.json.data.profile));
+    };
+    loadMe();
+    const offMe = reloadOn(['data:member', 'data:conclavehub'], loadMe);
+    const load = () =>
+      api('api/workspaces').then((r) => {
+        if (!r.ok) return setErr(errorText(r, 'Could not load workspaces.'));
+        setList(r.json.data);
+        for (const w of r.json.data)
+          api(`api/workspaces/${encodeURIComponent(w.id)}/channels`).then((c) => {
+            if (!c.ok) return;
+            const marks = readMarks(w.id);
+            const n = Object.entries(c.json.data.lastTs ?? {}).filter(([ch, ts]) => ts > (marks[ch] ?? 0)).length;
+            setUnreadCount((x) => ({ ...x, [w.id]: n }));
+          });
+      });
+    void load();
+    const off = reloadOn(['data:workspaces', 'chat:message', 'chat:read'], load, 2000);
+    return () => {
+      off();
+      offMe();
+    };
   }, []);
   const byId = new Map(agents.map((a) => [a.id, a]));
   const pathOf = (name) => cases.find((c) => c.name === name)?.path;

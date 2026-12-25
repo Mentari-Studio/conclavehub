@@ -3,7 +3,7 @@
  */
 import { html, useEffect, useRef, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
 import { api, errorText } from '../api.js';
-import { subscribe } from '../events.js';
+import { onResync, reloadOn } from '../events.js';
 import { BASE, link, navigate } from '../router.js';
 import { NewDirectMessage } from '../pro-panels.js';
 import { WorkspacePage } from '../workspace/workspace-settings.js';
@@ -58,7 +58,9 @@ export function ChatPage({ id, channel, me, shell, view }) {
   // Custom slash commands (Pro): an admin's /name that calls a URL. Community Edition lists none.
   const [commands, setCommands] = useState([]);
   useEffect(() => {
-    api(`api/workspaces/${enc(id)}/commands`).then((r) => r.ok && setCommands(r.json.data.commands));
+    const load = () => api(`api/workspaces/${enc(id)}/commands`).then((r) => r.ok && setCommands(r.json.data.commands));
+    void load();
+    return reloadOn(['data:workspaces'], load);
   }, [id]);
   const slashList = [
     ...SLASH_HELP,
@@ -186,16 +188,35 @@ export function ChatPage({ id, channel, me, shell, view }) {
   const [, setGroupsLoaded] = useState(false);
   useEffect(() => {
     // User groups (Pro): @group mentions. The route is not there in Community Edition.
-    api('api/groups').then((r) => {
-      if (!r.ok) return;
-      const g = r.json.data.groups;
-      setUserGroups(
-        g,
-        g.filter((x) => x.mine).map((x) => x.name)
-      );
-      setGroupsLoaded(true);
-    });
+    const load = () =>
+      api('api/groups').then((r) => {
+        if (!r.ok) return;
+        const g = r.json.data.groups;
+        setUserGroups(
+          g,
+          g.filter((x) => x.mine).map((x) => x.name)
+        );
+        setGroupsLoaded(true);
+      });
+    void load();
+    return reloadOn(['data:groups'], load);
   }, []);
+
+  // The open side list follows too: pins, mentions, scheduled messages.
+  useEffect(
+    () =>
+      reloadOn(['chat:message', 'data:me'], async () => {
+        const kind = sideRef.current?.kind;
+        const path = {
+          pins: `${base}/channels/${enc(chRef.current)}/pins`,
+          mentions: `${base}/mentions`,
+          scheduled: `api/me/scheduled?ws=${enc(id)}`,
+        }[kind];
+        const r = path && (await api(path));
+        if (r?.ok && sideRef.current?.kind === kind) setResults(r.json.data);
+      }),
+    [id]
+  );
 
   const readThreads = async (roots) => {
     if (!Object.keys(roots).length) return;
@@ -220,6 +241,7 @@ export function ChatPage({ id, channel, me, shell, view }) {
       setThreadUnread(unreadList.length);
       setThreadUnreads(new Map(unreadList.map((t) => [t.root.id, { unread: t.unread, mentioned: !!t.mentioned }])));
       setThreadUnreadChannels(new Set(unreadList.map((t) => t.root.channel)));
+      if (sideRef.current?.kind === 'threads') setResults(r.json.data);
     });
   // A changed reply is re-sent too; it must not count as a new reply. Its ts is older than the summary's.
   const threadHas = (root, m) => (root.replies?.lastTs ?? 0) >= m.ts;
@@ -352,9 +374,11 @@ export function ChatPage({ id, channel, me, shell, view }) {
   }
   useEffect(() => {
     loadThreadCount();
-    let t;
-    const off = subscribe('chat:message', () => (clearTimeout(t), (t = setTimeout(loadThreadCount, 400))));
-    return () => (off(), clearTimeout(t));
+    return reloadOn(['chat:message', 'chat:read'], () => {
+      loadThreadCount();
+      if (sideRef.current?.kind === 'wsfiles')
+        void gather().then((all) => sideRef.current?.kind === 'wsfiles' && setResults(all));
+    });
   }, [id]);
   async function openScheduled() {
     setMenu(false);
@@ -510,10 +534,17 @@ export function ChatPage({ id, channel, me, shell, view }) {
     .join();
   useEffect(() => {
     let live = true;
-    api(`api/workspaces/${enc(id)}/channels/${enc(channel)}/pins`).then(
-      (r) => live && setPins(r.ok ? r.json.data : [])
-    );
-    return () => (live = false);
+    const load = () =>
+      api(`api/workspaces/${enc(id)}/channels/${enc(channel)}/pins`).then(
+        (r) => live && setPins((old) => (r.ok ? r.json.data : old))
+      );
+    setPins([]);
+    void load();
+    const off = onResync(load);
+    return () => {
+      live = false;
+      off();
+    };
   }, [id, channel, pinKey]);
   /** `/` commands typed in a composer. Returns a response when the text was a command (nothing is posted). */
   async function slash(text) {

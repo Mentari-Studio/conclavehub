@@ -80,6 +80,7 @@ import {
   deleteWorkspace,
   getWorkspace,
   listWorkspaces,
+  type Workspace,
   orgForCase,
   TASK_CHANNEL,
   updateWorkspace,
@@ -126,6 +127,8 @@ const DelegateSchema = z
   .strict();
 const HumanTaskSchema = DelegateSchema.extend({ caseName: caseName.optional() }).strict();
 
+const CLOSED_TASK = new Set(['done', 'failed', 'cancelled']);
+
 export function humanOnly(req: FastifyRequest, what: string): void {
   if (req.headers['x-conclavehub-parent-session']) throw new AgentStoreError(`Only the user ${what}`, 'forbidden');
 }
@@ -146,7 +149,8 @@ export function registerAgentOrgRoutes(
   broadcast?: (event: string, data: unknown) => void,
   notifyLead?: (workspaceId: string, leadAgentId: string, prompt: string) => Promise<void>,
   checkChatFailovers?: () => Promise<string[]>,
-  checkChoice?: (c: CliChoice) => Promise<ChoiceCheck>
+  checkChoice?: (c: CliChoice) => Promise<ChoiceCheck>,
+  endWorkspace?: (ws: Workspace) => Promise<void>
 ): void {
   let refreshInFlight: Promise<UsageReading[]> | null = null;
   const runUsageRefresh = (force = false): Promise<UsageReading[]> => {
@@ -688,7 +692,16 @@ export function registerAgentOrgRoutes(
     if (!agentGate(req, reply)) return;
     try {
       humanOnly(req, 'deletes workspaces');
+      const ws = await getWorkspace(req.params.id);
       await deleteWorkspace(req.params.id);
+      // Its work ends with it, or agents go on spending tokens where nobody can see them. Files and results stay.
+      if (ws) {
+        await endWorkspace?.(ws);
+        if (!(await listWorkspaces()).some((w) => w.caseName === ws.caseName))
+          for (const t of await listTasks())
+            if (t.caseName === ws.caseName && !CLOSED_TASK.has(t.state))
+              await cancelTask(t.id, ORG_ROOT, deps).catch((e) => console.warn('[tasks] cancel:', e));
+      }
       return { success: true };
     } catch (err) {
       return agentErrorReply(reply, err);
@@ -699,7 +712,11 @@ export function registerAgentOrgRoutes(
     if (!agentGate(req, reply)) return;
     try {
       const who = await asker(req);
-      const tasks = (await listTasks()).filter((t) => visible(t, who.id));
+      // Finished work of a deleted workspace leaves the lists with it; work still open stays in sight.
+      const cases = new Set((await listWorkspaces()).map((w) => w.caseName));
+      const tasks = (await listTasks()).filter(
+        (t) => visible(t, who.id) && (!t.caseName || cases.has(t.caseName) || !CLOSED_TASK.has(t.state))
+      );
       return { success: true, data: who.id === ORG_ROOT ? tasks : await withoutSensitive(tasks, who.caseName) };
     } catch (err) {
       return agentErrorReply(reply, err);
