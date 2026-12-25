@@ -201,6 +201,30 @@
   background: var(--ui-accent-soft);
   color: var(--accent);
 }
+.composer-crew {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.composer-crew:hover {
+  background: var(--ui-hover);
+  color: var(--text);
+}
+.composer-crew[aria-checked='true'] {
+  background: var(--ui-accent-soft);
+  color: var(--accent);
+}
 .composer-bar .icon-btn.round {
   border-radius: var(--ui-radius-pill);
   background: var(--ui-hover);

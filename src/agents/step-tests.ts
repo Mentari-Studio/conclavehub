@@ -28,7 +28,9 @@ const execFileAsync = promisify(execFile);
 const DRILLS: Record<string, string> = {
   many: 'hundreds of records: the first, the last and the count are right, and nothing is cut off',
   kill: 'the server is killed (SIGKILL) in the middle of saving and started again: nothing saved is lost, nothing is half there',
-  resend: 'the answer to a request got lost and the same request is sent again: it counts once',
+  resend: 'the answer to a request got lost and the person presses the same button again: it counts once',
+  typing:
+    'numbers and dates typed the way people in the user\'s country write them (such as "25.000" or "1,5"): read right or refused with a reason, never silently another amount',
   together: 'two people change the same thing at the same moment: no change is lost, nothing is spent or sold twice',
   phone: 'a page 360 px wide: no sideways scrolling, and the main action can be reached',
   totals: 'many random amounts in random order (a property-based test): money, stock and other totals always add up',
@@ -109,7 +111,8 @@ export function testsBrief(
     '- Change only tests, and the files that make them run (packages, test configuration). Build nothing of the step.\n' +
     (drills
       ? '\nThis is the last step with tests, so the whole plan must have survived these by now. Write each one that ' +
-        'this product can meet, with its mark (such as `drill:kill`) in the name of the test:\n' +
+        'this product can meet, with its mark (such as `drill:kill`) in the name of the test. When there is a page, resend, typing and phone go through ' +
+        'that page in a real browser, the way a person uses it:\n' +
         Object.entries(DRILLS)
           .map(([id, what]) => `- drill:${id}: ${what}`)
           .join('\n') +

@@ -169,6 +169,7 @@ export function channelView({
         agents=${peer ? NO_AGENTS : agents}
         key=${'c-' + channel}
         draftKey=${draftPrefix(id) + channel}
+        crew=${!dm && !peer && !ch?.readOnly && !!ws.lead && ws.agents.length > 1}
         onEditLast=${() => {
           const last = [...msgs.messages]
             .reverse()

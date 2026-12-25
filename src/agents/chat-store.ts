@@ -180,6 +180,8 @@ export const MessageSchema = z
     priority: z.enum(['important', 'urgent']).optional(),
     /** The author asked readers to acknowledge it; `acks` holds who did. */
     requestAck: z.boolean().optional(),
+    /** The user wants this done by one agent, not by the team with a plan. Kept on the thread's first message. */
+    oneAgent: z.boolean().optional(),
     acks: z.array(z.string().max(64)).max(200).optional(),
     /** Lead delegation workflow card (Clarify -> Plan -> Locked Checklist). */
     leadWorkflow: LeadWorkflowSchema.optional(),
@@ -264,6 +266,7 @@ export interface AppendInput {
   files?: ChatMessage['files'];
   priority?: ChatMessage['priority'];
   requestAck?: boolean;
+  oneAgent?: boolean;
 }
 
 /** Validates and appends one message. Refuses an unknown channel or a thread root that is not there. */

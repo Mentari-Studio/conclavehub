@@ -180,7 +180,7 @@ it('asks for every drill: a test with its mark, or the reason why not', async ()
   await expect(report(writer, { skipped_drills: ['phone: no page at all'] })).rejects.toThrow(
     /No test and no reason for: drill:many .*drill:kill .*drill:resend .*drill:together [^:]*:[^;]*\. Write/
   );
-  const why = ['many', 'kill', 'resend', 'together', 'phone'].map((d) => `${d}: it is one pure function`);
+  const why = ['many', 'kill', 'resend', 'typing', 'together', 'phone'].map((d) => `${d}: it is one pure function`);
   await report(writer, { skipped_drills: why });
   expect((await live(writer)).state).toBe('done');
 });

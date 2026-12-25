@@ -220,6 +220,10 @@ const LEAD_WORKFLOW_GUIDANCE =
   'Finished steps are crossed off for you. When notified that a worker CLI ' +
   'is paused on a prompt, handle routine questions with answer_worker_prompt or set escalate_to_human=true for risky/ambiguous choices.';
 
+const ONE_AGENT_GUIDANCE =
+  'The user chose one agent for this. A question -> just answer it. Work of any size -> lead_quick_task with the whole ' +
+  'request, to the one agent whose area it is; no lead_clarify and no plan. It closes by itself.';
+
 /** The user's wizard answers, one line per question; a skipped one names the Lead's recommendation. */
 export const answerLines = (wf: LeadWorkflow): string[] =>
   (wf.questions ?? []).map((q) => {
@@ -259,7 +263,7 @@ export function deliveryPrompt(
   ws: Workspace,
   msg: ChatMessage,
   fromName: string,
-  opts: { freeTier?: boolean; recalled?: string[]; isLead?: boolean; workflow?: LeadWorkflow } = {}
+  opts: { freeTier?: boolean; recalled?: string[]; isLead?: boolean; workflow?: LeadWorkflow; oneAgent?: boolean } = {}
 ): string {
   const where = msg.channel.startsWith('dm-') ? 'a direct message' : `#${msg.channel}`;
   const reply = msg.thread ?? msg.id;
@@ -292,7 +296,7 @@ export function deliveryPrompt(
     ...(msg.author.kind === 'human' && !msg.author.bot ? [USER_REPLY_GUIDANCE] : []),
     ...(opts.isLead && msg.author.kind === 'human' && !msg.author.bot && !msg.channel.startsWith('dm-')
       ? [
-          LEAD_WORKFLOW_GUIDANCE,
+          opts.oneAgent ? ONE_AGENT_GUIDANCE : LEAD_WORKFLOW_GUIDANCE,
           formatStageBanner({
             stage: opts.workflow?.stage ?? 'intake',
             workflowMode: opts.workflow?.workflowMode ?? 'strict',

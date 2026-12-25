@@ -48,7 +48,7 @@ import {
 /** Where an agent may write: never between two people. */
 const agentChannel = channelParam.refine((ch) => !isPeopleDm(ch), 'No such channel');
 
-const AgentPostSchema = PostSchema.omit({ files: true, priority: true, requestAck: true, at: true })
+const AgentPostSchema = PostSchema.omit({ files: true, priority: true, requestAck: true, oneAgent: true, at: true })
   .extend({
     channel: agentChannel,
     // A worker may name its task's #agent-chat thread by the task id.

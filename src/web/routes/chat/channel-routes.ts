@@ -314,6 +314,7 @@ export function registerChannelRoutes(app: FastifyInstance, chat: ChatService): 
         ...(files.length ? { files } : {}),
         ...(body.priority && { priority: body.priority }),
         ...(body.requestAck && { requestAck: true }),
+        ...(body.oneAgent && !dm && !body.thread && { oneAgent: true }),
       };
       if (body.at !== undefined) {
         const now = Date.now();

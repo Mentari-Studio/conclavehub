@@ -138,10 +138,14 @@ export interface DelegateInput {
 
 const now = (d: DelegationDeps) => (d.now ?? Date.now)();
 
-/** A finished step that is handed out again has a fault: somebody else writes the test that shows it, first. */
-async function faultTest(
+/**
+ * Work without a plan gets its tests from somebody else too, first: a request for one agent, and a finished step that
+ * is handed out again, because it has a fault that a test must show.
+ */
+async function testFirst(
   input: DelegateInput,
   origin: TaskOrigin | undefined,
+  oneAgent: boolean,
   deps: DelegationDeps
 ): Promise<string | undefined> {
   if (!origin || !input.planStepId || !input.caseName || input.worktree === false || prepares(input)) return undefined;
@@ -152,22 +156,27 @@ async function faultTest(
       t.origin?.workspace === origin.workspace &&
       t.origin.thread === origin.thread
   );
-  const ws = built ? await workspaceForCase(input.caseName).catch(() => undefined) : undefined;
+  const ws = built || oneAgent ? await workspaceForCase(input.caseName).catch(() => undefined) : undefined;
   if (!ws || !(await deps.hasRepository?.(input.caseName))) return undefined;
   const { ids, none } = await testWriters(ws.agents, ws.lead);
   const to = none.has(input.to) ? undefined : ids.find((id) => id !== input.to);
   if (!to) return undefined;
-  const step = { title: input.title, detail: input.brief, tests: input.acceptanceCriteria ?? 'the fault is gone' };
+  const step = {
+    title: input.title,
+    detail: input.brief,
+    tests: input.acceptanceCriteria ?? (built ? 'the fault is gone' : input.title),
+  };
   const { task } = await delegate(
     {
       from: input.from,
       to,
-      title: `Write the test that shows: ${input.title}`.slice(0, 200),
-      brief: testsBrief(step, input.scope ?? input.title, false, true).slice(0, 20_000),
+      title: `${built ? 'Write the test that shows' : 'Write the tests for'}: ${input.title}`.slice(0, 200),
+      brief: testsBrief(step, input.scope ?? input.title, !built, built).slice(0, 20_000),
       caseName: input.caseName,
       origin,
       verifyCommand: input.verifyCommand,
       testsFor: input.planStepId,
+      drills: !built,
       dependsOn: input.dependsOn,
       worktree: true,
     },
@@ -206,9 +215,11 @@ export async function delegate(
 
   // Layer #9: Inject verified research notes into worker brief so weak models do not hallucinate APIs
   let brief = input.brief;
+  let oneAgent = false;
   if (input.from !== ORG_ROOT && origin) {
     const threadMsgs = await readThread(origin.workspace, origin.channel, origin.thread).catch(() => []);
     const wf = [...threadMsgs].reverse().find((m) => !m.deleted && m.leadWorkflow)?.leadWorkflow;
+    oneAgent = !!threadMsgs[0]?.oneAgent && !!input.planStepId;
     if (wf && !prepares(input)) {
       if (!isToolAllowedInStage('delegate_task', wf.stage, wf.workflowMode)) {
         recordSopViolation({
@@ -293,7 +304,7 @@ export async function delegate(
     }
   }
 
-  const fault = await faultTest(input, origin, deps);
+  const fault = await testFirst(input, origin, oneAgent, deps);
   const depsIds = [...new Set([...(input.dependsOn ?? []), fault].filter((id): id is string => !!id))];
   let initialState: 'blocked' | 'queued' = 'queued';
   let allTasks: Task[] | undefined;
@@ -339,6 +350,7 @@ export async function delegate(
       ...(input.chooseChecks ? { chooseChecks: true } : {}),
       ...(input.testsFor ? { testsFor: input.testsFor } : {}),
       ...(input.drills ? { drills: true } : {}),
+      ...(oneAgent ? { oneAgent } : {}),
       initialState,
       ...(origin ? { origin: { workspace: origin.workspace, channel: origin.channel, thread: origin.thread } } : {}),
       depth,

@@ -35,6 +35,8 @@ export const PostSchema = z
     files: z.array(z.string().regex(CHAT_FILE_NAME)).max(10).optional(),
     priority: z.enum(['important', 'urgent']).optional(),
     requestAck: z.boolean().optional(),
+    /** One agent does the work, without a team plan. */
+    oneAgent: z.boolean().optional(),
     /** Optional client-generated idempotency key so retries never duplicate messages or agent runs. */
     clientMsgId: z.string().min(4).max(64).optional(),
     /** Schedule send: post it at this time instead of now (at most 30 days ahead). */

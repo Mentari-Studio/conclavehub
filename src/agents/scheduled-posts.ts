@@ -17,6 +17,7 @@ export interface ScheduledPost {
   files?: ChatMessage['files'];
   priority?: ChatMessage['priority'];
   requestAck?: boolean;
+  oneAgent?: boolean;
   author: ChatAuthor;
   at: number;
   createdAt: number;

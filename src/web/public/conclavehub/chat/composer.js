@@ -52,6 +52,8 @@ export const CICON = {
   format: 'M4 7V4h16v3M9 20h6M12 4v16',
   emoji: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01',
   at: 'M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94',
+  one: 'M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M5 21a7 7 0 0 1 14 0',
+  team: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M2 21a7 7 0 0 1 14 0M16 3.5a4 4 0 0 1 0 7M18 14.5a7 7 0 0 1 4 6.5',
   priority: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20M12 8v4M12 16h.01',
   preview: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6',
   slash: 'M9 15l6-6M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z',
@@ -102,8 +104,11 @@ export function Composer({
   slash = false,
   draftKey,
   onEditLast,
+  crew = false, // show the choice between the team and one agent
   children,
 }) {
+  const crewKey = 'conclavehub-one-agent:' + wsId;
+  const [oneAgent, setOneAgent] = useState(() => crew && lsGet(crewKey) === '1');
   const prefs = usePrefs();
   // `draftKey` is "ws:channel" or "ws:channel:thread". Drafts written per device before 2026-12-02 win once.
   const [text, setText] = useState(
@@ -390,7 +395,7 @@ export function Composer({
     const r = await onSend(
       t,
       ready.map((f) => f.name),
-      { ...prio, ...opts, clientMsgId: clientMsgIdRef.current }
+      { ...prio, ...(crew && oneAgent && { oneAgent: true }), ...opts, clientMsgId: clientMsgIdRef.current }
     );
     if (r?.ok !== false) clientMsgIdRef.current = '';
     setBusy(false);
@@ -765,6 +770,20 @@ export function Composer({
           >
             <${Icon} d=${CICON.slash} size=${18} />
           </button>`}
+        ${crew &&
+        html`<button
+          type="button"
+          role="switch"
+          class="composer-crew"
+          aria-checked=${oneAgent}
+          aria-label="One agent does the work"
+          title=${oneAgent
+            ? 'One agent does the whole request. Click to use the team.'
+            : 'The team plans and shares the work. Click to use one agent.'}
+          onClick=${() => (lsSet(crewKey, oneAgent ? '0' : '1'), setOneAgent(!oneAgent))}
+        >
+          <${Icon} d=${oneAgent ? CICON.one : CICON.team} size=${16} /> ${oneAgent ? 'One agent' : 'Team'}
+        </button>`}
         <button
           type="button"
           class="linkish composer-hint"

@@ -376,6 +376,7 @@ export function Message({ m, c, inThread, grouped, root }) {
             : html`<${HumanName} author=${m.author} />`}
         ${m.author.kind === 'agent' && html`<span class="tag">AI</span>`}
         ${m.author.bot && html`<span class="tag" title="Posted by an integration">BOT</span>`} ${stamp}
+        ${m.oneAgent && html`<span class="tag" title="One agent does this, without a team plan">One agent</span>`}
         ${m.priority &&
         html`<span class=${'prio ' + m.priority}>${m.priority === 'urgent' ? 'Urgent' : 'Important'}</span>`}
       </div>`}

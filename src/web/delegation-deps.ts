@@ -305,7 +305,8 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
     },
     async (task, agent) => {
       const ws = (await listWorkspaces()).find((w) => w.caseName === task.caseName);
-      const isLead = ws?.lead === agent.id || agent.roleId === 'lead' || !!agent.permissions?.assistant;
+      const isLead =
+        !!task.oneAgent || ws?.lead === agent.id || agent.roleId === 'lead' || !!agent.permissions?.assistant;
       const allowFreeFallback = !ws?.sensitive && !ws?.noFreeCloudTiers;
       const endpoints = allowFreeFallback ? await readCustomModelHosts(getDataDir()).catch(() => []) : [];
       const discovered = allowFreeFallback ? await discoverAvailableFreeChoices(endpoints).catch(() => []) : [];

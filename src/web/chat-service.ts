@@ -1530,6 +1530,7 @@ export function createChatService(deps: ChatDeps) {
         files?: ChatMessage['files'];
         priority?: ChatMessage['priority'];
         requestAck?: boolean;
+        oneAgent?: boolean;
       },
       author: ChatAuthor,
       /** wake: false stores and shows the message but hands it to no agent (a member without that right). */
@@ -1563,12 +1564,12 @@ export function createChatService(deps: ChatDeps) {
             `(channel "agent-chat", thread "${draft.thread}"). Then keep working.`
         ).catch(() => undefined);
       // An agent busy on a task hears the message in that task's session now, and in its chat session after.
-      const threadWorkflow =
+      const threadMsgs =
         draft.thread && ws.lead && agents.includes(ws.lead)
-          ? [...(await readThread(ws.id, draft.channel, draft.thread).catch(() => []))]
-              .reverse()
-              .find((m) => !m.deleted && m.leadWorkflow)?.leadWorkflow
-          : undefined;
+          ? await readThread(ws.id, draft.channel, draft.thread).catch(() => [])
+          : [];
+      const threadWorkflow = [...threadMsgs].reverse().find((m) => !m.deleted && m.leadWorkflow)?.leadWorkflow;
+      const oneAgent = !!(draft.oneAgent || threadMsgs[0]?.oneAgent);
       const busy = await busyOn(ws, agents);
       const where = draft.channel.startsWith('dm-') ? 'your DM' : `#${draft.channel}`;
       for (const [a, t] of busy) {
@@ -1591,6 +1592,7 @@ export function createChatService(deps: ChatDeps) {
               freeTier: freeAgent,
               isLead: ws.lead === a,
               workflow: threadWorkflow,
+              oneAgent,
             }),
             msg: draft,
           },
@@ -1610,6 +1612,7 @@ export function createChatService(deps: ChatDeps) {
             recalled,
             isLead: ws.lead === a,
             workflow: threadWorkflow,
+            oneAgent,
           }),
           draft
         );
@@ -1738,8 +1741,15 @@ export function createChatService(deps: ChatDeps) {
             'conflict'
           );
         }
+        const oneAgent =
+          !!post.thread && !!(await readThread(ws.id, post.channel, post.thread).catch(() => []))[0]?.oneAgent;
+        if (oneAgent && !quick)
+          throw new AgentStoreError(
+            `[ONE_AGENT] The user wants one agent to do this, not a team with a plan. Call lead_quick_task (channel "${post.channel}", thread "${post.thread}") with the whole request, whatever its size. What the user left open, that agent decides and says so in its result.`,
+            'conflict'
+          );
         // The first thing built decides what the product is: that is the user's call, however small it looks.
-        if (quick && ws.agents.length >= 2 && (await isNewProject(ws.caseName))) {
+        if (quick && !oneAgent && ws.agents.length >= 2 && (await isNewProject(ws.caseName))) {
           recordSopViolation({
             code: 'WRONG_STAGE',
             workspaceId: ws.id,

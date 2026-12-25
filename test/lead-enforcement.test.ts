@@ -866,6 +866,40 @@ describe('an approved plan', () => {
   });
 });
 
+describe('a request for one agent', () => {
+  it('refuses a plan, runs on the strong models, and is still tested by somebody else first', async () => {
+    const deps = workers({ hasRepository: async () => true });
+    const chat = chatService();
+    const root = await chat.postHuman(ws, { channel: 'general', text: 'Add instalments', oneAgent: true }, BOSS);
+    await settle();
+    expect(prompts.at(-1)!.prompt).toContain('The user chose one agent for this');
+    const post = { channel: 'general', thread: root.id, text: 'P' };
+    const tasks = [{ id: 'step-1', label: 'All of it', status: 'pending' as const }];
+    await expect(
+      chat.postAgent(ws, LEAD, { ...post, leadWorkflow: { title: 'P', stage: 'clarify', workflowMode: 'strict' } })
+    ).rejects.toThrow('[ONE_AGENT]');
+    await chat.postAgent(ws, LEAD, {
+      ...post,
+      leadWorkflow: { title: 'P', stage: 'goal', workflowMode: 'fast', plan: { steps: [{ title: 'All' }] }, tasks },
+    });
+    const origin = { workspace: ws.id, channel: 'general', thread: root.id };
+    const give = { from: 'lead', to: 'coder', title: 'All', brief: 'B', caseName: 'enf-case', planStepId: 'step-1' };
+    const { task } = await delegate({ ...give, origin }, deps);
+    expect(task).toMatchObject({ state: 'blocked', oneAgent: true });
+    const tests = await getTask(task.dependsOn![0]);
+    expect(tests).toMatchObject({ testsFor: 'step-1', drills: true, state: 'running' });
+    expect(tests!.to).not.toBe('coder');
+    expect(tests!.oneAgent).toBeUndefined();
+  });
+
+  it('is off unless asked for', async () => {
+    const chat = chatService();
+    await chat.postHuman(ws, { channel: 'general', text: 'Add instalments' }, BOSS);
+    await settle();
+    expect(prompts.at(-1)!.prompt).toContain('lead_propose_plan');
+  });
+});
+
 describe('a plan step that is done', () => {
   it('is not handed out again with the same brief, but a changed brief is allowed', async () => {
     const deps = workers();

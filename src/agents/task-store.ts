@@ -67,6 +67,8 @@ export interface Task {
   testsFor?: string;
   /** Those tests must cover the drills too: it is the plan's last step with tests. */
   drills?: boolean;
+  /** The user chose one agent for the whole request: it runs on the Lead's model list. */
+  oneAgent?: boolean;
   origin?: TaskOrigin;
   /** 0 = created by the user; each agent hand-off adds one. */
   depth: number;
@@ -306,6 +308,7 @@ export interface NewTask {
   chooseChecks?: boolean;
   testsFor?: string;
   drills?: boolean;
+  oneAgent?: boolean;
   initialState?: 'blocked' | 'queued';
   origin?: TaskOrigin;
   depth: number;

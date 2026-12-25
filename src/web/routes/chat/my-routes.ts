@@ -291,6 +291,7 @@ export function registerMyChatRoutes(
               ...(p.files && { files: p.files }),
               ...(p.priority && { priority: p.priority }),
               ...(p.requestAck && { requestAck: true }),
+              ...(p.oneAgent && { oneAgent: true }),
             },
             p.author,
             { wake: !dm && (await mayWakeAgents(ws, p.author.id)) }
