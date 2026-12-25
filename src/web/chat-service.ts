@@ -2275,10 +2275,14 @@ export function createChatService(deps: ChatDeps) {
             );
             result = started.message;
           } else {
-            const nextStep =
-              ws.agents.length > 1
+            const plan = `lead_propose_plan (channel "${updated.channel}", thread "${threadRef}", message_id "${updated.id}")`;
+            const nextStep = wf.planning
+              ? // Changed answers: a second full meeting costs every agent a turn and mostly repeats the first.
+                `The team ${wf.planning.status === 'done' ? 'already discussed' : 'is discussing'} this in #${DISCUSSION_CHANNEL}: do not start another meeting. ` +
+                `${wf.planning.status === 'done' ? 'Now' : 'When it has ended,'} call ${plan} with a plan that follows every answer above, also the changed ones.`
+              : ws.agents.length > 1
                 ? `First call lead_start_team_planning (channel "${updated.channel}", thread "${threadRef}", message_id "${updated.id}", title "${wf.title}") so the agents involved discuss in #${DISCUSSION_CHANNEL}, then compile the result with lead_propose_plan.`
-                : `Now call lead_propose_plan (channel "${updated.channel}", thread "${threadRef}", message_id "${updated.id}") with a concise step-by-step plan and wait for user approval.`;
+                : `Now call ${plan} with a concise step-by-step plan and wait for user approval.`;
             prompt =
               `[ConclaveHub] ${user.name} submitted answers for "${wf.title}" in #${updated.channel} (thread "${threadRef}", message_id "${updated.id}"):\n` +
               `${answered}\n\n${nextStep}`;

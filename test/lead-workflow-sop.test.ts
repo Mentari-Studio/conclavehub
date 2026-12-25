@@ -211,6 +211,18 @@ describe('Lead Delegation SOP — Phase A', () => {
     expect(answered.leadWorkflow?.planning?.channel).toBe(DISCUSSION_CHANNEL);
     expect(answered.leadWorkflow?.planning?.status).toBe('running');
 
+    // Changing an answer now reaches the Lead, but does not start a second meeting
+    const meeting = answered.leadWorkflow?.planning?.thread;
+    const changed = await chat.respondLeadWorkflow(ws, user, {
+      channel: 'general',
+      messageId: wfStrict.id,
+      action: 'answer',
+      answers: { q1: { selected: ['Stripe'], other: 'Also cash' } },
+    });
+    await settle();
+    expect(changed.leadWorkflow?.planning?.thread).toBe(meeting);
+    expect(prompts.map((p) => p.prompt).join()).toMatch(/Also cash[\s\S]*do not start another meeting/);
+
     // Trying to propose plan at round 1 before discussion finishes is blocked
     await expect(
       chat.editAgentMessage(
