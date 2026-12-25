@@ -110,6 +110,8 @@ export abstract class MuxBase extends EventEmitter {
     }
   }
 
+  private saving: Promise<void> = Promise.resolve();
+
   /**
    * Save sessions to disk asynchronously. (NEVER writes in test mode)
    * Uses atomic temp+rename to prevent corruption on crash.
@@ -126,7 +128,9 @@ export abstract class MuxBase extends EventEmitter {
       const json = JSON.stringify(data, null, 2);
 
       const tempPath = MUX_SESSIONS_FILE + '.tmp';
-      writeFile(tempPath, json, 'utf-8')
+      // One at a time: two saves at once would share the temp file.
+      this.saving = this.saving
+        .then(() => writeFile(tempPath, json, 'utf-8'))
         .then(() => rename(tempPath, MUX_SESSIONS_FILE))
         .catch((err) => {
           console.error(`[${this.logTag}] Failed to save sessions:`, err);
