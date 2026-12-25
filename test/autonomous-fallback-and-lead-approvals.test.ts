@@ -150,6 +150,7 @@ describe('Autonomous fallback & Lead-first approvals', () => {
     expect(chat.sessionOf(ws.id, 'lena')).toBe('sess-lena-4');
     expect(startedSessions[2].prompt).toContain('Automatic Quota Failover');
     expect(startedSessions[3].prompt).toContain('Automatic Quota Failover');
+    expect(startedSessions[2].prompt).not.toContain('hit your usage limit'); // on the new screen it would read as a new limit
     expect(broadcasts.some((b) => b.text.includes('Mira hit a usage limit'))).toBe(true);
     expect(broadcasts.some((b) => b.text.includes('Lena hit a usage limit'))).toBe(true);
   });
