@@ -236,6 +236,37 @@ export function normalizeCommand(command: string): string {
     .trim();
 }
 
+/**
+ * Drops heredoc bodies that are only saved to a file, so documentation about a dangerous command is not taken for
+ * running it. An allowlist: unless every other line is a plain, harmless command, the command comes back whole
+ * (the body could be run in the same command: `bash f`, a pipe, a quote that hides where the heredoc ends).
+ * Must stay self-contained: its source is embedded in the hook script (guard-scripts.ts).
+ */
+export function dropWrittenText(command: string): string {
+  const arg = `(?:[\\w./~=:,@%+$-]+|'[^']*'|"[^"\`$\\\\]*")`;
+  const simple = `(?:cd|mkdir|ls|cat|echo|pwd|wc|head|tail|true)(?:[ \\t]+${arg})*`;
+  const chain = `${simple}(?:[ \\t]*(?:&&|;)[ \\t]*${simple})*`;
+  const file = '(?!"?/dev/)(?:"[\\w./~+@${} -]+"|[\\w./~+@${}-]+)';
+  const mark = `<<(-?)[ \\t]*(['"])(\\w+)\\2`;
+  const plain = new RegExp(`^[ \\t]*(?:#.*|${chain}[ \\t]*;?)?[ \\t]*$`);
+  const write = new RegExp(
+    `^[ \\t]*(?:${chain}[ \\t]*(?:&&|;)[ \\t]*)?(?:cat[ \\t]*>>?[ \\t]*${file}|tee[ \\t]+(?:-a[ \\t]+)?${file}|cat(?=[ \\t]*<<[^>]*>))[ \\t]*${mark}(?:[ \\t]*>>?[ \\t]*(?:${file}|/dev/null))?[ \\t]*$`
+  );
+  const lines = command.split('\n');
+  const kept: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = write.exec(lines[i]);
+    if (!m && !plain.test(lines[i])) return command;
+    kept.push(lines[i]);
+    if (!m) continue;
+    do {
+      if (++i >= lines.length) return command;
+    } while ((m[1] ? lines[i].replace(/^\t+/, '') : lines[i]) !== m[3]);
+    kept.push(lines[i]);
+  }
+  return kept.join('\n');
+}
+
 /** Hardline catastrophic patterns (NEVER bypassed, even when `approvalMode === 'off'`). */
 export const HARDLINE_COMMAND_PATTERNS: readonly [RegExp, string][] = [
   [
@@ -382,9 +413,11 @@ export function evaluateCommandSafety(
 ): { allowed: boolean; tier: 'allow' | 'hardline' | 'custom' | 'unattended' | 'allowlist'; reason?: string } {
   const cmd = normalizeCommand(command);
   if (!cmd) return { allowed: true, tier: 'allow' };
+  // Only the built-in patterns skip written text; custom rules and allowlists see the whole command.
+  const executed = normalizeCommand(dropWrittenText(command));
 
   for (const [re, label] of HARDLINE_COMMAND_PATTERNS) {
-    if (re.test(cmd)) {
+    if (re.test(executed)) {
       return { allowed: false, tier: 'hardline', reason: `Blocked by ConclaveHub hardline safety net (${label})` };
     }
   }
@@ -429,7 +462,7 @@ export function evaluateCommandSafety(
     }
     if (policy.unattendedMode === 'deny' && !matchesAllowlist) {
       for (const [re, label] of UNATTENDED_DENY_PATTERNS) {
-        if (re.test(cmd)) {
+        if (re.test(executed)) {
           return { allowed: false, tier: 'unattended', reason: `Blocked by unattended fail-closed policy (${label})` };
         }
       }

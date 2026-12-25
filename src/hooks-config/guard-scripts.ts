@@ -4,7 +4,7 @@
 import { join } from 'node:path';
 import { dataPath } from '../config/instance.js';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
-import { extractLeadingCommandName, loadSecurityPolicy } from '../security/policy.js';
+import { dropWrittenText, extractLeadingCommandName, loadSecurityPolicy } from '../security/policy.js';
 
 /**
  * Version-agnostic ownership prefix: every rewake script version embeds a marker
@@ -27,7 +27,7 @@ export const SUBAGENT_STOP_GUARD_MARKER = `${SUBAGENT_STOP_GUARD_MARKER_PREFIX}1
 
 export const DESTRUCTIVE_GUARD_MARKER_PREFIX = 'CONCLAVEHUB_DESTRUCTIVE_GUARD_V';
 
-export const DESTRUCTIVE_GUARD_MARKER = `${DESTRUCTIVE_GUARD_MARKER_PREFIX}6`;
+export const DESTRUCTIVE_GUARD_MARKER = `${DESTRUCTIVE_GUARD_MARKER_PREFIX}7`;
 
 export const SAFE_BIN_MARKER = 'CONCLAVEHUB_SAFE_BIN_V6';
 
@@ -769,7 +769,10 @@ export function generateDestructiveCommandGuardScript(): string {
     '  process.exit(0);',
     '}',
     '// 3. Bash command checks (normalized + hardline + prod-disasters + unattended + allowlist + external scanner)',
-    'const cmd = String(toolInput.command || "").normalize("NFKC").replace(/[\\u200B-\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uFEFF]/g, "");',
+    'const normalize = (s) => s.normalize("NFKC").replace(/[\\u200B-\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uFEFF]/g, "");',
+    'const cmd = normalize(String(toolInput.command || ""));',
+    `const dropWrittenText = ${dropWrittenText.toString()};`,
+    'const executed = normalize(dropWrittenText(String(toolInput.command || "")));',
     'if (!cmd.trim()) process.exit(0);',
     'const patterns = [',
     '  [/\\brm\\b[^\\n;|&]*(?:-[a-zA-Z]*[rR]|--recursive)[^\\n;|&]*(?:\\s|^)(?:\\/\\*?|~\\/?|\\$HOME|\\$\\{HOME\\}|\\*|\\.{1,2}\\/?)(?:\\s|$|[;|&])/, "recursive rm on root, home, wildcard, or parent/current dir"],',
@@ -809,7 +812,7 @@ export function generateDestructiveCommandGuardScript(): string {
     '  [/\\bnode\\b[^\\n]*-e\\b[^\\n]*rmSync\\s*\\(\\s*[\'"](?:\\/|~|\\.\\.)/i, "Node rmSync on root/home/parent"],',
     '];',
     'for (const [re, label] of patterns) {',
-    '  if (re.test(cmd)) deny("Blocked by ConclaveHub safety net (" + label + "): " + cmd.slice(0, 120));',
+    '  if (re.test(executed)) deny("Blocked by ConclaveHub safety net (" + label + "): " + cmd.slice(0, 120));',
     '}',
     'const customRules = Array.isArray(policy.customBlocklist) ? policy.customBlocklist : [];',
     'const lowerCmd = cmd.toLowerCase();',
@@ -831,7 +834,7 @@ export function generateDestructiveCommandGuardScript(): string {
     '    [/\\b(?:chmod|chown)\\b[^\\n;|&]*(?:-R|--recursive)/, "recursive chmod/chown in unattended mode"],',
     '  ];',
     '  for (const [re, label] of unattendedDeny) {',
-    '    if (re.test(cmd)) deny("Blocked by ConclaveHub unattended fail-closed (" + label + "): " + cmd.slice(0, 120));',
+    '    if (re.test(executed)) deny("Blocked by ConclaveHub unattended fail-closed (" + label + "): " + cmd.slice(0, 120));',
     '  }',
     '}',
     'if (policy.approvalMode === "allowlist" && !inAllowlist) {',
