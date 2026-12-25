@@ -6,6 +6,7 @@ import { html, useEffect, useState } from './vendor/htm-preact-standalone-3.1.1.
 import { api, errorText } from './api.js';
 import { ActionStatus, actionRequest, usePageAction } from './page-controls.js';
 import { useApi } from './pages/shared.js';
+import { EditionTag } from './pro-panels.js';
 import { BASE, link } from './router.js';
 import { SettingList, SettingRow, SettingSection, Sheet, State } from './settings-ui.js';
 
@@ -16,7 +17,9 @@ const card = (title, lead, body, onSubmit) =>
   html`<div class="center">
     <form class="card auth-card" onSubmit=${onSubmit ?? ((e) => e.preventDefault())} aria-labelledby="pr-h">
       <div class="auth-head">
-        <p class="brand"><img src="conclavehub/logo.png" alt="" width="32" height="32" />Conclave<span>Hub</span></p>
+        <p class="brand">
+          <img src="conclavehub/logo.png" alt="" width="32" height="32" />Conclave<span>Hub</span><${EditionTag} />
+        </p>
         <h1 id="pr-h" class="auth-title">${title}</h1>
         <p class="lead">${lead}</p>
       </div>

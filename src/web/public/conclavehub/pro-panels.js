@@ -15,6 +15,11 @@ export function renderProSettingsTab() {
 /** Pro shows the license form here; Community Edition keeps its own License page. */
 export const ProLicensePanel = null;
 
+/** Pro puts its tag next to the logo; Community Edition has none. */
+export function EditionTag() {
+  return null;
+}
+
 export function ProBanner() {
   return null;
 }

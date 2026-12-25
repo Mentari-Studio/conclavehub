@@ -18,6 +18,7 @@ import { Wizard } from './wizard/wizard.js';
 import { BASE, currentPath, link, navigate, onNavigate } from './router.js';
 import { PageHead } from './page-controls.js';
 import { Home } from './pages/home.js';
+import { EditionTag } from './pro-panels.js';
 import { ChatPage } from './chat/chat-page.js';
 import { GlobalHeader } from './shell/global-header.js';
 import { PhoneTabs } from './shell/phone-nav.js';
@@ -54,7 +55,7 @@ function useEvents(enabled) {
 
 function Brand() {
   return html`<p class="brand">
-    <img src="conclavehub/logo.png" alt="" width="32" height="32" />Conclave<span>Hub</span>
+    <img src="conclavehub/logo.png" alt="" width="32" height="32" />Conclave<span>Hub</span><${EditionTag} />
   </p>`;
 }
 

@@ -4,7 +4,7 @@
 import { html, useEffect, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
 import { api } from '../api.js';
 import { BASE, link } from '../router.js';
-import { ProBanner } from '../pro-panels.js';
+import { EditionTag, ProBanner } from '../pro-panels.js';
 import { SafetyNetPill } from '../safety.js';
 import { PhoneNav } from './phone-nav.js';
 import { UsageMenu } from './usage-menu.js';
@@ -40,8 +40,8 @@ export function GlobalHeader({ me, shell, children }) {
   return html`<header class="g-head">
       <${PhoneNav} badges=${shell?.badges} admin=${me?.role === 'admin'} />
       <a class="g-brand" href=${BASE + 'home'} onClick=${link('/home')}
-        ><img src="conclavehub/logo.png" alt="" width="22" height="22" />Conclave<span>Hub</span></a
-      >
+        ><img src="conclavehub/logo.png" alt="" width="22" height="22" />Conclave<span>Hub</span><${EditionTag}
+      /></a>
       ${children}
       <div class="g-right">
         <${SafetyNetPill} />

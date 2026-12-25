@@ -490,6 +490,17 @@
 .g-brand span {
   color: var(--brand-ink);
 }
+.edition-tag {
+  align-self: center;
+  margin-left: 0.5em;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #f0b44c;
+  color: #0e2a30;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+}
 /* Global header: brand left, search centred, help and the person right. */
 .g-head {
   height: 44px;
