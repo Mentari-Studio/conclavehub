@@ -25,6 +25,7 @@ import {
   existingCopilotMcpConfigPath,
   existingSnapshotPath,
   agentMcpServer,
+  userPluginsOff,
   stopHookScriptPath,
 } from './agents/snapshot.js';
 import type { CliEntry } from './config/cli-registry/types.js';
@@ -292,11 +293,13 @@ export function buildLaunchCommandFromRegistry(
   // Key order (ultracode, advisorModel, statusLine, idleCompaction) keeps a launch without an
   // advisor or keep-warm byte-identical to one from before either existed.
   const advisorSettings = buildAdvisorSettings(options.advisorModel);
+  const pluginsOff = existingMcpConfigPath(options.sessionId) ? userPluginsOff() : undefined;
   if (
     (effortFlag === '--settings' && effortValue) ||
     advisorSettings.advisorModel ||
     options.statusLineCommand ||
-    options.idleCompactionOff
+    options.idleCompactionOff ||
+    pluginsOff
   ) {
     const settingsObj: Record<string, unknown> = {
       ...(effortFlag === '--settings' && effortValue ? JSON.parse(effortValue) : {}),
@@ -306,6 +309,7 @@ export function buildLaunchCommandFromRegistry(
       settingsObj.statusLine = { type: 'command', command: options.statusLineCommand };
     }
     if (options.idleCompactionOff) settingsObj.idleCompaction = false;
+    if (pluginsOff) settingsObj.enabledPlugins = pluginsOff;
     engineValues.effortSettingsJson = JSON.stringify(settingsObj);
   }
 

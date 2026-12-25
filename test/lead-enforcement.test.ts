@@ -34,6 +34,7 @@ import { getCasesDir } from '../src/config/cases-dir.js';
 import { createWorkspace, DISCUSSION_CHANNEL, type Workspace } from '../src/agents/workspace-store.js';
 import { changedInWorktree, detectTestCommand, leadMustCheck, updateWorktree } from '../src/agents/verify-gate.js';
 import { buildToolDefinitions, toolsForRole } from '../src/mcp-server.js';
+import { TOOL_GROUPS, toolGroupsOf } from '../src/mcp/tool-definitions.js';
 import { createChatService, evaluateLeadWatchdog, looksLikeQuestion, type ChatDeps } from '../src/web/chat-service.js';
 
 const LEAD = { id: 'lead', name: 'Architect' };
@@ -1077,15 +1078,30 @@ describe('a worker that stalls', () => {
 describe('tools per role', () => {
   it('shows each role what it uses, and a plain session everything', () => {
     const all = buildToolDefinitions(['claude']);
-    const names = (role: unknown) => toolsForRole(all, role).map((t) => t.name);
-    expect(names(undefined)).toHaveLength(all.length);
-    expect(names('solo')).toHaveLength(all.length);
-    expect(names('assistant')).toHaveLength(all.length);
-    expect(names('lead')).toContain('lead_quick_task');
-    expect(names('lead')).not.toContain('start_session');
-    expect(names('member')).toContain('report_result');
-    expect(names('member').some((n) => n.startsWith('lead_'))).toBe(false);
-    const size = (role: unknown) => JSON.stringify(toolsForRole(all, role)).length;
-    console.info('tool list chars', { all: size('solo'), lead: size('lead'), member: size('member') });
+    const names = (role: unknown, groups: string[] = []) => toolsForRole(all, role, groups).map((t) => t.name);
+    expect(toolsForRole(all, 'lead')).toHaveLength(all.length); // an older server names no groups
+    for (const role of [undefined, 'solo', 'assistant']) expect(names(role)).toHaveLength(all.length);
+    const lead = names('lead', toolGroupsOf({ roleId: 'lead', lead: true }));
+    expect(lead).toEqual(
+      expect.arrayContaining(['lead_quick_task', 'delegate_task', 'worktree_merge', 'browser_eval'])
+    );
+    expect(lead).not.toContain('start_session');
+    const backend = names('member', toolGroupsOf({ roleId: 'backend' }));
+    expect(backend).toEqual(expect.arrayContaining(['report_result', 'post_message', 'memory_add']));
+    expect(backend.filter((n) => /^(lead_|browser_|web_|delegate_|cron_|worktree_)/.test(n))).toEqual([]);
+    expect(names('member', toolGroupsOf({ roleId: 'tester' }))).toContain('browser_eval');
+    expect(names('member', toolGroupsOf({ roleId: 'statistician', roleGroup: 'Research' }))).toContain('web_search');
+    expect(names('member', toolGroupsOf({ roleId: 'backend', delegates: true }))).toContain('delegate_task');
+    expect(names('member', toolGroupsOf({ roleId: 'backend', reviewsInline: true }))).toContain('session_summary_save');
+    expect(names('member', toolGroupsOf({}))).toEqual(expect.arrayContaining(['browser_click', 'web_fetch']));
+    expect(names('review')).not.toContain('post_message');
+  });
+  it('names only tools that exist', () => {
+    const known = new Set(buildToolDefinitions(['claude']).map((t) => t.name));
+    expect(
+      Object.values(TOOL_GROUPS)
+        .flat()
+        .filter((n) => !known.has(n))
+    ).toEqual([]);
   });
 });

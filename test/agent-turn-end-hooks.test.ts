@@ -1,7 +1,8 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import Fastify from 'fastify';
 import { registerHookEventRoutes } from '../src/web/routes/hook-event-routes.js';
 import fs from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { renderLaunch } from '../src/config/cli-registry/argv.js';
 import { getCli } from '../src/config/cli-registry/index.js';
@@ -127,5 +128,32 @@ describe('codex hook script', () => {
     const body = await fs.readFile(stopHookScriptPath(), 'utf-8');
     expect(body).toContain('$CONCLAVEHUB_SESSION_ID');
     expect(stopHookScriptPath()).not.toContain('$');
+  });
+});
+
+describe('claude agent launch', () => {
+  it("leaves the user's own plugins and MCP servers out of an agent session, and only there", async () => {
+    const { buildSpawnCommandFromRegistry } = await import('../src/session-cli-registry-bridge.js');
+    const config = await fs.mkdtemp(join(tmpdir(), 'claude-config-'));
+    await fs.writeFile(join(config, 'settings.json'), JSON.stringify({ enabledPlugins: { 'x@y': true } }));
+    vi.stubEnv('CLAUDE_CONFIG_DIR', config);
+    try {
+      await writeMcpConfig('slim-agent');
+      const line = (sessionId: string) =>
+        buildSpawnCommandFromRegistry(getCli('claude')!, {
+          sessionId,
+          mode: 'claude',
+          claudeCliVersion: null,
+        } as never);
+      const agent = String(line('slim-agent'));
+      expect(agent).toContain('--strict-mcp-config');
+      expect(agent).toContain('--disallowedTools');
+      expect(agent).toContain('"enabledPlugins":{"x@y":false}');
+      const plain = String(line('slim-plain'));
+      expect(plain).not.toMatch(/strict-mcp-config|disallowedTools|enabledPlugins/);
+    } finally {
+      vi.unstubAllEnvs();
+      await fs.rm(config, { recursive: true, force: true });
+    }
   });
 });

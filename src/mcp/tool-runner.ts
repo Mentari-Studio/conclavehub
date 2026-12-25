@@ -1372,9 +1372,9 @@ export function createToolRunner(deps: ToolRunnerDeps) {
       return Object.prototype.hasOwnProperty.call(tools, name);
     },
     /** This session's agent role, or undefined (a plain session, or the server did not say). */
-    async role(): Promise<unknown> {
+    async profile(): Promise<{ role?: unknown; groups?: string[] }> {
       const res = await call({ method: 'GET', path: '/api/agents/self/tool-profile' }).catch(() => undefined);
-      return (res?.json?.data as { role?: unknown } | undefined)?.role;
+      return (res?.json?.data as { role?: unknown; groups?: string[] } | undefined) ?? {};
     },
     async run(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
       try {

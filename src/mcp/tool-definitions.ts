@@ -35,7 +35,53 @@ const timeoutProperty = {
   description: `How long to wait, in ms (default ${DEFAULT_WAIT_MS}, max ${MAX_WAIT_MS}). Keep it under your own tool-call timeout; call again to keep waiting.`,
 };
 
-const LEAD_ONLY_TOOLS = [
+const DELEGATE_TOOLS = [
+  'list_agents',
+  'delegate_task',
+  'task_status',
+  'task_result',
+  'cancel_task',
+  'accept_task',
+  'reject_task',
+  'edit_message',
+];
+const BROWSER_TOOLS = [
+  'browser_navigate',
+  'browser_snapshot',
+  'browser_click',
+  'browser_type',
+  'browser_screenshot',
+  'browser_eval',
+];
+const WEB_TOOLS = ['web_search', 'web_fetch'];
+
+/** What every team agent uses: its task thread, its memory, its skills, and a question to the user. */
+const MEMBER_TOOLS = [
+  'post_message',
+  'channel_history',
+  'report_result',
+  'ask_user',
+  'memory_view',
+  'memory_add',
+  'skill_view',
+  'session_search',
+];
+
+/** Writing memory and skills after the work: the learning review, not the work itself. */
+const REVIEW_TOOLS = [
+  'memory_view',
+  'memory_add',
+  'memory_replace',
+  'memory_remove',
+  'skill_list',
+  'skill_view',
+  'skill_create',
+  'skill_patch',
+  'skill_write_file',
+  'session_summary_save',
+];
+
+const LEAD_TOOLS = [
   'lead_quick_task',
   'lead_clarify',
   'lead_propose_plan',
@@ -48,26 +94,67 @@ const LEAD_ONLY_TOOLS = [
   'resolve_decision',
   'escalate_decision',
   'get_usage_overview',
+  'list_sessions',
+  'read_output',
+  'worktree_list',
+  'worktree_diff',
+  'worktree_merge',
+  'cron_list',
+  'cron_create',
+  'cron_delete',
+  'cron_run',
 ];
 
-const ASSISTANT_ONLY_TOOLS = ['workspaces_overview', 'workspaces_search', 'reminder'];
+/** Extra tools on top of MEMBER_TOOLS. The server picks an agent's groups from its role (`toolGroupsOf`). */
+export const TOOL_GROUPS = {
+  lead: LEAD_TOOLS,
+  delegate: DELEGATE_TOOLS,
+  browser: BROWSER_TOOLS,
+  web: WEB_TOOLS,
+  canvas: ['canvas_render', 'canvas_read_events'],
+  review: REVIEW_TOOLS,
+} as const;
+export type ToolGroup = keyof typeof TOOL_GROUPS;
 
-/** Raw session control: team agents hand work over with delegate_task instead. */
-const SESSION_TOOLS = ['start_session', 'send_prompt', 'wait_for_session', 'interrupt_session', 'delete_session'];
+/** The role cards that need more than MEMBER_TOOLS, by what their work needs. */
+const BROWSER_ROLES =
+  /^(frontend|mobile|ui-ux-designer|tester|reviewer|accessibility-specialist|qa-lead|playtester|game-ui|gameplay-programmer|prototyper|presenter)$/;
+const WEB_ROLES =
+  /^(scout|planner|requirement-analyst|solution-architect|security|business-planner|legal-ethics|marketing|report-writer|personal-assistant)$/;
+const WEB_ROLE_GROUPS = ['Research'];
+
+/** An agent without a role card may do any kind of work, so it gets the browser and the web too. */
+export function toolGroupsOf(who: {
+  roleId?: string;
+  roleGroup?: string;
+  lead?: boolean;
+  delegates?: boolean;
+  /** Its CLI cannot run the learning review apart, so the review is typed into the live session. */
+  reviewsInline?: boolean;
+}): ToolGroup[] {
+  const id = who.roleId;
+  const groups: ToolGroup[] = [];
+  if (who.lead) groups.push('lead');
+  if (who.lead || who.delegates) groups.push('delegate');
+  if (who.lead || !id || BROWSER_ROLES.test(id)) groups.push('browser');
+  if (who.lead || !id || WEB_ROLES.test(id) || WEB_ROLE_GROUPS.includes(who.roleGroup ?? '')) groups.push('web');
+  if (id === 'ui-ux-designer') groups.push('canvas');
+  if (who.reviewsInline) groups.push('review');
+  return groups;
+}
 
 /**
- * The tools one role is shown (`/api/agents/self/tool-profile`). A shorter list costs fewer tokens and gives a weak
+ * The tools one session is shown (`/api/agents/self/tool-profile`). A shorter list costs fewer tokens and gives a weak
  * model fewer wrong choices. Not a permission: a hidden tool still answers, and the server checks every call.
+ * A plain session and the personal assistant see everything; `review` is the learning review's own short list.
  */
-export function toolsForRole(tools: ToolDefinition[], role: unknown): ToolDefinition[] {
-  const hidden = new Set(
-    role === 'lead'
-      ? [...ASSISTANT_ONLY_TOOLS, ...SESSION_TOOLS]
-      : role === 'member'
-        ? [...LEAD_ONLY_TOOLS, ...ASSISTANT_ONLY_TOOLS, ...SESSION_TOOLS]
-        : []
-  );
-  return tools.filter((t) => !hidden.has(t.name));
+export function toolsForRole(tools: ToolDefinition[], role: unknown, groups?: readonly string[]): ToolDefinition[] {
+  if (role === 'review') return tools.filter((t) => (REVIEW_TOOLS as string[]).includes(t.name));
+  // No groups: a server older than this process (updated on disk, not restarted). Too many tools beats missing ones.
+  if ((role !== 'lead' && role !== 'member') || !groups) return tools;
+  const shown = new Set<string>(MEMBER_TOOLS);
+  for (const g of groups) for (const name of TOOL_GROUPS[g as ToolGroup] ?? []) shown.add(name);
+  return tools.filter((t) => shown.has(t.name));
 }
 
 /**

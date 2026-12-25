@@ -527,9 +527,10 @@ export interface CliCapabilities {
    * element is a literal or exactly one placeholder: `{resumeId}` `{prompt}` `{mcpConfig}`.
    * `fork` resumes a COPY of the live conversation (claude `--fork-session`); `oneShot` runs a
    * fresh headless prompt and must print the answer on stdout. `modelArgs` (with `{model}`) is
-   * appended when a review model is set. Absent = the CLI is reviewed by a typed nudge.
+   * appended when a review model is set; `defaultModel` is used when the agent has none.
+   * Absent = the CLI is reviewed by a typed nudge.
    */
-  review?: { fork?: string[]; oneShot?: string[]; modelArgs?: string[] };
+  review?: { fork?: string[]; oneShot?: string[]; modelArgs?: string[]; defaultModel?: string };
   /**
    * ConclaveHub: for a CLI that reads MCP servers only from its user-level config (no per-launch flag),
    * the CLI's own argv to add and remove the `conclavehub` server there. `{server}` is one token, the

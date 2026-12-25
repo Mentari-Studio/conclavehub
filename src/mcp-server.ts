@@ -139,7 +139,10 @@ export function createMcpServer(options: McpServerOptions) {
   /** Asked once per process, so the list stays the same for the client's prompt cache. All tools when unknown. */
   let roleTools: Promise<ToolDefinition[]> | undefined;
   async function listForRole(): Promise<ToolDefinition[]> {
-    return config.selfId ? toolsForRole(tools, await runner.role()) : tools;
+    if (!config.selfId) return tools;
+    if (process.env.CONCLAVEHUB_TOOL_PROFILE === 'review') return toolsForRole(tools, 'review');
+    const { role, groups } = await runner.profile();
+    return toolsForRole(tools, role, groups);
   }
   const inflight = new Map<JsonRpcId, AbortController>();
   let closed = false;

@@ -17,6 +17,20 @@ import { HOME_DIRS } from './shared.js';
 // and run-mode dot (#8ab4f8); it takes the badge colour, so every accent names the
 // same hex the frontend uses as that CLI's flat identity. This is a data-accuracy fix only —
 // `accent` still has no reader, so nothing rendered changes because of it.
+/**
+ * Built-in tools a team agent has a ConclaveHub way for (delegate_task, ask_user, skill_view, cron_create, worktrees)
+ * or no use for. Their descriptions cost about 12K tokens at every start, and a question asked in the pane is seen by nobody.
+ */
+const AGENT_UNUSED_BUILTINS =
+  'Agent,AskUserQuestion,CronCreate,CronDelete,CronList,EnterPlanMode,EnterWorktree,ExitPlanMode,ExitWorktree,' +
+  'Monitor,NotebookEdit,PushNotification,RemoteTrigger,ScheduleWakeup,SendMessage,Skill,Workflow';
+
+/** An agent session gets its own MCP servers only (chosen per agent), never the user's personal ones. */
+const AGENT_ONLY_ARGS: CliEntry['launch']['variants'][number]['args'] = [
+  { flag: '--disallowedTools', value: AGENT_UNUSED_BUILTINS, when: { param: 'agentMcp', state: 'set' } },
+  { flag: '--strict-mcp-config', when: { param: 'agentMcp', state: 'set' } },
+];
+
 export const CLAUDE: CliEntry = {
   id: 'claude' as CliEntry['id'],
   label: 'Claude Code',
@@ -99,6 +113,7 @@ export const CLAUDE: CliEntry = {
             quote: 'single',
             when: { param: 'agentSnapshot', state: 'set' },
           },
+          ...AGENT_ONLY_ARGS,
           { flag: '--mcp-config', valueFrom: 'agentMcp', quote: 'single', when: { param: 'agentMcp', state: 'set' } },
         ],
       },
@@ -136,6 +151,7 @@ export const CLAUDE: CliEntry = {
             quote: 'single',
             when: { param: 'agentSnapshot', state: 'set' },
           },
+          ...AGENT_ONLY_ARGS,
           { flag: '--mcp-config', valueFrom: 'agentMcp', quote: 'single', when: { param: 'agentMcp', state: 'set' } },
         ],
       },
@@ -190,6 +206,7 @@ export const CLAUDE: CliEntry = {
         '{"disableAllHooks":true}',
         '--mcp-config',
         '{mcpConfig}',
+        '--strict-mcp-config',
         '--allowedTools',
         'mcp__conclavehub__memory_view,mcp__conclavehub__memory_add,mcp__conclavehub__memory_replace,mcp__conclavehub__memory_remove,mcp__conclavehub__skill_list,mcp__conclavehub__skill_view,mcp__conclavehub__skill_create,mcp__conclavehub__skill_patch,mcp__conclavehub__skill_write_file,mcp__conclavehub__session_summary_save',
         '--disallowedTools',
@@ -209,6 +226,8 @@ export const CLAUDE: CliEntry = {
         '{prompt}',
       ],
       modelArgs: ['--model', '{model}'],
+      // Taking notes needs no strong model; the agent's own review model still wins.
+      defaultModel: 'haiku',
     },
     // The historical hard-coded pair, now stated as data. `workingLine` matches both the
     // `✻ Actualizing… (39s · ↓ 2.0k tokens)` status line and the bare `esc to interrupt`

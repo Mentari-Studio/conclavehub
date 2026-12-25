@@ -389,6 +389,7 @@ const capabilitiesSchema = z
         fork: z.array(z.string().min(1).max(1000)).max(40).optional(),
         oneShot: z.array(z.string().min(1).max(1000)).max(40).optional(),
         modelArgs: z.array(z.string().min(1).max(200)).max(4).optional(),
+        defaultModel: z.string().min(1).max(100).optional(),
       })
       .strict()
       .optional(),

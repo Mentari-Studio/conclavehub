@@ -17,7 +17,8 @@
 import { createHash } from 'node:crypto';
 import { agentStopHookCommand } from '../hooks-config.js';
 import fs from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { type AgentProfile, agentsRoot, writeFileAtomic } from './agent-store.js';
 import { resolveMcpServersForAgent } from './mcp-catalog.js';
@@ -160,35 +161,10 @@ export async function buildSnapshotWithMetrics({
       ];
   const volatileTailSections: Section[] = restrictedFree ? extra.map((s) => ({ ...s, items: scrub(s.items) })) : extra;
 
-  const toolList = [
-    'memory_add/view',
-    'session_search',
-    'dream_view',
-    'skill_view/create/patch/write_file',
-    'learn_skill',
-    'cron_create/list',
-    'worktree_list/diff/create/merge',
-    'channel_history',
-    'canvas_render/read_events',
-    'browser_navigate/snapshot/click/type/screenshot/eval',
-    'ask_user',
-    ...(orgItems.length
-      ? [
-          'list_agents',
-          'delegate_task',
-          'task_status/result',
-          'accept_task/reject_task',
-          'resolve_decision',
-          'escalate_decision',
-        ]
-      : []),
-    ...(agent.permissions?.assistant ? ['workspaces_overview', 'workspaces_search', 'reminder'] : []),
-  ];
   const header =
     `<conclavehub-context agent="${agent.id}">\n` +
     `You are the persistent agent "${agent.name}"${agent.role ? `, role: ${agent.role}` : ''}. ` +
-    "Follow the work rules, then your SOUL and role below; the user's messages in this session take priority. " +
-    `ConclaveHub MCP tools: ${toolList.join(', ')}.\n`;
+    "Follow the work rules, then your SOUL and role below; the user's messages in this session take priority.\n";
   const footer = '</conclavehub-context>\n';
   const budget = agent.budget.snapshotChars ?? Number.POSITIVE_INFINITY;
   let body = '';
@@ -270,6 +246,19 @@ export function existingMcpConfigPath(sessionId: string): string | undefined {
   if (!sessionId || !SESSION_ID_RE.test(sessionId)) return undefined;
   const p = mcpConfigPath(sessionId);
   return existsSync(p) ? p : undefined;
+}
+/**
+ * The user's own Claude Code plugins, switched off for one agent session (they change how an agent talks and cost
+ * thousands of tokens at every start). The user's hooks, permissions and settings stay. Undefined when there are none.
+ */
+export function userPluginsOff(): Record<string, false> | undefined {
+  try {
+    const dir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
+    const on = Object.keys(JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf-8')).enabledPlugins ?? {});
+    return on.length ? Object.fromEntries(on.map((name) => [name, false as const])) : undefined;
+  } catch {
+    return undefined; // no settings file, or not JSON: nothing to switch off
+  }
 }
 /** The `conclavehub mcp` server, launched the way this server was (tsx loader in dev, dist in production). */
 export function agentMcpServer(): { command: string; args: string[] } {

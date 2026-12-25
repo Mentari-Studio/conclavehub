@@ -171,7 +171,12 @@ export function runHeadless(
 
 function reviewEnv(sessionId: string): NodeJS.ProcessEnv {
   // The MCP server inside the fork addresses the agent through this session id (write gate).
-  return { ...process.env, CONCLAVEHUB_MUX: '1', CONCLAVEHUB_SESSION_ID: sessionId };
+  return {
+    ...process.env,
+    CONCLAVEHUB_MUX: '1',
+    CONCLAVEHUB_SESSION_ID: sessionId,
+    CONCLAVEHUB_TOOL_PROFILE: 'review',
+  };
 }
 
 /** A path from hook data must be a claude transcript, never anything else on disk. */
@@ -299,11 +304,12 @@ export async function runReview(s: ReviewSession, reason: string): Promise<Revie
   inFlight.add(agent.id);
   try {
     const reviewMode = agent.review.cli ?? s.mode;
+    const caps = getCli(reviewMode)?.capabilities.review;
+    const model = agent.review.model ?? caps?.defaultModel;
     // A headless review runs on the CLI's own account, whatever endpoint the session used.
     const where = { dir: s.workingDir, caseName: entry.caseName };
-    if (await sensitiveLaunchRefusal({ cli: reviewMode, model: agent.review.model }, where)) return 'skipped';
-    const caps = getCli(reviewMode)?.capabilities.review;
-    const modelArgs = agent.review.model && caps?.modelArgs ? fill(caps.modelArgs, { model: agent.review.model }) : [];
+    if (await sensitiveLaunchRefusal({ cli: reviewMode, model }, where)) return 'skipped';
+    const modelArgs = model && caps?.modelArgs ? fill(caps.modelArgs, { model }) : [];
     const method = agent.review.method;
     const bin = binaryFor(reviewMode);
 
@@ -326,7 +332,7 @@ export async function runReview(s: ReviewSession, reason: string): Promise<Revie
           ONE_SHOT_INSTRUCTIONS +
           `\nCurrent memory entries (do not repeat them):\n${(mem?.entries ?? []).map((e) => `- ${e.text}`).join('\n') || '(none)'}\n` +
           `\nSession transcript (most recent part):\n${transcript.slice(-ONE_SHOT_TRANSCRIPT_CHARS)}\n`;
-        const prompt = isFreeCloudChoice({ cli: reviewMode, model: agent.review.model }, endpoints)
+        const prompt = isFreeCloudChoice({ cli: reviewMode, model }, endpoints)
           ? sanitizeTextForFreeTier(rawPrompt)
           : rawPrompt;
         const r = await runHeadless(bin, [...fill(caps.oneShot, { prompt }), ...modelArgs], {

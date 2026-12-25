@@ -17,16 +17,19 @@ import {
 } from '../../../agents/chat-store.js';
 import { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { resolveCaller } from '../agent-knowledge-routes.js';
-import { AGENT_ID_PATTERN, AgentStoreError, getAgent } from '../../../agents/agent-store.js';
+import { AGENT_ID_PATTERN, agentForSession, AgentStoreError, getAgent } from '../../../agents/agent-store.js';
 import { withoutSensitive } from '../../../agents/sensitive-data.js';
 import { listWorkspaces, orgForCase, workspaceForCase } from '../../../agents/workspace-store.js';
 import { agentErrorReply, agentGate } from '../agent-routes.js';
 import { listTasks, taskForWorker, TERMINAL } from '../../../agents/task-store.js';
 import { cancelScheduled, MAX_SCHEDULED, scheduledFor, schedulePost } from '../../../agents/scheduled-posts.js';
 import { asker, humanOnly } from '../agent-org-routes.js';
-import { ORG_ROOT, reportsOf } from '../../../agents/org-store.js';
+import { delegatesOf, ORG_ROOT, reportsOf } from '../../../agents/org-store.js';
 import { attachChatFiles, chatFileInfo, chatFileMime, saveChatFile } from '../../../agents/chat-files.js';
 import { getAuthUser } from '../../route-helpers.js';
+import { roleCatalog } from '../../../agents/roles.js';
+import { getCli } from '../../../config/cli-registry/registry.js';
+import { toolGroupsOf } from '../../../mcp/tool-definitions.js';
 import { isToolAllowedInStage } from '../../../agents/sop-stage-tools.js';
 import { recordSopViolation } from '../../../agents/sop-telemetry.js';
 import { approvalInbox } from '../../approval-inbox.js';
@@ -361,14 +364,27 @@ export function registerAgentSelfRoutes(
       const who = await asker(req);
       if (who.id === ORG_ROOT)
         throw new AgentStoreError('"self" needs the X-ConclaveHub-Parent-Session header', 'invalid');
-      const [agent, ws, org] = await Promise.all([
+      const [agent, ws, org, session] = await Promise.all([
         getAgent(who.id),
         workspaceForCase(who.caseName),
         orgForCase(who.caseName).catch(() => undefined),
+        who.sessionId ? agentForSession(who.sessionId) : undefined,
       ]);
       const assistant = agent?.permissions?.assistant === true;
       const lead = ws?.lead === who.id || (!!org && reportsOf(org, who.id).length > 0);
-      return { success: true, data: { role: assistant ? 'assistant' : lead ? 'lead' : ws ? 'member' : 'solo' } };
+      const groups = toolGroupsOf({
+        roleId: agent?.roleId,
+        roleGroup: roleCatalog().get(agent?.roleId ?? '')?.group,
+        lead,
+        delegates: !!org && delegatesOf(org, who.id).length > 0,
+        reviewsInline:
+          agent?.review.timing !== 'off' &&
+          !getCli(agent?.review.cli ?? session?.mode ?? '')?.capabilities.review?.oneShot,
+      });
+      return {
+        success: true,
+        data: { role: assistant ? 'assistant' : lead ? 'lead' : ws ? 'member' : 'solo', groups },
+      };
     } catch (err) {
       return agentErrorReply(reply, err);
     }
