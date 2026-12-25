@@ -1,0 +1,265 @@
+/**
+ * @fileoverview The behaviour judge of a plan step: another agent than its maker writes the tests from what the plan
+ * promises, before the code exists. The server takes them only while they fail, keeps them as a commit, puts them back
+ * when the maker touched them, and breaks them on purpose once to see that the green run really runs them.
+ */
+import { execFile } from 'node:child_process';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { AgentStoreError, getAgent } from './agent-store.js';
+import { getDoc, putDoc } from './conclavehub-db.js';
+import { isQaRole } from './final-gate.js';
+import { judge, NOT_SET_UP, TEST_CODE, verifyStep } from './project-checks.js';
+import type { Task } from './task-store.js';
+import {
+  changedInWorktree,
+  resolveVerifyRecipe,
+  runVerifyCommand,
+  TEST_FILES,
+  type VerifyRunResult,
+} from './verify-gate.js';
+import { resolveCasePath } from '../web/routes/case-routes.js';
+import { gitSpawnAllowed } from '../utils/git-availability.js';
+
+const execFileAsync = promisify(execFile);
+
+/** What breaks real products and no happy-path test sees. */
+const DRILLS: Record<string, string> = {
+  many: 'hundreds of records: the first, the last and the count are right, and nothing is cut off',
+  kill: 'the server is killed (SIGKILL) in the middle of saving and started again: nothing saved is lost, nothing is half there',
+  resend: 'the answer to a request got lost and the same request is sent again: it counts once',
+  together: 'two people change the same thing at the same moment: no change is lost, nothing is spent or sold twice',
+  phone: 'a page 360 px wide: no sideways scrolling, and the main action can be reached',
+  totals: 'many random amounts in random order (a property-based test): money, stock and other totals always add up',
+};
+
+interface StepTests {
+  commit: string;
+  files: string[];
+  at: number;
+}
+type Locks = Record<string, StepTests>;
+const locksOf = (task: Task): Locks => {
+  try {
+    return (task.origin && getDoc<Locks>('step-tests', task.origin.thread)) || {};
+  } catch {
+    return {}; // no database: nothing was locked either
+  }
+};
+
+/** The tests this step must meet, written by somebody else. */
+export const testsOf = (task: Task): StepTests | undefined =>
+  task.planStepId ? locksOf(task)[task.planStepId] : undefined;
+
+/** The Lead found a test that asks for something the plan never promised: its maker may change it now. */
+export function unlockTests(task: Task): void {
+  if (!testsOf(task)) return;
+  const { [task.planStepId!]: _, ...rest } = locksOf(task);
+  putDoc('step-tests', task.origin!.thread, rest, Date.now());
+}
+
+async function git(cwd: string, ...args: string[]): Promise<string> {
+  if (!gitSpawnAllowed()) throw new Error('git is not available');
+  const base = ['--literal-pathspecs', '-c', 'core.quotepath=false', '-c', 'commit.gpgsign=false'];
+  const who = ['-c', 'user.name=ConclaveHub', '-c', 'user.email=conclavehub@local'];
+  const { stdout } = await execFileAsync('git', [...base, ...who, ...args], {
+    cwd,
+    timeout: 15_000,
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  return stdout.trim();
+}
+
+/**
+ * Who writes a step's tests: reviewers first, then anybody but the Lead. `none` = makers whose steps get no tests
+ * beforehand: a reviewer's step is a test itself, and a design or a text has no behaviour to run.
+ */
+export async function testWriters(members: string[], leadId?: string): Promise<{ ids: string[]; none: Set<string> }> {
+  const all = await Promise.all(members.filter((id) => id !== leadId).map((id) => getAgent(id)));
+  const team = all.filter((a) => a !== undefined);
+  const qa = team.filter((a) => isQaRole(a.role));
+  // The role's name, not its description: a frontend developer "turns designs into code".
+  const noCode = team.filter((a) => /design|\bux\b|writer|research/i.test((a.role ?? '').split(':')[0]));
+  return {
+    ids: [...qa, ...team.filter((a) => !qa.includes(a))].map((a) => a.id),
+    none: new Set([...qa, ...noCode].map((a) => a.id)),
+  };
+}
+
+/** The task text of the agent that writes a step's tests; `fault` = the step is done, and this was found wrong in it. */
+export function testsBrief(
+  step: { title: string; detail?: string; tests: string },
+  plan: string,
+  drills: boolean,
+  fault = false
+) {
+  return (
+    (fault
+      ? 'A fault was found in finished work. Write the automated test that shows it, before anybody repairs it, so it ' +
+        'can never come back unnoticed. Somebody else repairs it afterwards and cannot change your test.\n\n'
+      : 'Write the automated tests of this step before its code exists. Somebody else builds the step afterwards and ' +
+        'cannot change your tests.\n\n') +
+    `The step: ${step.title}${step.detail ? `\n${step.detail}` : ''}\n` +
+    `What must hold: ${step.tests}\n\nThe whole plan:\n${plan}\n\n` +
+    '- Test what a user or caller sees (the page, the address, the command, the function), not how it is built.\n' +
+    '- Where the plan leaves a name, address or format open, choose it, and say it in a comment at the top of the test ' +
+    'file: the maker builds exactly that.\n' +
+    '- A test sets up its own data and picks a free port. It fails now for one reason only: what must hold does not hold yet.\n' +
+    '- Change only tests, and the files that make them run (packages, test configuration). Build nothing of the step.\n' +
+    (drills
+      ? '\nThis is the last step with tests, so the whole plan must have survived these by now. Write each one that ' +
+        'this product can meet, with its mark (such as `drill:kill`) in the name of the test:\n' +
+        Object.entries(DRILLS)
+          .map(([id, what]) => `- drill:${id}: ${what}`)
+          .join('\n') +
+        '\nOne that cannot happen in this product goes in `skipped_drills` of report_result as "id: why".\n'
+      : '') +
+    '\nConclaveHub runs your tests when you call report_result and refuses them when they pass already.'
+  );
+}
+
+/** Runs only the project's tests. */
+async function runTests(caseName: string, dir: string): Promise<VerifyRunResult | null> {
+  const recipe = await resolveVerifyRecipe(caseName);
+  return recipe ? runVerifyCommand(recipe, dir) : judge({ caseName, dir, testsOnly: true });
+}
+
+const SETUP_FILES =
+  /(^|\/)(requirements[^/]*\.txt|[^/]*lock[^/]*|go\.(mod|sum)|Cargo\.toml|composer\.json|Gemfile|mix\.exs|pubspec\.yaml|pom\.xml|[^/]*\.gradle(\.kts)?|[^/]*\.csproj|phpunit\.xml[^/]*|tsconfig[^/]*\.json|\.gitignore|[^/]*\.config\.[^/]+)$/i;
+const ASSERTS = /assert|expect|should|require\.|t\.(Error|Fatal)|verify\(|check\(/i;
+/** A test file the parser rejects is red for the wrong reason. A missing export is the right one. */
+const BROKEN =
+  /IndentationError|TabError|SyntaxError(?!: The requested module)|Unexpected token|Transform failed|error TS1\d{3}\b/;
+
+const refuse = (why: string): never => {
+  throw new AgentStoreError(`[TESTS_REFUSED] ${why} Then call report_result again.`, 'conflict');
+};
+
+/** Takes the finished tests of `task.testsFor`, or refuses them with the reason. */
+export async function lockTests(task: Task, skipped: string[] = []): Promise<void> {
+  const dir = task.worktreePath;
+  if (!dir || !task.caseName || !task.origin || !task.testsFor) throw new Error('no worktree to take tests from');
+  const files = await changedInWorktree(task);
+  if (!files) throw new Error('the changed files could not be read');
+  const tests = files.filter((f) => TEST_CODE.test(f));
+  if (!tests.length) refuse('No test file was added.');
+  const other = files.filter((f) => !TEST_CODE.test(f) && !TEST_FILES.test(f) && !SETUP_FILES.test(f));
+  if (other.length) refuse(`Only tests belong here; take these back out: ${other.slice(0, 10).join(', ')}.`);
+  const texts = await Promise.all(tests.map((f) => readFile(join(dir, f), 'utf8').catch(() => '')));
+  if (!texts.some((x) => ASSERTS.test(x))) refuse('The tests check nothing: no assertion in them.');
+
+  if (task.drills) {
+    // Also those an earlier step brought.
+    const found = await git(dir, 'grep', '--untracked', '-hoE', 'drill:[a-z]+').catch(() => '');
+    const open = Object.keys(DRILLS).filter(
+      (id) =>
+        !found.split('\n').includes(`drill:${id}`) && !skipped.some((s) => new RegExp(`^${id}\\s*:.{10,}`).test(s))
+    );
+    if (open.length)
+      refuse(
+        `No test and no reason for: ${open.map((id) => `drill:${id} (${DRILLS[id]})`).join('; ')}. ` +
+          'Write the test with that mark in its name, or give the reason in skipped_drills.'
+      );
+  }
+
+  // shortcut: a suite that was red before counts as red here; compare with the main checkout if that ever happens.
+  const res = await runTests(task.caseName, dir);
+  if (res?.ok) refuse('They all pass although the work is not done yet, so they prove nothing. Test what is missing.');
+  if (res && (res.outputTail.includes(NOT_SET_UP) || res.outputTail.includes('without running a single test')))
+    refuse(`The tests could not run. Set the test tool up as part of this task.\n${res.outputTail}\n`);
+  if (res && BROKEN.test(res.outputTail)) refuse(`A test file is not valid code:\n${res.outputTail}\n`);
+
+  await git(dir, 'add', '-A', '--', ...files);
+  await git(dir, 'commit', '--no-verify', '--allow-empty', '-m', task.title);
+  const commit = await git(dir, 'rev-parse', 'HEAD');
+  const earlier = locksOf(task)[task.testsFor];
+  // Its branch goes away with the worktree; this keeps the commit.
+  await git(dir, 'update-ref', `refs/conclavehub/tests/${task.id}`, commit);
+  putDoc(
+    'step-tests',
+    task.origin.thread,
+    {
+      ...locksOf(task),
+      // The new commit holds the step's earlier tests too: they stay fixed.
+      [task.testsFor]: { commit, files: [...new Set([...(earlier?.files ?? []), ...files])], at: Date.now() },
+    },
+    Date.now()
+  );
+}
+
+/** Test files whose content is fixed for this step: its own, and those of steps already on the main branch. */
+async function lockedFiles(task: Task): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (const [step, l] of Object.entries(locksOf(task)).sort((a, b) => a[1].at - b[1].at)) {
+    const here =
+      step === task.planStepId ||
+      (await git(await resolveCasePath(task.caseName!), 'merge-base', '--is-ancestor', l.commit, 'HEAD').then(
+        () => true,
+        () => false
+      ));
+    if (!here) continue;
+    // A package list belongs to the maker too.
+    for (const f of l.files) if (TEST_CODE.test(f)) out.set(f, l.commit);
+  }
+  return out;
+}
+
+async function restore(dir: string, locked: Map<string, string>): Promise<string[]> {
+  const touched: string[] = [];
+  for (const commit of new Set(locked.values())) {
+    const files = [...locked].filter(([, c]) => c === commit).map(([f]) => f);
+    const changed = (await git(dir, 'diff', '--name-only', '--no-renames', commit, '--', ...files))
+      .split('\n')
+      .filter(Boolean);
+    if (changed.length) await git(dir, 'checkout', commit, '--', ...changed);
+    touched.push(...changed);
+  }
+  return touched;
+}
+
+/** The check of a finished task, with the step's tests put back first. */
+export async function checkStep(task: Task): Promise<VerifyRunResult | null> {
+  const dir = task.worktreePath;
+  if (!dir || !task.caseName || !task.planStepId || !Object.keys(locksOf(task)).length) return verifyStep(task);
+  const locked = await lockedFiles(task);
+  const touched = await restore(dir, locked);
+  const res = await verifyStep(task);
+  if (!res) return res;
+  if (!res.ok) {
+    if (touched.length)
+      res.outputTail = `[TESTS_LOCKED] Your changes to ${touched.slice(0, 5).join(', ')} were undone: change the code, not the tests.\n${res.outputTail}`;
+    return res;
+  }
+  const own = testsOf(task);
+  // `files` can hold a fixture: only code can be broken so that a runner notices.
+  const code = (own?.files ?? []).filter(
+    (f) => TEST_CODE.test(f) && /\.(?!json|ya?ml|md|txt|html?|css)[a-z]+$/i.test(f)
+  );
+  if (!code.length) return res;
+  try {
+    for (const f of code) await writeFile(join(dir, f), '((( ConclaveHub checks that this file is run\n');
+    const broken = await runTests(task.caseName, dir);
+    if (!broken?.ok) return res;
+  } finally {
+    await restore(dir, locked);
+  }
+  return {
+    ...res,
+    ok: false,
+    exitCode: 1,
+    passed: [],
+    outputTail: `[TESTS_NOT_RUN] The run is green even with ${code.slice(0, 5).join(', ')} broken, so it leaves them out. Make the project's test command run them.`,
+  };
+}
+
+/** What a step's maker is told about tests that wait for it; empty when there are none. */
+export function testsNote(task: Task): string {
+  const files = testsOf(task)?.files.filter((f) => TEST_CODE.test(f)) ?? [];
+  if (!files.length) return '';
+  return (
+    `The tests of this step are already in your worktree, written by a teammate: ${files.slice(0, 10).join(', ')}. Read them ` +
+    'first and build what they ask for. ConclaveHub puts them back as they were before it checks your result. When one ' +
+    'asks for something the plan does not promise, report "blocked" and say which one and why.'
+  );
+}

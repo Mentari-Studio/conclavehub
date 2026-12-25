@@ -314,6 +314,8 @@ const PREPARE: Record<string, (p: Project) => string> = {
   PHP: () => '[ -d vendor ] || composer install --no-interaction',
 };
 
+export const NOT_SET_UP = 'is not set up in this project';
+
 /** A green run that ran nothing. */
 export function ranNoTests(output: string): boolean {
   const none =
@@ -354,6 +356,7 @@ export interface JudgeInput {
   testsExpected?: string;
   /** Only these tools (the final check: those that passed for a step). */
   only?: string[];
+  testsOnly?: boolean;
 }
 
 /** Runs the project's tools on a result. Null when there is nothing to judge: no code changed, or no tool fits. */
@@ -373,7 +376,7 @@ export async function judge(input: JudgeInput): Promise<VerifyRunResult | null> 
     ? { id: PLAN_TEST, kind: 'test', lang: '', label: '', command: chosen.planTest, ready: () => true }
     : undefined;
   const checks = [...CHECKS, ...(planTest ? [planTest] : [])].filter(
-    (c) => ids.includes(c.id) && (!input.only || input.only.includes(c.id))
+    (c) => ids.includes(c.id) && (!input.only || input.only.includes(c.id)) && (!input.testsOnly || c.kind === 'test')
   );
   if (!checks.length) return null;
 
@@ -410,7 +413,7 @@ export async function judge(input: JudgeInput): Promise<VerifyRunResult | null> 
     // Tried first: a project may be set up in a way this list does not know.
     if (fault && (res.exitCode === 127 || !c.ready(project)))
       fault =
-        `[${c.id}] is not set up in this project: ${c.label}. ` +
+        `[${c.id}] ${NOT_SET_UP}: ${c.label}. ` +
         `${SETUP[c.lang] ?? 'Add it, with its config and dependency.'}\n${fault}`;
     if (res.ok && c.kind === 'test' && ranNoTests(res.outputTail))
       fault = `[${c.id}] \`${res.command}\` passed without running a single test:\n${res.outputTail.slice(-400)}`;

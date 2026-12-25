@@ -716,7 +716,11 @@ export function createToolRunner(deps: ToolRunnerDeps) {
       const id = readString(args, 'task_id', { required: true, max: 60 })!;
       const reason = readString(args, 'reason', { required: true, max: 1000 })!;
       return agentCall(
-        { method: 'POST', path: `/api/tasks/${encodeURIComponent(id)}/reject`, body: { reason } },
+        {
+          method: 'POST',
+          path: `/api/tasks/${encodeURIComponent(id)}/reject`,
+          body: { reason, ...(args.tests_wrong === true ? { testsWrong: true } : {}) },
+        },
         signal
       );
     },
@@ -732,6 +736,8 @@ export function createToolRunner(deps: ToolRunnerDeps) {
         : [];
       if (fixes.length) body.needs_fix = fixes.slice(0, 20);
       if (Array.isArray(args.checks)) body.checks = args.checks.filter((c) => typeof c === 'string').slice(0, 30);
+      if (Array.isArray(args.skipped_drills))
+        body.skipped_drills = args.skipped_drills.filter((d) => typeof d === 'string').slice(0, 20);
       return agentCall({ method: 'POST', path: '/api/agents/self/report', body }, signal);
     },
     async workspaces_overview(_args, signal) {

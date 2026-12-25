@@ -80,6 +80,7 @@ import { ORG_ROOT } from '../agents/org-store.js';
 import { detectTestCommand, isNewProject, resolveVerifyRecipe } from '../agents/verify-gate.js';
 import { choiceBrief, needsChoice } from '../agents/project-checks.js';
 import { isQaRole } from '../agents/final-gate.js';
+import { testsBrief, testWriters } from '../agents/step-tests.js';
 import { resolveCasePath } from './routes/case-routes.js';
 import { isPeopleDm, onHumanMessage } from '../agents/chat-access.js';
 import { recallRelevantContext } from '../agents/session-index.js';
@@ -1356,6 +1357,14 @@ export function createChatService(deps: ChatDeps) {
         console.warn('[chat] choose checks:', e);
         return undefined;
       });
+      const writers = await testWriters(ws.agents, leadId);
+      const testable = await Promise.all(
+        steps.map(async (s) => {
+          const [to] = s.worker && s.tests?.trim() ? await memberIds(ws, [s.worker]) : [];
+          return to && to !== leadId && !writers.none.has(to) ? writers.ids.find((id) => id !== to) : undefined;
+        })
+      );
+      const lastTested = testable.map(Boolean).lastIndexOf(true);
       let before: string[] = choice ? [choice] : [];
       let group: string[] = [];
       for (const [i, step] of steps.entries()) {
@@ -1364,6 +1373,25 @@ export function createChatService(deps: ChatDeps) {
           if (!to || to === leadId) throw new Error(`step "${tasks[i].id}" names no worker of this workspace`);
           if (!step.parallel) [before, group] = [group.length ? group : before, []];
           const what = step.detail?.trim() || step.title;
+          const origin = { workspace: ws.id, channel: msg.channel, thread };
+          const tests = testable[i]
+            ? await deps.delegateStep(ws, {
+                from: leadId,
+                to: testable[i],
+                title: `Write the tests for "${step.title}"`.slice(0, 200),
+                brief: testsBrief(
+                  { title: step.title, detail: step.detail, tests: step.tests! },
+                  tasks.map(line).join('\n'),
+                  i === lastTested
+                ),
+                verifyCommand,
+                testsFor: tasks[i].id,
+                drills: i === lastTested,
+                dependsOn: before,
+                worktree: true,
+                origin,
+              })
+            : undefined;
           group.push(
             await deps.delegateStep(ws, {
               from: leadId,
@@ -1380,9 +1408,9 @@ export function createChatService(deps: ChatDeps) {
               verifyCommand,
               testsExpected: step.tests,
               planStepId: tasks[i].id,
-              dependsOn: before,
+              dependsOn: tests ? [...before, tests] : before,
               worktree: true,
-              origin: { workspace: ws.id, channel: msg.channel, thread },
+              origin,
             })
           );
           left = tasks.slice(i + 1);

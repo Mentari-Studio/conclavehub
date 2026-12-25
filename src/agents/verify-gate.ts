@@ -170,7 +170,7 @@ export async function isNewProject(caseName: string | undefined): Promise<boolea
 
 const TOOL_FILES = /^\.(opencode|claude|agents|codex|gemini)\//;
 /** Test files, and the files that decide which tests run. */
-const TEST_FILES =
+export const TEST_FILES =
   /(^|\/)(tests?|__tests__|specs?|e2e)\/|[._-](test|spec)s?\.[^/]+$|(^|\/)(test_[^/]*|conftest)\.py$|(^|\/)(package\.json|pyproject\.toml|pytest\.ini|tox\.ini|setup\.cfg|Makefile|conclavehub\.(ya?ml|json)|\.conclavehub\.yaml|(vitest|jest|playwright|karma|cypress)[^/]*\.config\.[^/]+)$/i;
 
 /** Every file a task's worktree changed against the main checkout, asked from git and not from the worker. */
@@ -199,7 +199,7 @@ export async function changedInWorktree(task: Task): Promise<string[] | null> {
  * A step tried again keeps its worktree: what was merged since (a fix in another step) comes in first, else it runs
  * against the old code. False = git could not combine them; the worktree is left as the worker had it.
  */
-export async function updateWorktree(worktreePath: string, casePath: string): Promise<boolean> {
+export async function updateWorktree(worktreePath: string, casePath: string, commit?: string): Promise<boolean> {
   if (!gitSpawnAllowed()) return false;
   const git = async (cwd: string, ...args: string[]) =>
     (
@@ -210,7 +210,7 @@ export async function updateWorktree(worktreePath: string, casePath: string): Pr
       )
     ).stdout.trim();
   try {
-    const main = await git(casePath, 'rev-parse', 'HEAD');
+    const main = commit ?? (await git(casePath, 'rev-parse', 'HEAD'));
     if ((await git(worktreePath, 'merge-base', 'HEAD', main)) === main) return true;
     if (await git(worktreePath, 'status', '--porcelain')) {
       await git(worktreePath, 'add', '-A');

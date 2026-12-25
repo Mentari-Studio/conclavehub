@@ -681,6 +681,8 @@ describe('conclavehub tui (under a pty)', () => {
     term.write('y');
     await waitFor(() => answered.length > 1, 'the approve POST');
     expect(answered[1]).toEqual({ id: `${BETA}:2`, body: { action: 'approve' } });
+    // The next card reads the same: without this wait the next test answers this one.
+    await waitFor(() => !previewText(output).includes('requests: Bash'), 'the second card to clear');
   });
 
   it('says so when the dialog has already left the screen', async () => {

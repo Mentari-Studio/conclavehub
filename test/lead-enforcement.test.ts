@@ -779,11 +779,19 @@ describe('a free worker whose tests pass', () => {
 });
 
 describe('an approved plan', () => {
-  async function approve(steps: Array<{ title: string; worker?: string; parallel?: boolean }>) {
-    const given: Array<{ to: string; step?: string; dependsOn?: string[]; brief: string }> = [];
+  async function approve(steps: Array<{ title: string; worker?: string; parallel?: boolean; tests?: string }>) {
+    const given: Array<{
+      to: string;
+      step?: string;
+      dependsOn?: string[];
+      brief: string;
+      testsFor?: string;
+      drills?: boolean;
+    }> = [];
     const chat = chatService({
       delegateStep: async (_ws, s) => {
-        given.push({ to: s.to, step: s.planStepId, dependsOn: s.dependsOn, brief: s.brief });
+        const { to, planStepId: step, dependsOn, brief, testsFor, drills } = s;
+        given.push({ to, step, dependsOn, brief, testsFor, drills });
         return `t-${given.length}`;
       },
     });
@@ -824,6 +832,26 @@ describe('an approved plan', () => {
     expect(given[1].brief).toContain('Build the report page');
     expect(given.map((g) => g.brief.includes(ACCEPTANCE_CHECK))).toEqual([false, false, false, false, true]);
     expect(prompts).toEqual([]);
+  });
+
+  it('has the tests of each code step written by somebody else before it, and the drills once', async () => {
+    const given = await approve([
+      { title: 'Look', worker: 'design', tests: 'clear' },
+      { title: 'API', worker: 'coder', tests: 'adds up' },
+      { title: 'Data', worker: 'data', tests: 'kept', parallel: true },
+      { title: 'Text', worker: 'coder' },
+    ]);
+    expect(given.map((g) => [g.to === 'coder', g.step ?? g.testsFor, !!g.testsFor, !!g.drills, g.dependsOn])).toEqual([
+      [true, undefined, false, false, undefined],
+      [false, 'step-1', false, false, ['t-1']],
+      [false, 'step-2', true, false, ['t-2']],
+      [true, 'step-2', false, false, ['t-2', 't-3']],
+      [true, 'step-3', true, true, ['t-2']],
+      [false, 'step-3', false, false, ['t-2', 't-5']],
+      [true, 'step-4', false, false, ['t-4', 't-6']],
+    ]);
+    expect(given[2].brief).not.toContain('drill:');
+    expect(given[4].brief).toContain('drill:kill');
   });
 
   it('leaves the rest to the lead from the first step it cannot hand out', async () => {

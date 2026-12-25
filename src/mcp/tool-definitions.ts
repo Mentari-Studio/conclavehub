@@ -648,6 +648,10 @@ const AGENT_TOOL_DEFINITIONS: ToolDefinition[] = [
       properties: {
         task_id: { type: 'string', maxLength: 60 },
         reason: { type: 'string', minLength: 1, maxLength: 1000 },
+        tests_wrong: {
+          type: 'boolean',
+          description: 'True when a test asks for something the plan does not promise: the maker may then change it.',
+        },
       },
       required: ['task_id', 'reason'],
       additionalProperties: false,
@@ -679,6 +683,12 @@ const AGENT_TOOL_DEFINITIONS: ToolDefinition[] = [
           items: { type: 'string', maxLength: 60 },
           maxItems: 30,
           description: 'Only when the task asks you to pick tools: their ids.',
+        },
+        skipped_drills: {
+          type: 'array',
+          items: { type: 'string', maxLength: 500 },
+          maxItems: 20,
+          description: 'Only when the task lists drills: those that cannot happen in this product, each as "id: why".',
         },
       },
       required: ['status', 'summary'],

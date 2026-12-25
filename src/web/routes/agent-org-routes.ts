@@ -779,10 +779,13 @@ export function registerAgentOrgRoutes(
     try {
       const who = await asker(req);
       const b = z
-        .object({ reason: z.string().trim().min(1).max(1000).default('Result needs revision') })
+        .object({
+          reason: z.string().trim().min(1).max(1000).default('Result needs revision'),
+          testsWrong: z.boolean().optional(),
+        })
         .strict()
         .parse(req.body ?? {});
-      return { success: true, data: await rejectTask(req.params.id, who.id, b.reason, deps) };
+      return { success: true, data: await rejectTask(req.params.id, who.id, b.reason, deps, b.testsWrong) };
     } catch (err) {
       return agentErrorReply(reply, err);
     }

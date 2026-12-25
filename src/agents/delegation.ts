@@ -13,14 +13,14 @@ import { readThread } from './chat-store.js';
 import { isToolAllowedInStage } from './sop-stage-tools.js';
 import { recordSopViolation } from './sop-telemetry.js';
 import { recordFlightEvent } from './flight-recorder.js';
-import { saveSkill } from './skill-store.js';
 import { isEstopActive } from './estop.js';
 import { canDelegate, readOrg, ORG_ROOT } from './org-store.js';
 import { orgForCase, workspaceForCase } from './workspace-store.js';
 import { benchKey, FAILURE_LABEL, worthRestart, type LimitVerdict } from './limit-rules.js';
 import { isFreeCloudChoice } from './free-mode.js';
 import { changedInWorktree, leadMustCheck, type VerifyRunResult } from './verify-gate.js';
-import { checksNote, saveChoice, verifyStep } from './project-checks.js';
+import { checksNote, saveChoice } from './project-checks.js';
+import { checkStep, lockTests, testsBrief, testsNote, testsOf, testWriters, unlockTests } from './step-tests.js';
 import { resolveCasePath } from '../web/routes/case-routes.js';
 import { getCasesDir } from '../config/cases-dir.js';
 import { getDataDir } from '../config/instance.js';
@@ -128,12 +128,53 @@ export interface DelegateInput {
   testsExpected?: string;
   /** Set by the server for the reviewer's task that picks the plan's tools. */
   chooseChecks?: boolean;
+  /** Set by the server for the task that writes a step's tests (see Task.testsFor). */
+  testsFor?: string;
+  drills?: boolean;
   worktree?: boolean;
   deadlineMinutes?: number;
   budgetUsd?: number;
 }
 
 const now = (d: DelegationDeps) => (d.now ?? Date.now)();
+
+/** A finished step that is handed out again has a fault: somebody else writes the test that shows it, first. */
+async function faultTest(
+  input: DelegateInput,
+  origin: TaskOrigin | undefined,
+  deps: DelegationDeps
+): Promise<string | undefined> {
+  if (!origin || !input.planStepId || !input.caseName || input.worktree === false || prepares(input)) return undefined;
+  const built = (await listTasks()).some(
+    (t) =>
+      t.planStepId === input.planStepId &&
+      t.state === 'done' &&
+      t.origin?.workspace === origin.workspace &&
+      t.origin.thread === origin.thread
+  );
+  const ws = built ? await workspaceForCase(input.caseName).catch(() => undefined) : undefined;
+  if (!ws || !(await deps.hasRepository?.(input.caseName))) return undefined;
+  const { ids, none } = await testWriters(ws.agents, ws.lead);
+  const to = none.has(input.to) ? undefined : ids.find((id) => id !== input.to);
+  if (!to) return undefined;
+  const step = { title: input.title, detail: input.brief, tests: input.acceptanceCriteria ?? 'the fault is gone' };
+  const { task } = await delegate(
+    {
+      from: input.from,
+      to,
+      title: `Write the test that shows: ${input.title}`.slice(0, 200),
+      brief: testsBrief(step, input.scope ?? input.title, false, true).slice(0, 20_000),
+      caseName: input.caseName,
+      origin,
+      verifyCommand: input.verifyCommand,
+      testsFor: input.planStepId,
+      dependsOn: input.dependsOn,
+      worktree: true,
+    },
+    deps
+  );
+  return task.id;
+}
 
 /** Validates and records a hand-off, then tries to start it. */
 export async function delegate(
@@ -168,7 +209,7 @@ export async function delegate(
   if (input.from !== ORG_ROOT && origin) {
     const threadMsgs = await readThread(origin.workspace, origin.channel, origin.thread).catch(() => []);
     const wf = [...threadMsgs].reverse().find((m) => !m.deleted && m.leadWorkflow)?.leadWorkflow;
-    if (wf && !input.chooseChecks) {
+    if (wf && !prepares(input)) {
       if (!isToolAllowedInStage('delegate_task', wf.stage, wf.workflowMode)) {
         recordSopViolation({
           code: 'DELEGATION_BEFORE_APPROVAL',
@@ -252,7 +293,8 @@ export async function delegate(
     }
   }
 
-  const depsIds = [...new Set((input.dependsOn ?? []).filter(Boolean))];
+  const fault = await faultTest(input, origin, deps);
+  const depsIds = [...new Set([...(input.dependsOn ?? []), fault].filter((id): id is string => !!id))];
   let initialState: 'blocked' | 'queued' = 'queued';
   let allTasks: Task[] | undefined;
   if (depsIds.length > 0) {
@@ -295,6 +337,8 @@ export async function delegate(
       ...(input.verifyCommand?.trim() ? { verifyCommand: input.verifyCommand.trim() } : {}),
       ...(input.testsExpected?.trim() ? { testsExpected: input.testsExpected.trim() } : {}),
       ...(input.chooseChecks ? { chooseChecks: true } : {}),
+      ...(input.testsFor ? { testsFor: input.testsFor } : {}),
+      ...(input.drills ? { drills: true } : {}),
       initialState,
       ...(origin ? { origin: { workspace: origin.workspace, channel: origin.channel, thread: origin.thread } } : {}),
       depth,
@@ -372,8 +416,8 @@ async function pumpOnce(deps: DelegationDeps): Promise<void> {
   for (const t of all.filter((x) => x.state === 'blocked')) {
     const ups = (t.dependsOn ?? []).map((id) => current(byId.get(id)));
     const bad = ups.find(
-      // Nobody picked the tools: the plan goes on with those the project is set up for.
-      (u) => !u || (!u.chooseChecks && (u.state === 'failed' || u.state === 'cancelled'))
+      // Nobody picked the tools or wrote the tests: the plan goes on, with what the project is set up for.
+      (u) => !u || (!prepares(u) && (u.state === 'failed' || u.state === 'cancelled'))
     );
     if (bad?.state === 'failed' && bad.planStepId && bad.origin && t.planStepId) continue;
     if (bad || ups.some((u) => !u)) {
@@ -382,7 +426,7 @@ async function pumpOnce(deps: DelegationDeps): Promise<void> {
         : `upstream dependency missing (${(t.dependsOn ?? []).join(', ')})`;
       deps.notify(await applyTaskEvent(t.id, { type: 'fail', reason, now: now(deps) }), 'failed');
       dagChanged = true;
-    } else if (ups.every((u) => u?.state === 'done' || (u?.chooseChecks && TERMINAL.has(u.state)))) {
+    } else if (ups.every((u) => u?.state === 'done' || (u && prepares(u) && TERMINAL.has(u.state)))) {
       deps.notify(await applyTaskEvent(t.id, { type: 'unblock', now: now(deps) }), 'unblocked');
       dagChanged = true;
     }
@@ -665,6 +709,12 @@ async function nextChoiceAfter(t: Task, deps: DelegationDeps): Promise<string | 
 const toldInSession = new Set<string>();
 /** A CLI that stopped waiting for the checks never reads their answer: past this, the failure restarts the task. */
 const ANSWER_READ_MS = 45_000;
+const refusedTests = new Map<string, number>();
+const WRONG_TESTS =
+  'Its tests were written by a teammate before the code and its maker cannot change them. If one asks for something ' +
+  'the plan does not promise, reject_task with tests_wrong: true and say which one: the maker may then correct it';
+/** Tasks the server adds around a plan; they are no step of it. */
+const prepares = (t: Pick<Task, 'chooseChecks' | 'testsFor'>) => !!t.chooseChecks || !!t.testsFor;
 const reporting = new Map<string, Promise<Task>>();
 /** The worker's `report_result`: only from the worker session of a running task. A repeat while the checks run joins them. */
 export function reportResult(workerSessionId: string, raw: unknown, deps: DelegationDeps): Promise<Task> {
@@ -683,11 +733,24 @@ async function settleReport(workerSessionId: string, raw: unknown, deps: Delegat
   if (t.chooseChecks && t.caseName && result.status === 'done')
     await saveChoice(t.caseName, await resolveCasePath(t.caseName), result.checks, t.to, t.verifyCommand);
 
+  if (t.testsFor && result.status === 'done') {
+    try {
+      await lockTests(t, result.skipped_drills);
+    } catch (err) {
+      const tries = (refusedTests.get(t.id) ?? 0) + 1;
+      refusedTests.set(t.id, tries);
+      if (err instanceof AgentStoreError && tries <= 3) throw err;
+      // The step is still built, then with tests of its own maker.
+      console.warn('[delegation] step tests not taken:', err);
+      result.status = 'failed';
+    }
+  }
+
   let testsPassed = false;
   let reviewWhy: string | undefined;
   // A reviewer that lists faults of others is right to see red tests: the lead has those fixed first.
-  if (result.status === 'done' && !t.chooseChecks && !result.needs_fix?.length) {
-    const verify = await (deps.verifyResult ? deps.verifyResult(t, result) : verifyStep(t)).catch((err: unknown) => {
+  if (result.status === 'done' && !prepares(t) && !result.needs_fix?.length) {
+    const verify = await (deps.verifyResult ? deps.verifyResult(t, result) : checkStep(t)).catch((err: unknown) => {
       console.warn('[delegation] checks could not run:', err);
       return null;
     });
@@ -727,46 +790,15 @@ async function settleReport(workerSessionId: string, raw: unknown, deps: Delegat
             reason: `verify failed after ${t.attempts} attempts (${verify.command}): ${verify.outputTail.slice(0, 300)}`,
             now: now(deps),
           });
-          // Auto-distill a draft remediation skill when repeated verification failures occur (Hermes skill loop).
-          const slug = `remediate-${t.id
-            .toLowerCase()
-            .replace(/[^a-z0-9]+/g, '-')
-            .slice(0, 36)}`.replace(/-+$/, '');
-          if (/^[a-z0-9][a-z0-9-]*$/.test(slug)) {
-            await saveSkill(
-              t.to,
-              {
-                name: slug,
-                description: `Avoid repeating verification failure for "${t.title.slice(0, 120)}"`,
-                body: [
-                  `## Trigger`,
-                  `Task "${t.title}" failed deterministic verification after ${t.attempts} attempts.`,
-                  ``,
-                  `## Failing Command`,
-                  `\`${verify.command}\` (exit ${verify.exitCode})`,
-                  ``,
-                  `## Failure Tail`,
-                  '```',
-                  verify.outputTail.slice(0, 1500),
-                  '```',
-                  ``,
-                  `## Checklist Before Reporting Done`,
-                  `- Run \`${verify.command}\` locally and verify exit code 0.`,
-                  `- Confirm all changed files compile and pass tests before calling \`report_result\`.`,
-                ].join('\n'),
-                writer: 'agent',
-                autoApprove: false,
-              },
-              'create'
-            ).catch(() => {});
-          }
           await deps.stopSession(workerSessionId).catch(() => {});
           deps.releaseHarness?.(t);
           deps.notify(failed, 'failed');
           await pump(deps);
           return failed;
         }
-        reviewWhy = `the tests still fail (${verify.command}): ${verify.outputTail.slice(-300)}`;
+        reviewWhy =
+          `the tests still fail (${verify.command}): ${verify.outputTail.slice(-300)}` +
+          (testsOf(t) ? `\n${WRONG_TESTS}` : '');
       }
       testsPassed = verify.ok;
       if (result.evidence.length < 50) {
@@ -784,18 +816,19 @@ async function settleReport(workerSessionId: string, raw: unknown, deps: Delegat
   if (changed?.length) result.files = changed.slice(0, 100);
   const endpoints = await readCustomModelHosts(getDataDir()).catch(() => []);
   let needsReview =
-    !t.chooseChecks &&
+    !prepares(t) &&
     result.status !== 'failed' &&
     (!!reviewWhy || isFreeCloudChoice({ cli: t.cli ?? '', endpoint: t.endpoint, model: t.model }, endpoints));
   // Owner's rule: the lead checks the tests; work that passes tests it did not touch needs nobody's approval.
   if (needsReview && testsPassed && mergesOnDone(t, deps)) {
-    reviewWhy = leadMustCheck(changed);
+    // Tests of somebody else, seen red before and run for sure, need no second look.
+    reviewWhy = testsOf(t) && changed?.length ? undefined : leadMustCheck(changed);
     needsReview = !!reviewWhy;
   }
   // Half-done or stuck is not a finished step, whatever the worker costs.
   if (t.planStepId && (result.status === 'blocked' || result.status === 'partial')) {
     needsReview = true;
-    reviewWhy = `the worker reports it as ${result.status}`;
+    reviewWhy = `the worker reports it as ${result.status}${testsOf(t) ? `. ${WRONG_TESTS}` : ''}`;
   }
   if (t.planStepId && result.needs_fix?.length) {
     needsReview = true;
@@ -847,7 +880,9 @@ async function settleReport(workerSessionId: string, raw: unknown, deps: Delegat
   await deps.stopSession(workerSessionId).catch(() => {});
   // Also while it waits for review: its session is closed, so the next agent may use this CLI.
   deps.releaseHarness?.(t);
-  if (next.state === 'done' && t.worktree && t.caseName && deps.cleanupWorktree) {
+  // The tests live on as a commit; nothing of this worktree is merged by itself.
+  if (t.testsFor && t.caseName) await deps.cleanupWorktree?.(t.caseName, t.id).catch(() => {});
+  else if (next.state === 'done' && t.worktree && t.caseName && deps.cleanupWorktree) {
     const repoCfg = await readRepoConfig(join(getCasesDir(), t.caseName)).catch(() => null);
     if (repoCfg?.worktree?.autoCleanupOnDone) {
       await deps.cleanupWorktree(t.caseName, t.id).catch(() => {});
@@ -907,10 +942,17 @@ export async function acceptTask(
 }
 
 /** Lead or user rejects a free-tier worker's result, marking it failed with feedback. */
-export async function rejectTask(id: string, by: string, reason: string, deps: DelegationDeps): Promise<Task> {
+export async function rejectTask(
+  id: string,
+  by: string,
+  reason: string,
+  deps: DelegationDeps,
+  testsWrong = false
+): Promise<Task> {
   const t = await getTask(id);
   if (!t) throw new AgentStoreError(`Task ${id} not found`, 'not_found');
   await assertReviewer(t, by);
+  if (testsWrong && t.state === 'review') unlockTests(t);
   // A plan step goes back to its worker with the reason, so the plan does not stop on one rejection.
   if (t.state === 'review' && t.planStepId && (t.sentBack ?? 0) < (deps.maxVerifyRetries ?? 2)) {
     // Sent back once already: the next model of the chain gets its try.
@@ -979,6 +1021,7 @@ export function workerPrompt(t: Task, senderName: string): string {
     `ConclaveHub task ${t.id} from ${senderName}: ${t.title}`,
     '',
     t.brief,
+    testsNote(t) && `\n${testsNote(t)}`,
     t.planStepId && checksNote(t.caseName) ? `\n${checksNote(t.caseName)}` : '',
     t.verifyFeedback ? `\nPREVIOUS ATTEMPT FAILED VERIFICATION — FIX THESE ERRORS:\n${t.verifyFeedback}` : '',
     '',

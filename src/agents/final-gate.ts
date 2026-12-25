@@ -93,11 +93,13 @@ export async function runFinalIntegrationGate(opts: {
   /** One small task for one worker: no separate QA task is required. */
   fast?: boolean;
 }): Promise<FinalGateResult> {
-  const { ws, threadTasks, agents } = opts;
+  const { ws, agents } = opts;
+  // What the server added around the plan (picking tools, writing tests) proves nothing about its result.
+  const threadTasks = opts.threadTasks.filter((t) => !t.chooseChecks && !t.testsFor);
 
   // 0. Strict coordinator mode: refuse direct uncommitted edits on main workspace
   // A worker without a worktree edits the main checkout itself, so changes there say nothing about the Lead.
-  const workerOnMain = threadTasks.some((t) => t.state === 'done' && !t.worktreePath && !t.chooseChecks);
+  const workerOnMain = threadTasks.some((t) => t.state === 'done' && !t.worktreePath);
   if (ws.agents.length >= 2 && ws.leadMayCode !== true && ws.caseName && !workerOnMain) {
     const before = new Set(opts.dirtyBefore ?? []);
     const dirty = (await (opts.checkDirtyMainFn ?? dirtyMain)(ws.caseName)).filter((l) => !before.has(l));

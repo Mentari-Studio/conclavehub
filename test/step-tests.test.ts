@@ -1,0 +1,185 @@
+/** The behaviour judge: tests by another agent, red before the code, fixed for its maker, and really run. */
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs/promises';
+import { join } from 'node:path';
+import { agentsRoot, createAgent } from '../src/agents/agent-store.js';
+import { putDoc, resetConclaveHubDbForTests } from '../src/agents/conclavehub-db.js';
+import { delegate, rejectTask, reportResult, type DelegationDeps, workerPrompt } from '../src/agents/delegation.js';
+import { testsOf } from '../src/agents/step-tests.js';
+import { getTask, type Task } from '../src/agents/task-store.js';
+import { updateWorktree } from '../src/agents/verify-gate.js';
+import { createWorkspace } from '../src/agents/workspace-store.js';
+import { getCasesDir } from '../src/config/cases-dir.js';
+
+const CASE = 'step-tests-case';
+const dir = join(getCasesDir(), CASE);
+const trees = join(getCasesDir(), `${CASE}-trees`);
+const git = (cwd: string, ...a: string[]) =>
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd })
+    .toString()
+    .trim();
+const put = async (root: string, files: Record<string, string>) => {
+  for (const [f, text] of Object.entries(files)) {
+    await fs.mkdir(join(root, f, '..'), { recursive: true });
+    await fs.writeFile(join(root, f), text);
+  }
+};
+const TEST =
+  "const t = require('node:test'); const assert = require('node:assert');\nt('adds', () => assert.equal(require('../sum.js')(1, 2), 3));\n";
+const origin = { workspace: 'ws', channel: 'general', thread: 'm-steptests' };
+let n = 0;
+const deps: DelegationDeps = {
+  startWorker: async (t) => {
+    const path = join(trees, t.id);
+    if (!(await fs.stat(path).catch(() => null))) git(dir, 'worktree', 'add', '-q', '-b', `b-${t.id}`, path);
+    const tests = testsOf(t);
+    if (tests) expect(await updateWorktree(path, dir, tests.commit)).toBe(true);
+    return { sessionId: `s-${++n}`, worktreePath: path };
+  },
+  hasRepository: async () => true,
+  sessionAlive: () => true,
+  sessionCostUsd: () => 0,
+  stopSession: async () => {},
+  cleanupWorktree: async (_case, id) => void git(dir, 'worktree', 'remove', '--force', join(trees, id)),
+  mergeWorktree: async (t) => {
+    git(t.worktreePath!, 'add', '-A');
+    git(t.worktreePath!, 'commit', '-q', '--allow-empty', '-m', 'work');
+    git(dir, 'merge', '-q', `b-${t.id}`);
+  },
+  pickCli: async (t) => ({ cli: 'opencode', model: `m${(t.triedClis ?? []).length + 1}` }),
+  notify: () => {},
+};
+const live = async (t: Task) => (await getTask(t.id))!;
+const done = (extra = {}) => ({ status: 'done', summary: 'ok', ...extra });
+const report = async (t: Task, extra = {}) => reportResult((await live(t)).workerSessionId!, done(extra), deps);
+const plan = async (drills = false) => {
+  const base = { from: 'human', caseName: CASE, origin, worktree: true };
+  const w = await delegate({ ...base, to: 'rev', title: 'T', brief: 'tests', testsFor: 'step-1', drills }, deps);
+  const m = await delegate(
+    {
+      ...base,
+      to: 'dev',
+      title: 'M',
+      brief: 'make',
+      planStepId: 'step-1',
+      testsExpected: 'sum',
+      dependsOn: [w.task.id],
+    },
+    deps
+  );
+  return { writer: await live(w.task), maker: m.task };
+};
+/** The writer is through: the maker runs with the tests in its worktree. */
+const started = async () => {
+  const p = await plan();
+  await put(p.writer.worktreePath!, { 'test/sum.test.js': TEST });
+  await report(p.writer);
+  return { ...p, maker: await live(p.maker) };
+};
+
+beforeEach(async () => {
+  await fs.rm(agentsRoot(), { recursive: true, force: true });
+  await fs.rm(dir, { recursive: true, force: true });
+  await fs.rm(trees, { recursive: true, force: true });
+  resetConclaveHubDbForTests();
+  await put(dir, { 'package.json': JSON.stringify({ scripts: { test: 'node --test' } }) });
+  git(dir, 'init', '-q');
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'start');
+  putDoc('project-checks', CASE, { ids: ['js-test'], by: 'rev' }, 1);
+  for (const id of ['rev', 'dev']) await createAgent({ id, name: id, role: id });
+});
+afterEach(async () => {
+  await fs.rm(dir, { recursive: true, force: true });
+  await fs.rm(trees, { recursive: true, force: true });
+});
+
+it('refuses tests that prove nothing, and code among them', async () => {
+  const { writer, maker } = await plan();
+  const wt = writer.worktreePath!;
+  await expect(report(writer)).rejects.toThrow('No test file was added');
+  await put(wt, { 'test/sum.test.js': "require('node:test')('ok', () => require('node:assert').ok(1));\n" });
+  await expect(report(writer)).rejects.toThrow('pass although the work is not done yet');
+  await put(wt, { 'test/sum.test.js': TEST, 'sum.js': 'module.exports = (a, b) => a + b;\n' });
+  await expect(report(writer)).rejects.toThrow('take these back out: sum.js');
+  expect((await live(maker)).state).toBe('blocked');
+  // Still wrong the fourth time: the plan does not stop on it, the maker writes its own tests.
+  await report(writer);
+  expect(await live(writer)).toMatchObject({ state: 'failed' });
+  expect(await live(maker)).toMatchObject({ state: 'running' });
+  await expect(report(maker)).resolves.toBeDefined();
+});
+
+it('gives the maker red tests, and takes the step once they are green', async () => {
+  const { writer, maker } = await started();
+  expect((await live(writer)).state).toBe('done');
+  expect(await fs.readFile(join(maker.worktreePath!, 'test/sum.test.js'), 'utf8')).toBe(TEST);
+  expect(workerPrompt(maker, 'Lead')).toContain('already in your worktree, written by a teammate: test/sum.test.js');
+  await expect(report(maker)).rejects.toThrow('[CHECKS_FAILED]');
+  await put(maker.worktreePath!, { 'sum.js': 'module.exports = (a, b) => a + b;\n' });
+  await report(maker);
+  expect(await live(maker)).toMatchObject({ state: 'done' });
+  expect(await fs.readFile(join(dir, 'test/sum.test.js'), 'utf8')).toBe(TEST);
+});
+
+it('undoes a maker that empties, removes or bypasses the tests', async () => {
+  const { maker } = await started();
+  const wt = maker.worktreePath!;
+  await put(wt, { 'test/sum.test.js': "require('node:test')('ok', () => {});\n" });
+  await expect(report(maker)).rejects.toThrow('[TESTS_LOCKED]');
+  expect(await fs.readFile(join(wt, 'test/sum.test.js'), 'utf8')).toBe(TEST);
+
+  await fs.rm(join(wt, 'test'), { recursive: true });
+  await put(wt, {
+    'own/a.test.js': "require('node:test')('ok', () => {});\n",
+    'package.json': JSON.stringify({ scripts: { test: 'node --test own/a.test.js' } }),
+  });
+  await report(maker);
+  expect(await live(maker)).toMatchObject({ verifyFeedback: expect.stringContaining('[TESTS_NOT_RUN]') });
+  expect(await fs.readFile(join(wt, 'test/sum.test.js'), 'utf8')).toBe(TEST);
+});
+
+it('has a fault in a finished step shown by a test before anybody repairs it', async () => {
+  await createWorkspace({ id: 'ws', name: 'W', caseName: CASE, agents: ['rev', 'dev'] });
+  const { maker } = await started();
+  await put(maker.worktreePath!, { 'sum.js': 'module.exports = (a, b) => a + b;\n' });
+  await expect(report(maker)).resolves.toMatchObject({ state: 'done' });
+
+  const fix = { from: 'human', to: 'dev', title: 'Text is joined', brief: "sum('1', 2) gives '12'", caseName: CASE };
+  const { task } = await delegate({ ...fix, origin, planStepId: 'step-1', worktree: true }, deps);
+  expect(task.state).toBe('blocked');
+  const shown = await live({ id: task.dependsOn![0] } as Task);
+  expect(shown).toMatchObject({ to: 'rev', testsFor: 'step-1', state: 'running' });
+  const more = TEST.replace('adds', 'adds text').replace('(1, 2)', "('1', 2)");
+  await put(shown.worktreePath!, { 'test/text.test.js': more });
+  await report(shown);
+  expect(testsOf(await live(task))?.files.sort()).toEqual(['test/sum.test.js', 'test/text.test.js']);
+  await put((await live(task)).worktreePath!, { 'sum.js': 'module.exports = (a, b) => Number(a) + b;\n' });
+  await report(task);
+  expect(await fs.readFile(join(dir, 'test/text.test.js'), 'utf8')).toBe(more);
+});
+
+it('lets the Lead unlock a wrong test, and nobody else', async () => {
+  const { maker } = await started();
+  await reportResult(maker.workerSessionId!, { status: 'blocked', summary: 'sum(1, 2) should be 4' }, deps);
+  expect(await live(maker)).toMatchObject({ state: 'review', reason: expect.stringContaining('tests_wrong: true') });
+  await rejectTask(maker.id, 'human', 'the test is wrong', deps, true);
+  const again = await live(maker);
+  expect(testsOf(again)).toBeUndefined();
+  const fixed = TEST.replace('2), 3', '2), 4');
+  await put(again.worktreePath!, { 'test/sum.test.js': fixed, 'sum.js': 'module.exports = () => 4;\n' });
+  await report(again);
+  expect(await fs.readFile(join(again.worktreePath!, 'test/sum.test.js'), 'utf8')).toBe(fixed);
+});
+
+it('asks for every drill: a test with its mark, or the reason why not', async () => {
+  const { writer } = await plan(true);
+  await put(writer.worktreePath!, { 'test/sum.test.js': TEST.replace('adds', 'adds drill:totals') });
+  await expect(report(writer, { skipped_drills: ['phone: no page at all'] })).rejects.toThrow(
+    /No test and no reason for: drill:many .*drill:kill .*drill:resend .*drill:together [^:]*:[^;]*\. Write/
+  );
+  const why = ['many', 'kill', 'resend', 'together', 'phone'].map((d) => `${d}: it is one pure function`);
+  await report(writer, { skipped_drills: why });
+  expect((await live(writer)).state).toBe('done');
+});

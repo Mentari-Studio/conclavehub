@@ -22,6 +22,8 @@ export const TaskResultSchema = z
     evidence: z.array(z.string().max(1000)).max(50).default([]),
     /** Problems this worker found in finished work: the plan does not close over them. */
     needs_fix: z.array(z.string().min(1).max(500)).max(20).optional(),
+    /** Drills that cannot happen in this product, as "id: why" (step-tests.ts). */
+    skipped_drills: z.array(z.string().max(500)).max(20).optional(),
     /** The tools a reviewer picked for the plan (project-checks.ts). */
     checks: z.array(z.string().max(60)).max(30).optional(),
   })
@@ -61,6 +63,10 @@ export interface Task {
   testsExpected?: string;
   /** The reviewer's task that picks the plan's tools (project-checks.ts); it is no step of the plan. */
   chooseChecks?: boolean;
+  /** The plan step whose tests this task writes before the step is built (step-tests.ts); no step of the plan itself. */
+  testsFor?: string;
+  /** Those tests must cover the drills too: it is the plan's last step with tests. */
+  drills?: boolean;
   origin?: TaskOrigin;
   /** 0 = created by the user; each agent hand-off adds one. */
   depth: number;
@@ -298,6 +304,8 @@ export interface NewTask {
   verifyCommand?: string;
   testsExpected?: string;
   chooseChecks?: boolean;
+  testsFor?: string;
+  drills?: boolean;
   initialState?: 'blocked' | 'queued';
   origin?: TaskOrigin;
   depth: number;

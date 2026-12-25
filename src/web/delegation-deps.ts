@@ -22,6 +22,7 @@ import { buildSnapshot } from '../agents/snapshot.js';
 import { skillIndex } from '../agents/skill-store.js';
 import { workerPrompt, type CliChoice, type DelegationDeps } from '../agents/delegation.js';
 import type { TaskOrigin } from '../agents/task-store.js';
+import { testsOf } from '../agents/step-tests.js';
 
 import { createPickCli, chainOf, providerOf, sourceOf } from '../agents/auto-router.js';
 import { updateWorktree } from '../agents/verify-gate.js';
@@ -394,6 +395,10 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
           };
           worktreePath = wt.worktree?.path;
         }
+        const tests = testsOf(task);
+        // Refused by git: the check puts the files in place before it runs.
+        if (tests && worktreePath)
+          await updateWorktree(worktreePath, await resolveCasePath(task.caseName), tests.commit);
       }
       const harnessKey = providerOf(choice);
       const lease = defaultHarnessLeases.tryAcquire(harnessKey, task.id, {
@@ -549,7 +554,7 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
       // Event-driven parent wake: when a delegated child task finishes or needs review,
       // post to the parent session's inbox and wake it if idle so parent agents don't poll.
       // A step the server handed out itself has no waiting parent: chat-service tells the Lead when it needs a decision.
-      const ownStep = (task.planStepId || task.chooseChecks) && !task.fromSessionId;
+      const ownStep = (task.planStepId || task.chooseChecks || task.testsFor) && !task.fromSessionId;
       if (task.from !== ORG_ROOT && !ownStep && (change === 'done' || change === 'failed' || change === 'review')) {
         const summary = task.result?.summary || task.reason || `status ${task.state}`;
         const note =
