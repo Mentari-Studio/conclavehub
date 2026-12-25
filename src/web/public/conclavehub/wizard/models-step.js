@@ -14,6 +14,7 @@ import {
   TrainWarnPopover,
 } from './agents-step.js';
 import { FREE_CLOUD_PROVIDERS } from './team-options.js';
+import { useLive } from '../pages/shared.js';
 
 function modelNextStep(tier, inWizard) {
   if (inWizard) return `In First agents, choose the ${tier} tier for a new worker.`;
@@ -260,6 +261,7 @@ export function ModelsStep({ inWizard = false }) {
     void load();
     void loadZen();
   }, []);
+  useLive(['api/model-endpoints', 'api/clis'], () => Promise.all([load(), loadZen()]));
   const byId = new Map((list ?? []).map((h) => [h.id, h]));
   const save = (endpoint) => async (v, check) => {
     const res = await saveModelEndpoint(

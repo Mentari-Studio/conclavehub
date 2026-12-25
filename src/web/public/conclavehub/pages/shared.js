@@ -19,16 +19,24 @@ export const ago = (ts) => {
   return new Date(ts).toLocaleDateString();
 };
 
-/** Runs `load` again when what these API paths return has changed, but never under the user's unsaved edits. */
-export function useLive(paths, load) {
+/**
+ * Runs `load` again when what these API paths return has changed, but never under the user's unsaved edits.
+ * `every` (ms) also asks on a clock, for what changes without a write: a computer that goes offline, a job that ran.
+ */
+export function useLive(paths, load, every = 0) {
   const latest = useRef(load);
   latest.current = load;
   const list = [paths].flat().filter(Boolean);
-  useEffect(
-    () =>
-      list.length ? reloadOn([...new Set(list.flatMap(liveEvents))], () => isDirty() || latest.current()) : undefined,
-    [list.join()]
-  );
+  useEffect(() => {
+    if (!list.length) return;
+    const run = () => isDirty() || latest.current();
+    const off = reloadOn([...new Set(list.flatMap(liveEvents))], run);
+    const clock = every && setInterval(() => document.hidden || run(), every);
+    return () => {
+      off();
+      clearInterval(clock);
+    };
+  }, [list.join()]);
 }
 
 /** Loads `path` once (and again on `deps`, and when the data changes), returns [value, reload]. null while loading; no path = nothing loads. */

@@ -56,7 +56,7 @@ export function useNavBadges(user, admin) {
       subscribe('approval:pending', activity),
       subscribe('approval:resolved', activity),
     ];
-    off.push(reloadOn(['data:workspaces'], tasks));
+    off.push(reloadOn(['data:workspaces'], tasks), reloadOn(['data:me', 'data:agents', 'agent:skillLearned'], refresh));
     window.addEventListener('conclavehub:skills-changed', skills);
     window.addEventListener('conclavehub:reminders-changed', activity);
     return () => {

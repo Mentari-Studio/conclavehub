@@ -7,6 +7,7 @@ import { ActionStatus, LoadStatus, actionRequest, usePageAction } from '../page-
 import { Pager, SettingList, SettingRow, SettingSection, Sheet, State, Toggle } from '../settings-ui.js';
 import { enc, unwrap, useFetch } from './shared.js';
 import { HISTORY_PAGE } from './automations.js';
+import { useLive } from '../pages/shared.js';
 
 const DAEMON_META = [
   {
@@ -191,6 +192,7 @@ export function CopyPathRow({ pathValue }) {
 
 export function BackgroundDaemonsSection({ cronRuns, jobNames }) {
   const [data, reload, loadErr] = useFetch('api/daemons?limit=60');
+  useLive('api/daemons', () => reload(true), 30_000);
   const [clisRes] = useFetch('api/clis');
   const [agentsRes] = useFetch('api/agents');
   const action = usePageAction();

@@ -4,6 +4,8 @@
 import { html, useEffect, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
 import { ActionStatus, actionRequest, usePageAction } from '../page-controls.js';
 import { SettingList, SettingRow, Sheet, State } from '../settings-ui.js';
+import { useLive } from '../pages/shared.js';
+import { api } from '../api.js';
 
 export function AddComputer({
   onDone,
@@ -104,6 +106,7 @@ export function ComputersStep({ inWizard = false }) {
       setMembers(r.json.data);
     });
   useEffect(() => void load(), []);
+  useLive('api/host', () => api('api/host/members').then((r) => r.ok && setMembers(r.json.data)), 10_000);
   return html`${inWizard &&
     html`<p class="lead">Optional: let other computers share the work. You can do this later too.</p>`}
     <${ActionStatus} action=${action} />

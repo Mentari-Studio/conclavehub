@@ -24,7 +24,7 @@ import {
   slugifyAgentId,
   writeFileAtomic,
 } from './agent-store.js';
-import { db } from './conclavehub-db.js';
+import { db, getDoc, putDoc } from './conclavehub-db.js';
 import { isFreeTierAgent } from './free-mode.js';
 import { assertNoCycle, ORG_ROOT, OrgSchema, readOrg, type Org } from './org-store.js';
 import {
@@ -254,6 +254,14 @@ async function assertLeadNotFreeTier(leadId: string | undefined): Promise<void> 
   }
 }
 
+/**
+ * An id is never given out twice: chat, members, private channels, bots and webhooks are stored under it, and the next
+ * workspace of that name would inherit them. Chat found under a free id is from a deletion before ids were noted.
+ */
+function wasUsed(id: string): boolean {
+  return !!getDoc('deleted-workspace', id) || !!db().prepare('SELECT 1 FROM messages WHERE ws = ? LIMIT 1').get(id);
+}
+
 export async function createWorkspace(input: unknown, now = Date.now()): Promise<Workspace> {
   const body = WorkspaceCreateSchema.parse(input);
   if (isHostOnlyMode() && body.host === 'local') {
@@ -267,8 +275,14 @@ export async function createWorkspace(input: unknown, now = Date.now()): Promise
     const list = await readAll();
     const base = body.id ?? slugifyAgentId(body.name);
     let id = base;
-    for (let n = 2; list.some((w) => w.id === id); n++) {
-      if (body.id) throw new AgentStoreError(`Workspace "${base}" already exists`, 'conflict');
+    for (let n = 2; list.some((w) => w.id === id) || wasUsed(id); n++) {
+      if (body.id)
+        throw new AgentStoreError(
+          list.some((w) => w.id === id)
+            ? `Workspace "${base}" already exists`
+            : `"${base}" belonged to a deleted workspace. Use another id.`,
+          'conflict'
+        );
       id = `${base.slice(0, 36)}-${n}`;
     }
     const agents = [...new Set(body.lead ? [body.lead, ...body.agents] : body.agents)];
@@ -348,6 +362,7 @@ export function deleteWorkspace(id: string): Promise<void> {
   return serialized(async () => {
     const ws = await getWorkspace(id);
     if (!ws) throw new AgentStoreError(`Workspace "${id}" not found`, 'not_found');
+    putDoc('deleted-workspace', id, { name: ws.name, at: Date.now() }, Date.now());
     db().prepare('DELETE FROM workspaces WHERE id = ?').run(id);
     await removeLogoFile(id, ws.logo);
   });

@@ -5,6 +5,7 @@ import { html, useEffect, useRef, useState } from '../vendor/htm-preact-standalo
 import { ActionStatus, actionRequest, usePageAction } from '../page-controls.js';
 import { SettingList, SettingRow, SettingSection, Sheet, State, Steps } from '../settings-ui.js';
 import { InstallCommand } from './models-step.js';
+import { useLive } from '../pages/shared.js';
 
 export const HARNESS_AUTH_LABELS = {
   'signed-in': 'Signed in',
@@ -121,6 +122,7 @@ export function AgentsStep({ inWizard = false }) {
       setUpdatedAt(Date.now());
     });
   useEffect(() => void load(), []);
+  useLive('api/clis', load);
   const installed = (clis ?? []).filter((c) => c.installed);
   const missing = (clis ?? []).filter((c) => !c.installed);
   return html`${inWizard &&

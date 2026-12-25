@@ -8,6 +8,7 @@ import { AvatarKind, AvatarStudio, styleLabel } from '../avatar-studio.js';
 import { CharacterEditor } from '../character/editor.js';
 import { SettingList, SettingRow, SettingSection, Sheet } from '../settings-ui.js';
 import { LANGUAGES } from './team-options.js';
+import { useLive } from '../pages/shared.js';
 
 function randomSeeds(base) {
   return Array.from({ length: 6 }, (_, i) => (i === 0 ? base : `${base}-${Math.random().toString(36).slice(2, 7)}`));
@@ -56,6 +57,7 @@ export function ProfileStep({ me, onSaved, saveLabel = 'Save profile', firstTime
   useEffect(() => {
     void loadProfile();
   }, []);
+  useLive(['api/conclavehub', isAdmin && 'api/agents'], loadProfile);
 
   if (!ready)
     return loadError

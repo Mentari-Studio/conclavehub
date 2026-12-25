@@ -5,6 +5,7 @@ import { BASE, link, markSaved } from './router.js';
 import { uiConfirm } from './modal.js';
 import { ActionStatus, actionRequest, LoadStatus, usePageAction } from './page-controls.js';
 import { MarkList, SettingList, SettingRow, SettingSection, Sheet, State, Toggle } from './settings-ui.js';
+import { reloadOn } from './events.js';
 
 function ShieldIcon({ size = 14 }) {
   return html`<svg
@@ -48,8 +49,10 @@ export function SafetyNetPill() {
     };
     check();
     const timer = setInterval(check, 60_000);
+    const off = reloadOn(['data:security'], check);
     return () => {
       live = false;
+      off();
       clearInterval(timer);
     };
   }, []);

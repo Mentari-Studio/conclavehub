@@ -102,6 +102,14 @@ describe('per-workspace org', () => {
   });
 });
 
+it('a deleted workspace never lends its id: chat, members and bots are stored under it', async () => {
+  const first = await createWorkspace({ name: 'Shop', caseName: 'shop' });
+  await deleteWorkspace(first.id);
+  const second = await createWorkspace({ name: 'Shop', caseName: 'shop' });
+  expect([first.id, second.id]).toEqual(['shop', 'shop-2']);
+  await expect(createWorkspace({ id: 'shop', name: 'x', caseName: 'y' })).rejects.toThrow(/deleted workspace/);
+});
+
 it('keeps the database private', async () => {
   await createWorkspace({ name: 'e', caseName: 'e' });
   expect((await fs.stat(dataPath('conclavehub.db'))).mode & 0o077).toBe(0);

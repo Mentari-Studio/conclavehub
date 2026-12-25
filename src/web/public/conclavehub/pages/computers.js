@@ -7,7 +7,7 @@ import { uiConfirm } from '../modal.js';
 import { ActionStatus, LoadStatus, PageHead, actionRequest, usePageAction } from '../page-controls.js';
 import { BASE, link } from '../router.js';
 import { AddComputer } from '../wizard/computers-step.js';
-import { ago, enc, useApi } from './shared.js';
+import { ago, enc, useApi, useLive } from './shared.js';
 
 /** Details of one member, opened from its card: what it reported, Wake-on-LAN, its job log. */
 function MemberDetails({ m, reload }) {
@@ -350,6 +350,7 @@ function PromoteToHost({ currentHostUrl, onDone, onCancel }) {
 export function ComputersPage() {
   const [member, reloadMember] = useApi('api/member');
   const [members, reload] = useApi('api/host/members');
+  useLive('api/host', () => reload(true), 10_000);
   const [wss, reloadWss] = useApi('api/workspaces');
   const [clis] = useApi('api/clis');
   const [sessions] = useApi('api/sessions');

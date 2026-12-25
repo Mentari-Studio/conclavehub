@@ -713,10 +713,12 @@ export function registerAgentOrgRoutes(
     try {
       const who = await asker(req);
       // Finished work of a deleted workspace leaves the lists with it; work still open stays in sight.
-      const cases = new Set((await listWorkspaces()).map((w) => w.caseName));
-      const tasks = (await listTasks()).filter(
-        (t) => visible(t, who.id) && (!t.caseName || cases.has(t.caseName) || !CLOSED_TASK.has(t.state))
-      );
+      const spaces = await listWorkspaces();
+      const cases = new Set(spaces.map((w) => w.caseName));
+      const ids = new Set(spaces.map((w) => w.id));
+      const here = (t: Task) =>
+        t.origin?.workspace ? ids.has(t.origin.workspace) : !t.caseName || cases.has(t.caseName);
+      const tasks = (await listTasks()).filter((t) => visible(t, who.id) && (here(t) || !CLOSED_TASK.has(t.state)));
       return { success: true, data: who.id === ORG_ROOT ? tasks : await withoutSensitive(tasks, who.caseName) };
     } catch (err) {
       return agentErrorReply(reply, err);

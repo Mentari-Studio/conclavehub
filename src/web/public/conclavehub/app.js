@@ -27,7 +27,7 @@ import { useNavBadges } from './shell/nav-badges.js';
 import { AssistantPage } from './pages/assistant.js';
 import { SupportPage } from './pages/support.js';
 import { TracesPage } from './pages/traces.js';
-import { connectEvents } from './events.js';
+import { connectEvents, reloadOn } from './events.js';
 import { startNotifications } from './notify.js';
 import { GlobalSearchPalette } from './search-palette.js';
 import { PageErrorBoundary, installGlobalErrorReporting } from './error-boundary.js';
@@ -381,6 +381,15 @@ function App() {
   }, []);
 
   const live = useEvents(!!boot?.me);
+  const signedInAs = boot?.me?.username;
+  useEffect(() => {
+    if (!signedInAs) return;
+    const load = async () => {
+      const r = await api('api/conclavehub/profile');
+      if (r.ok) setBoot((b) => ({ ...b, profile: r.json.data.profile }));
+    };
+    return reloadOn(['data:conclavehub'], load);
+  }, [signedInAs]);
   const back = useRef('');
   useEffect(() => {
     if (live !== 'signed-out' || !boot?.me) return;

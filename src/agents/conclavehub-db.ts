@@ -143,7 +143,8 @@ export type DocKind =
   | 'goal-weekly-quota'
   | 'rating'
   | 'thread-token-event'
-  | 'thread-token-session';
+  | 'thread-token-session'
+  | 'deleted-workspace';
 
 export function getDoc<T>(kind: DocKind, id: string): T | undefined {
   const row = db().prepare('SELECT doc FROM docs WHERE kind = ? AND id = ?').get(kind, id);
