@@ -16,6 +16,7 @@ export function sidebarModel({
   channel,
   lists,
   reads,
+  threadUnreadChannels,
   find,
   sb,
   setMenu,
@@ -41,7 +42,8 @@ export function sidebarModel({
   editTopic,
 }) {
   const href = (x) => `${BASE}w/${enc(id)}/c/${enc(x)}`;
-  const isUnread = (x) => x !== channel && (lists.lastTs?.[x] ?? 0) > (reads[x] ?? 0);
+  const isUnread = (x) =>
+    x !== channel && ((lists.lastTs?.[x] ?? 0) > (reads[x] ?? 0) || !!threadUnreadChannels?.has(x));
   const shown = (label) => !find || label.toLowerCase().includes(find.trim().toLowerCase());
   const muted = (x) => sb.muted.includes(x);
   const dropOn = (skey, before) => ({

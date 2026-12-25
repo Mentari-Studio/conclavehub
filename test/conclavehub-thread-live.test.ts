@@ -1,8 +1,9 @@
 /** Live Room phase 1: the thread live card's summary and the notices it raises (pure parts). */
 import { describe, it, expect } from 'vitest';
-import { approvalNotice, taskNotice } from '../src/web/public/conclavehub/live-room/finished.js';
 import {
+  approvalNotice,
   elapsed,
+  taskNotice,
   threadKey,
   threadRecap,
   threadSummaries,

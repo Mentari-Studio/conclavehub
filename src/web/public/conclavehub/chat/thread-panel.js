@@ -18,6 +18,7 @@ export function threadParts({
   thread,
   peer,
   threadMsgs,
+  threadNewIndex = -1,
   id,
   channel,
   amAdmin,
@@ -76,7 +77,9 @@ export function threadParts({
           messages=${withThreadEphemeral(threadMsgs, ephemeral, channel, thread)}
           c=${c}
           inThread=${true}
-          label="Thread messages"
+          label=${'Thread messages ' + (thread ?? '')}
+          newIndex=${threadNewIndex}
+          follow=${threadNewIndex < 0}
           rootDivider=${true}
         />
       </div>

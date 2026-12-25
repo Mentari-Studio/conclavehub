@@ -7,6 +7,7 @@
  */
 import { html, useEffect, useState } from './vendor/htm-preact-standalone-3.1.1.js';
 import { api } from './api.js';
+import { uiConfirm } from './modal.js';
 import { BASE, link } from './router.js';
 import { subscribe } from './events.js';
 import { agentAvatar } from './avatar.js';
@@ -82,13 +83,20 @@ function About({ agent, ws, agents }) {
 }
 
 /** The agent's terminals here: its chat session and every task it is working on (each its own session). */
-function Terminal({ wsId, agent }) {
+export function AgentTerminal({ wsId, agent }) {
   const [st, setSt] = useState(null);
   const [tasks, setTasks] = useState([]);
   const [pick, setPick] = useState(null);
+  const [stopping, setStopping] = useState(false);
+  const load = () => {
+    api(`api/workspaces/${enc(wsId)}/agents/${enc(agent.id)}/session`).then((r) => setSt(data(r)));
+    api('api/tasks').then((r) =>
+      setTasks((data(r) ?? []).filter((t) => t.to === agent.id && t.state === 'running' && t.workerSessionId))
+    );
+  };
   useEffect(() => {
     let stop = false;
-    const load = () => {
+    const sync = () => {
       api(`api/workspaces/${enc(wsId)}/agents/${enc(agent.id)}/session`).then((r) => !stop && setSt(data(r)));
       api('api/tasks').then(
         (r) =>
@@ -96,8 +104,8 @@ function Terminal({ wsId, agent }) {
           setTasks((data(r) ?? []).filter((t) => t.to === agent.id && t.state === 'running' && t.workerSessionId))
       );
     };
-    load();
-    const t = setInterval(load, 5000);
+    sync();
+    const t = setInterval(sync, 5000);
     return () => {
       stop = true;
       clearInterval(t);
@@ -105,14 +113,32 @@ function Terminal({ wsId, agent }) {
   }, [wsId, agent.id]);
   if (!st) return html`<p class="hint">Loading…</p>`;
   const options = [
-    ...(st.sessionId ? [{ id: st.sessionId, label: 'Chat', working: st.working }] : []),
-    ...tasks.map((t) => ({ id: t.workerSessionId, label: `Task: ${t.title}`, working: true })),
+    ...(st.sessionId ? [{ id: st.sessionId, label: 'Chat', working: st.working, cli: st.cli, model: st.model }] : []),
+    ...tasks.map((t) => ({
+      id: t.workerSessionId,
+      label: `Task: ${t.title}`,
+      working: true,
+      cli: t.cli,
+      model: t.model,
+    })),
   ];
   if (!options.length)
     return html`<p class="hint">
       ${agent.name} has no chat session or running task in this workspace. Send them a message and it starts.
     </p>`;
   const cur = options.find((o) => o.id === pick) ?? options.find((o) => o.working) ?? options[0];
+  const stopCurrent = async () => {
+    const ok = await uiConfirm(
+      `Stop ${agent.name}'s current session? The next message will start a fresh session on the best available harness.`,
+      { confirmLabel: 'Stop session', danger: true }
+    );
+    if (!ok) return;
+    setStopping(true);
+    await api(`api/sessions/${enc(cur.id)}`, { method: 'DELETE' }).catch(() => {});
+    setStopping(false);
+    setPick(null);
+    load();
+  };
   return html`<div class="term-wrap">
     ${options.length > 1 &&
     html`<div class="row-btns start" role="group" aria-label="Which terminal">
@@ -129,10 +155,16 @@ function Terminal({ wsId, agent }) {
           </button>`
       )}
     </div>`}
-    <p class="meta">
-      ${cur.working ? 'Working' : 'Idle'} · typing here goes straight to ${agent.name}'s terminal ·
-      <a href=${`session/${enc(cur.id)}`} target="_blank" rel="noopener">Open in new tab</a>
-    </p>
+    <div class="row-btns start">
+      <p class="meta">
+        ${[cur.cli, cur.model, cur.working ? 'Working' : 'Idle'].filter(Boolean).join(' · ')} ·${' '}
+        <a href=${`session/${enc(cur.id)}`} target="_blank" rel="noopener">Open in new tab</a>
+      </p>
+      <span class="spacer"></span>
+      <button type="button" class="btn small danger" disabled=${stopping} onClick=${stopCurrent}>
+        ${stopping ? 'Stopping…' : 'Stop session'}
+      </button>
+    </div>
     <iframe
       class="term-frame"
       title=${`Terminal of ${agent.name}`}
@@ -231,10 +263,13 @@ function Skills({ agent }) {
   </ul>`;
 }
 
-export function AgentPanel({ wsId, ws, agentId, agents, onClose }) {
-  const [tab, setTab] = useState('About');
+export function AgentPanel({ wsId, ws, agentId, agents, initialTab, onClose }) {
+  const [tab, setTab] = useState(() => (initialTab && TABS.includes(initialTab) ? initialTab : 'About'));
   const [err, setErr] = useState('');
   const agent = agents.get(agentId);
+  useEffect(() => {
+    if (initialTab && TABS.includes(initialTab)) setTab(initialTab);
+  }, [initialTab, agentId]);
   useEffect(() => setErr(agent ? '' : 'Agent not found.'), [agent]);
   useEffect(() => {
     const onKey = (e) => e.key === 'Escape' && onClose();
@@ -242,7 +277,7 @@ export function AgentPanel({ wsId, ws, agentId, agents, onClose }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
   if (!agent) return html`<aside class="chat-thread agent-panel"><p class="error" role="alert">${err}</p></aside>`;
-  const Body = { About, Terminal, Tasks, Memory, Skills }[tab];
+  const Body = { About, Terminal: AgentTerminal, Tasks, Memory, Skills }[tab];
   return html`<aside class="chat-thread agent-panel" aria-labelledby="ap-title">
     <header class="chat-head ap-head">
       <img class="av" src=${agentAvatar(agent)} alt="" width="24" height="24" />

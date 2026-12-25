@@ -34,6 +34,7 @@ export function channelHead({
   isFav,
   setArchived,
   dmState,
+  dmSession,
   agents,
   meName,
   previewBtn,
@@ -183,6 +184,9 @@ export function channelHead({
         ['', 'Messages', () => setSide(null)],
         ['files', 'Files', () => setSide({ kind: 'files' })],
         ['pins', `Pins${pins.length ? ` (${pins.length})` : ''}`, openPins],
+        ...(dm && !peer
+          ? [['session', dmSession?.cli ? `Session (${dmSession.cli})` : 'Session', () => setSide({ kind: 'session' })]]
+          : []),
       ].map(
         ([k, label, fn]) =>
           html`<button

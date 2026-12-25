@@ -138,6 +138,9 @@ export function ChatPage({ id, channel, me, shell, view }) {
   })();
   const [threadWide, setThreadWide] = useState(false);
   const [threadUnread, setThreadUnread] = useState(0);
+  const [threadUnreads, setThreadUnreads] = useState(() => new Map());
+  const [threadUnreadChannels, setThreadUnreadChannels] = useState(() => new Set());
+  const [threadNewAfter, setThreadNewAfter] = useState(null);
   const [nameMenu, setNameMenu] = useState(false);
   const nameMenuRef = useRef(null);
   useMenu(nameMenu, nameMenuRef, () => setNameMenu(false));
@@ -196,6 +199,11 @@ export function ChatPage({ id, channel, me, shell, view }) {
 
   const readThreads = async (roots) => {
     if (!Object.keys(roots).length) return;
+    setThreadUnreads((prev) => {
+      const next = new Map(prev);
+      for (const k of Object.keys(roots)) next.delete(k);
+      return next;
+    });
     const r = await api(`${base}/threads/read`, { method: 'PUT', body: { roots } });
     if (!r.ok) return;
     setResults((list) =>
@@ -206,7 +214,13 @@ export function ChatPage({ id, channel, me, shell, view }) {
     loadThreadCount();
   };
   const loadThreadCount = () =>
-    api(`${base}/threads`).then((r) => r.ok && setThreadUnread(r.json.data.filter((t) => t.unread > 0).length));
+    api(`${base}/threads`).then((r) => {
+      if (!r.ok) return;
+      const unreadList = r.json.data.filter((t) => t.unread > 0);
+      setThreadUnread(unreadList.length);
+      setThreadUnreads(new Map(unreadList.map((t) => [t.root.id, { unread: t.unread, mentioned: !!t.mentioned }])));
+      setThreadUnreadChannels(new Set(unreadList.map((t) => t.root.channel)));
+    });
   // A changed reply is re-sent too; it must not count as a new reply. Its ts is older than the summary's.
   const threadHas = (root, m) => (root.replies?.lastTs ?? 0) >= m.ts;
 
@@ -239,6 +253,7 @@ export function ChatPage({ id, channel, me, shell, view }) {
     setFlash,
     setThreadMsgs,
     thread,
+    setThreadNewAfter,
     sideRef,
     threadMsgs,
     readThreads,
@@ -338,7 +353,7 @@ export function ChatPage({ id, channel, me, shell, view }) {
   useEffect(() => {
     loadThreadCount();
     let t;
-    const off = subscribe('chat:message', () => (clearTimeout(t), (t = setTimeout(loadThreadCount, 2000))));
+    const off = subscribe('chat:message', () => (clearTimeout(t), (t = setTimeout(loadThreadCount, 400))));
     return () => (off(), clearTimeout(t));
   }, [id]);
   async function openScheduled() {
@@ -457,33 +472,36 @@ export function ChatPage({ id, channel, me, shell, view }) {
   const images = [...msgs.messages, ...threadMsgs.slice(1)].flatMap((m) =>
     (m.files ?? []).filter(isImage).map((f) => ({ url: fileUrl(id, f), name: f.name, author: m.author, ts: m.ts }))
   );
-  const c = messageActions({
-    agents,
-    live,
-    threadWorkflows,
-    id,
-    meName,
-    setSide,
-    channel,
-    setJumpTo,
-    base,
-    toast,
-    sideRef,
-    side,
-    setViewer,
-    images,
-    setDoc,
-    openPins,
-    saved,
-    putSaved,
-    me,
-    peer,
-    editId,
-    setEditId,
-    follows,
-    setNewAfter,
-    setForwarding,
-  });
+  const c = {
+    ...messageActions({
+      agents,
+      live,
+      threadWorkflows,
+      id,
+      meName,
+      setSide,
+      channel,
+      setJumpTo,
+      base,
+      toast,
+      sideRef,
+      side,
+      setViewer,
+      images,
+      setDoc,
+      openPins,
+      saved,
+      putSaved,
+      me,
+      peer,
+      editId,
+      setEditId,
+      follows,
+      setNewAfter,
+      setForwarding,
+    }),
+    threadUnreads,
+  };
 
   // Re-read the channel's pins when it changes or a loaded message is pinned or unpinned.
   const pinKey = msgs.messages
@@ -548,6 +566,7 @@ export function ChatPage({ id, channel, me, shell, view }) {
     channel,
     lists,
     reads,
+    threadUnreadChannels,
     find,
     sb,
     setMenu,
@@ -573,6 +592,13 @@ export function ChatPage({ id, channel, me, shell, view }) {
     editTopic,
   });
   const newIndex = newAfter ? firstNewIndex(msgs.messages, newAfter, meName) : -1;
+  const threadNewIndex =
+    thread && threadNewAfter !== null && threadMsgs.length > 1
+      ? threadMsgs.findIndex(
+          (m, i) =>
+            i > 0 && m.ts > threadNewAfter && !m.deleted && !(m.author.kind === 'human' && m.author.id === meName)
+        )
+      : -1;
   const dmState = dm ? statusOf(status[dm.agentId]) : null;
 
   const gridVars =
@@ -590,6 +616,7 @@ export function ChatPage({ id, channel, me, shell, view }) {
     thread,
     peer,
     threadMsgs,
+    threadNewIndex,
     id,
     channel,
     amAdmin,
@@ -773,6 +800,7 @@ export function ChatPage({ id, channel, me, shell, view }) {
                     isFav,
                     setArchived,
                     dmState,
+                    dmSession: dm && !peer ? status[dm.agentId] : null,
                     agents,
                     meName,
                     previewBtn,
@@ -877,7 +905,14 @@ export function ChatPage({ id, channel, me, shell, view }) {
           setPip,
         })}
         ${side?.kind === 'agent' &&
-        html`<${AgentPanel} wsId=${id} ws=${ws} agentId=${side.id} agents=${agents} onClose=${() => setSide(null)} />`}
+        html`<${AgentPanel}
+          wsId=${id}
+          ws=${ws}
+          agentId=${side.id}
+          agents=${agents}
+          initialTab=${side.tab}
+          onClose=${() => setSide(null)}
+        />`}
         ${threadPanel({
           watchingChannel,
           title,

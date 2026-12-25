@@ -4,7 +4,9 @@
 import { html, useEffect, useRef, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
 import { api } from '../api.js';
 import { agentAvatar } from '../avatar.js';
-import { OPEN, elapsed, learnedInThread, modelName, openPreview, threadKey, threadRecap } from './thread-live.js';
+import { elapsed, learnedInThread, learnedSkillsInThread, modelName, openPreview, threadRecap } from './thread-live.js';
+import { BASE, link } from '../router.js';
+import { Body } from '../chat/message-body.js';
 import { FinishedConfettiSvg } from './live-card.js';
 import { compactTokens } from './token-budget.js';
 
@@ -18,7 +20,7 @@ export function FinishedDashboard({ summary, workflow, agents, onAgent, onOpenDi
   const origin = summary.tasks[0]?.origin;
   const workspace = origin?.workspace;
   const [tokens, setTokens] = useState(null);
-  const [learned, setLearned] = useState(null);
+  const [learnedSkills, setLearnedSkills] = useState(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
 
   useEffect(() => {
@@ -28,11 +30,14 @@ export function FinishedDashboard({ summary, workflow, agents, onAgent, onOpenDi
     api(`api/workspaces/${at[0]}/channels/${at[1]}/threads/${at[2]}/token-budget`).then(
       (r) => alive && r.ok && setTokens(r.json.data)
     );
-    api('api/agents/learned?limit=200').then((r) => alive && r.ok && setLearned(learnedInThread(r.json.data, summary)));
+    api('api/agents/learned?limit=200').then(
+      (r) => alive && r.ok && setLearnedSkills(learnedSkillsInThread(r.json.data, summary))
+    );
     return () => {
       alive = false;
     };
   }, [summary.key, summary.endedAt]);
+  const learned = learnedSkills === null ? null : learnedSkills.length;
 
   const wfTasks = workflow?.tasks || [];
   const totalCount = wfTasks.length || summary.total || 0;
@@ -96,7 +101,12 @@ export function FinishedDashboard({ summary, workflow, agents, onAgent, onOpenDi
             </div>`
         )}
         ${learned !== null &&
-        html`<div class="dash-kpi">
+        html`<div
+          class="dash-kpi"
+          title=${learnedSkills?.length
+            ? learnedSkills.map((s) => `${agents.get(s.agentId)?.name ?? s.agentId}: ${s.name}`).join('\n')
+            : undefined}
+        >
           <span class="dash-kpi-val">${learned > 0 ? `+${learned}` : '0'}</span>
           <span class="dash-kpi-lbl">${learned === 1 ? 'Skill Learned' : 'Skills Learned'}</span>
         </div>`}
@@ -143,6 +153,7 @@ export function FinishedDashboard({ summary, workflow, agents, onAgent, onOpenDi
       agents=${agents}
       tokens=${tokens?.tokens}
       learned=${learned}
+      learnedSkills=${learnedSkills}
       previewPage=${page}
       onClose=${() => setSummaryOpen(false)}
       onOpenDiscussion=${onOpenDiscussion}
@@ -158,6 +169,7 @@ function GoalSummaryModal({
   agents,
   tokens,
   learned,
+  learnedSkills,
   previewPage,
   onClose,
   onOpenDiscussion,
@@ -166,6 +178,8 @@ function GoalSummaryModal({
   const dlgRef = useRef(null);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(Boolean(origin));
+  const [showAllFiles, setShowAllFiles] = useState(false);
+  const MAX_SUMMARY_FILES = 6;
 
   useEffect(() => {
     const dlg = dlgRef.current;
@@ -264,7 +278,10 @@ function GoalSummaryModal({
       <div>
         <h4 class="sum-sec-title">Executive Summary</h4>
         <div class="sum-box">
-          ${data?.executiveSummary || `${title} completed (${doneCount}/${checklist.length} steps done).`}
+          <${Body}
+            text=${data?.executiveSummary || `${title} completed (${doneCount}/${checklist.length} steps done).`}
+            agents=${agents}
+          />
         </div>
       </div>
 
@@ -317,7 +334,13 @@ function GoalSummaryModal({
           <h4 class="sum-sec-title">Files Changed (${filesChanged.length})</h4>
           ${filesChanged.length > 0
             ? html`<div class="wrap-row">
-                ${filesChanged.map((f) => html`<span class="sum-file-chip" key=${f}>${f}</span>`)}
+                ${filesChanged
+                  .slice(0, showAllFiles ? filesChanged.length : MAX_SUMMARY_FILES)
+                  .map((f) => html`<span class="sum-file-chip" key=${f}>${f}</span>`)}
+                ${filesChanged.length > MAX_SUMMARY_FILES &&
+                html`<button type="button" class="linkish small" onClick=${() => setShowAllFiles(!showAllFiles)}>
+                  ${showAllFiles ? 'Show fewer' : `+${filesChanged.length - MAX_SUMMARY_FILES} more`}
+                </button>`}
               </div>`
             : html`<span class="meta">No file changes recorded.</span>`}
         </div>
@@ -349,6 +372,23 @@ function GoalSummaryModal({
         <h4 class="sum-sec-title">
           Team Breakdown${learned ? ` (+${learned} ${learned === 1 ? 'skill' : 'skills'} learned)` : ''}
         </h4>
+        ${learnedSkills?.length > 0 &&
+        html`<div class="wrap-row sum-learned-skills">
+          ${learnedSkills.map((s) => {
+            const agentName = agents.get(s.agentId)?.name ?? s.agentId;
+            return html`<a
+              key=${`${s.agentId}:${s.name}`}
+              class="sum-file-chip"
+              href=${`${BASE}skills`}
+              onClick=${(e) => {
+                onClose();
+                link('/skills')(e);
+              }}
+            >
+              ${agentName} · ${s.name}
+            </a>`;
+          })}
+        </div>`}
         <table class="sum-cost-table">
           <thead>
             <tr>
@@ -457,36 +497,4 @@ export function Recap({ summary, agents, onAgent }) {
         Preview
       </button>`}
     </div>`;
-}
-
-/**
- * Pure: the notice a task change deserves, or null. `tasks` is the list after the change. A failed task
- * says so; the last open task of a thread ending says the thread's work finished.
- */
-export function taskNotice(task, tasks, name = (id) => id) {
-  if (!task?.origin) return null;
-  if (task.state === 'failed') return { kind: 'failed', title: `${name(task.to)} failed`, body: task.title };
-  if (!['done', 'failed', 'cancelled'].includes(task.state)) return null;
-  const key = threadKey(task.origin);
-  const mine = tasks.filter((t) => t.origin && threadKey(t.origin) === key);
-  if (mine.some((t) => OPEN.has(t.state))) return null;
-  const failed = mine.filter((t) => t.state === 'failed').length;
-  if (mine.every((t) => t.state === 'cancelled'))
-    return {
-      kind: 'done',
-      title: 'Work stopped',
-      body: `${mine.length} task${mine.length === 1 ? '' : 's'} cancelled`,
-    };
-  return {
-    kind: 'done',
-    title: failed ? 'Work finished with failures' : 'Work finished',
-    body: `${mine.filter((t) => t.state === 'done').length}/${mine.length} tasks done${failed ? ` · ${failed} failed` : ''}`,
-  };
-}
-
-/** Pure: the notice for a prompt waiting on the user in a thread's worker session, or null. */
-export function approvalNotice(item, tasks, name = (id) => id) {
-  if (!item || item.kind === 'idle') return null;
-  const task = tasks.find((t) => t.origin && t.workerSessionId === item.sessionId && OPEN.has(t.state));
-  return task ? { kind: 'needs', title: `${name(task.to)} needs you`, body: task.title, task } : null;
 }

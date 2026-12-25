@@ -53,11 +53,14 @@ function LinkCard({ text }) {
 
 function Replies({ m, c }) {
   const r = m.replies;
-  return html`<button class="msg-thread" onClick=${() => c.onThread(m.id)}>
+  const info = c.threadUnreads?.get(m.id);
+  const unread = info?.unread ?? 0;
+  return html`<button class=${'msg-thread' + (unread > 0 ? ' has-unread' : '')} onClick=${() => c.onThread(m.id)}>
     <span class="msg-thread-avs" aria-hidden="true">
       ${(r.authors ?? []).slice(0, 3).map((a) => html`<${Avatar} author=${a} agents=${c.agents} size=${20} />`)}
     </span>
     <span class="msg-thread-n">${r.count} ${r.count === 1 ? 'reply' : 'replies'}</span>
+    ${unread > 0 && html`<span class=${info.mentioned ? 'count' : 'view-new'}>${unread} new</span>`}
     <span class="msg-thread-last">Last reply ${time(r.lastTs)}</span>
     <span class="msg-thread-view">View thread</span>
     <span class="msg-thread-go" aria-hidden="true">›</span>

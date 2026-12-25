@@ -3,6 +3,7 @@
  */
 import { html } from '../vendor/htm-preact-standalone-3.1.1.js';
 import { CH_VIEWS, Composer } from './composer.js';
+import { AgentTerminal } from '../agent-panel.js';
 import { ResultList } from './search.js';
 import { FileLinks, draftPrefix } from './views.js';
 import { PinBar } from './pin-bar.js';
@@ -53,9 +54,13 @@ export function channelView({
 }) {
   return html`${CH_VIEWS.has(side?.kind)
     ? html`<div
-        class="ch-view"
+        class=${'ch-view' + (side.kind === 'session' ? ' is-session' : '')}
         role="region"
-        aria-label=${side.kind === 'pins' ? 'Pinned messages' : 'Files and links'}
+        aria-label=${side.kind === 'pins'
+          ? 'Pinned messages'
+          : side.kind === 'session'
+            ? 'Active session'
+            : 'Files and links'}
       >
         ${side.kind === 'pins' &&
         html`<${ResultList}
@@ -72,6 +77,10 @@ export function channelView({
           channel=${channel}
           empty="No files or links in this channel yet."
         />`}
+        ${side.kind === 'session' &&
+        dm &&
+        !peer &&
+        html`<${AgentTerminal} wsId=${id} agent=${agents.get(dm.agentId) ?? { id: dm.agentId, name: dm.name }} />`}
       </div>`
     : html`<${PinBar} key=${channel} pins=${pins} onJump=${c.jump} onList=${openPins} />`}
   ${err &&

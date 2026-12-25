@@ -279,8 +279,8 @@ button.view-open:focus-visible::after {
 }
 
 .view-new {
-  background: var(--ui-accent-soft);
-  color: var(--ui-accent);
+  background: var(--ui-error);
+  color: var(--ui-white);
 }
 
 .view-foot .thread-avs {

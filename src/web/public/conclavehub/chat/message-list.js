@@ -37,6 +37,8 @@ export function MessageList({
   more,
 }) {
   const box = useRef(null);
+  const newLineRef = useRef(null);
+  const scrolledNewKey = useRef('');
   // Follow new messages (and images that finish loading) only while the reader is at the bottom.
   const stick = useRef(follow);
   const [below, setBelow] = useState(0);
@@ -64,6 +66,18 @@ export function MessageList({
     prevLast.current = lastId;
     toEnd();
   }, [messages.length, lastId]);
+  useLayoutEffect(() => {
+    if (newIndex < 0) {
+      scrolledNewKey.current = '';
+      return;
+    }
+    if (!newLineRef.current || !box.current) return;
+    const key = `${label}:${messages[0]?.id ?? ''}:${newIndex}`;
+    if (scrolledNewKey.current === key) return;
+    scrolledNewKey.current = key;
+    stick.current = false;
+    box.current.scrollTop = Math.max(0, newLineRef.current.offsetTop - 24);
+  }, [label, newIndex, messages.length]);
   // Older messages put above: keep what the reader was looking at in place.
   const firstId = messages[0]?.id;
   const prev = useRef({ first: firstId, height: 0 });
@@ -107,7 +121,7 @@ export function MessageList({
     prevMsg = m;
     out.push(
       html`${sep}${replies}${isNew &&
-        html`<li class="new-line" role="separator"><span>New messages</span></li>`}<${Message}
+        html`<li class="new-line" ref=${newLineRef} role="separator"><span>New messages</span></li>`}<${Message}
           key=${m.id}
           m=${m}
           c=${c}

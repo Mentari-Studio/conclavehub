@@ -7,7 +7,7 @@ import { api } from './api.js';
 import { subscribe } from './events.js';
 import { BASE, navigate } from './router.js';
 import { NOTIFY0, notifyReason } from './chat/chat-text.js';
-import { approvalNotice, taskNotice } from './live-room/finished.js';
+import { approvalNotice, taskNotice } from './live-room/thread-live.js';
 
 export { NOTIFY0 };
 

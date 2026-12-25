@@ -65,7 +65,7 @@ const MAX_CHARS = 8000;
 export const FULL_VIEWS = new Set(['threads', 'wsfiles', 'drafts', 'scheduled', 'saved']);
 
 // Channel tabs: they replace the message list in the channel page, never a side panel.
-export const CH_VIEWS = new Set(['files', 'pins']);
+export const CH_VIEWS = new Set(['files', 'pins', 'session']);
 
 /** Schedule send choices: [label, time]. */
 function laterChoices(now = new Date()) {

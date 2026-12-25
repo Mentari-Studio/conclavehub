@@ -379,6 +379,33 @@ describe('threads view (C6)', () => {
     expect(list[0].unread).toBe(0);
     expect(await threadsForUser(ws.id, 'boss', { [mine.id]: false })).toEqual([]);
   });
+
+  it('tracks unread replies in #agent-chat task threads and previously opened threads', async () => {
+    let now = Date.now() + 10_000;
+    const add = (ch: string, thread: string | undefined, author: typeof mira | typeof human, text: string) =>
+      appendMessage(ws, { channel: ch, ...(thread && { thread }), author, text }, (now += 1000));
+
+    const taskRoot = await add('agent-chat', undefined, mira, 'Task step 8');
+    await add('agent-chat', taskRoot.id, mira, 'Update 1');
+
+    const generalAgentRoot = await add('general', undefined, mira, 'Notice');
+    const r1 = await add('general', generalAgentRoot.id, mira, 'First reply');
+    markThreadsRead('boss', ws.id, { [generalAgentRoot.id]: r1.ts });
+    await add('general', generalAgentRoot.id, mira, 'Second reply after open');
+
+    const list = await threadsForUser(ws.id, 'boss', {}, threadMarksOf('boss', ws.id));
+    const byId = new Map(list.map((t) => [t.root.id, t]));
+    expect(byId.get(taskRoot.id)?.unread).toBe(1);
+    expect(byId.get(generalAgentRoot.id)?.unread).toBe(1);
+    expect(
+      await threadsForUser(
+        ws.id,
+        'boss',
+        { [taskRoot.id]: false, [generalAgentRoot.id]: false },
+        threadMarksOf('boss', ws.id)
+      )
+    ).toEqual([]);
+  });
 });
 
 describe('search filters (C7)', () => {

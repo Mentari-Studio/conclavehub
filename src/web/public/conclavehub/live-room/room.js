@@ -310,7 +310,7 @@ export function Room({
 
   // The shared screen: what the room picks by itself, one agent's harness, or what you pinned.
   const [shared, setShared] = useState(null);
-  const [galleryOnly, setGalleryOnly] = useState(false);
+  const [galleryOnly, setGalleryOnly] = useState(true);
   const shown = useSharedScreen({ participants: m.participants, shared }, feed, sessions, pageVisible);
   const screen = galleryOnly ? null : shown.view;
   const showScreen = (view) => {
@@ -320,7 +320,11 @@ export function Room({
   const shareTerminal = (agentId) => {
     setErr('');
     setShared(agentId);
-    showScreen(null);
+    if (agentId) showScreen(null);
+    else {
+      shown.setPin(null);
+      setGalleryOnly(true);
+    }
   };
   const sharing = !!(shared && sessions[shared]?.sessionId);
 

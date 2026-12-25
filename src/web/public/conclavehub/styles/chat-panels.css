@@ -695,6 +695,17 @@ a.chat-path:hover .chat-path-name {
   padding: 8px 0 16px;
 }
 
+.ch-view.is-session {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 10px 16px 14px;
+}
+
+.ch-view.is-session .term-wrap {
+  min-height: 0;
+}
+
 body.msg-compact .msg-gutter .av {
   display: none;
 }

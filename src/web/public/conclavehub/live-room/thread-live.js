@@ -122,17 +122,28 @@ export function threadRecap(summary) {
 const LEARN_GRACE_MS = 15 * 60_000;
 
 /**
- * Pure: the skills the thread's agents learned while its work ran (`learned` is the /api/agents/learned
- * feed). A skill counts once per agent; the user's own edits are not learning.
+ * Pure: the deduplicated list of skills the thread's agents learned while its work ran
+ * (`learned` is the /api/agents/learned feed). A skill counts once per agent; the user's own edits are not learning.
  */
-export function learnedInThread(learned, summary) {
+export function learnedSkillsInThread(learned, summary) {
   const agents = new Set(summary.tasks.flatMap((t) => [t.from, t.to]));
   const end = (summary.endedAt ?? Date.now()) + LEARN_GRACE_MS;
   const seen = new Set();
-  for (const e of learned ?? [])
-    if (agents.has(e.agentId) && e.writer !== 'human' && e.at >= summary.startedAt && e.at <= end)
-      seen.add(`${e.agentId}:${e.name}`);
-  return seen.size;
+  const out = [];
+  for (const e of learned ?? []) {
+    if (agents.has(e.agentId) && e.writer !== 'human' && e.at >= summary.startedAt && e.at <= end) {
+      const k = `${e.agentId}:${e.name}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push({ agentId: e.agentId, name: e.name, version: e.version, status: e.status });
+    }
+  }
+  return out;
+}
+
+/** Pure: count of skills learned by the thread's agents while its work ran. */
+export function learnedInThread(learned, summary) {
+  return learnedSkillsInThread(learned, summary).length;
 }
 
 /** "anthropic/claude-sonnet-4" reads as "claude-sonnet-4". */
@@ -203,4 +214,36 @@ export function useThreadLive() {
     };
   }, []);
   return { live: threadSummaries(tasks, waiting), channels: threadSummaries(tasks, waiting, true) };
+}
+
+/**
+ * Pure: the notice a task change deserves, or null. `tasks` is the list after the change. A failed task
+ * says so; the last open task of a thread ending says the thread's work finished.
+ */
+export function taskNotice(task, tasks, name = (id) => id) {
+  if (!task?.origin) return null;
+  if (task.state === 'failed') return { kind: 'failed', title: `${name(task.to)} failed`, body: task.title };
+  if (!['done', 'failed', 'cancelled'].includes(task.state)) return null;
+  const key = threadKey(task.origin);
+  const mine = tasks.filter((t) => t.origin && threadKey(t.origin) === key);
+  if (mine.some((t) => OPEN.has(t.state))) return null;
+  const failed = mine.filter((t) => t.state === 'failed').length;
+  if (mine.every((t) => t.state === 'cancelled'))
+    return {
+      kind: 'done',
+      title: 'Work stopped',
+      body: `${mine.length} task${mine.length === 1 ? '' : 's'} cancelled`,
+    };
+  return {
+    kind: 'done',
+    title: failed ? 'Work finished with failures' : 'Work finished',
+    body: `${mine.filter((t) => t.state === 'done').length}/${mine.length} tasks done${failed ? ` · ${failed} failed` : ''}`,
+  };
+}
+
+/** Pure: the notice for a prompt waiting on the user in a thread's worker session, or null. */
+export function approvalNotice(item, tasks, name = (id) => id) {
+  if (!item || item.kind === 'idle') return null;
+  const task = tasks.find((t) => t.origin && t.workerSessionId === item.sessionId && OPEN.has(t.state));
+  return task ? { kind: 'needs', title: `${name(task.to)} needs you`, body: task.title, task } : null;
 }

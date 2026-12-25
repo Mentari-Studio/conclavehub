@@ -65,17 +65,19 @@ export function registerChatFileRoutes(app: FastifyInstance, chat: ChatService):
     if (!chatGate(req, reply)) return;
     try {
       const ws = await workspace(req.params.id);
-      const out: Record<string, { alive: boolean; working: boolean }> = {};
+      const out: Record<
+        string,
+        { alive: boolean; working: boolean; sessionId?: string; cli?: string; model?: string }
+      > = {};
       for (const a of ws.agents) {
-        const { alive, working } = chat.sessionState(ws.id, a);
-        out[a] = { alive, working };
+        out[a] = chat.sessionState(ws.id, a);
       }
       // An agent working a task (its own worker session) is busy too, not offline.
       for (const w of runningWorkers(ws.caseName)) {
         const cur = out[w.agent];
         if (!cur) continue;
         const s = chat.liveState(w.sessionId);
-        out[w.agent] = { alive: cur.alive || s.alive, working: cur.working || (s.alive && s.working) };
+        out[w.agent] = { ...cur, alive: cur.alive || s.alive, working: cur.working || (s.alive && s.working) };
       }
       return { success: true, data: out };
     } catch (err) {

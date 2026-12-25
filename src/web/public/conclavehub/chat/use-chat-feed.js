@@ -40,6 +40,7 @@ export function useChatFeed({
   setFlash,
   setThreadMsgs,
   thread,
+  setThreadNewAfter,
   sideRef,
   threadMsgs,
   readThreads,
@@ -139,7 +140,7 @@ export function useChatFeed({
     // A cross-channel jump opens its thread with the destination channel.
     setSide((s) => {
       if (s?.kind === 'thread') return s.channel === channel ? s : null;
-      return ['channel-live', 'pins', 'files', 'notes', 'agent', 'info'].includes(s?.kind) ? null : s;
+      return ['channel-live', 'pins', 'files', 'session', 'notes', 'agent', 'info'].includes(s?.kind) ? null : s;
     });
     setUnread((u) => ({ ...u, [channel]: 0 }));
     startReads().then(() => setNewAfter(readMarks(id)[channel] ?? 0));
@@ -187,8 +188,18 @@ export function useChatFeed({
 
   useEffect(() => {
     setThreadMsgs([]);
-    if (!thread) return;
+    if (!thread) {
+      setThreadNewAfter(null);
+      return;
+    }
     let active = true;
+    const initialMark = readMarks(id)['t:' + thread] ?? 0;
+    setThreadNewAfter(initialMark);
+    startReads().then(() => {
+      if (active && chRef.current === channel && sideRef.current?.id === thread) {
+        setThreadNewAfter(readMarks(id)['t:' + thread] ?? 0);
+      }
+    });
     api(`${base}/channels/${enc(channel)}/messages?thread=${enc(thread)}`).then((r) => {
       if (!active || chRef.current !== channel || sideRef.current?.id !== thread) return;
       if (r.ok) setThreadMsgs(r.json.data.messages);
@@ -198,10 +209,16 @@ export function useChatFeed({
       active = false;
     };
   }, [thread, channel]);
-  // An open thread is read up to its newest reply (the Threads view's unread count).
+  // An open thread is read up to its newest reply (the Threads view's unread count), only while visible.
   const threadLast = threadMsgs.length > 1 ? threadMsgs[threadMsgs.length - 1].ts : 0;
   useEffect(() => {
-    if (thread && threadLast) readThreads({ [thread]: threadLast });
+    if (!thread || !threadLast) return;
+    const markIfVisible = () => {
+      if (!document.hidden) readThreads({ [thread]: threadLast });
+    };
+    markIfVisible();
+    document.addEventListener('visibilitychange', markIfVisible);
+    return () => document.removeEventListener('visibilitychange', markIfVisible);
   }, [thread, threadLast]);
   useEffect(() => {
     if (side?.kind !== 'thread' && side?.kind !== 'threads') setThreadWide(false);
@@ -274,18 +291,20 @@ export function useNewMessages({
         } else
           setMsgs((s) => ({
             ...s,
-            messages: s.messages.map((x) =>
-              x.id !== m.thread || threadHas(x, m)
-                ? x
+            messages: s.messages.map((x) => {
+              if (x.id !== m.thread) return x;
+              const nextWorkflow =
+                m.leadWorkflow && !m.deleted ? { messageId: m.id, workflow: m.leadWorkflow } : x.threadWorkflow;
+              const nextReplies = threadHas(x, m)
+                ? x.replies
                 : {
-                    ...x,
-                    replies: {
-                      count: (x.replies?.count ?? 0) + 1,
-                      lastTs: m.ts,
-                      authors: [...(x.replies?.authors ?? []).filter((a) => a.id !== m.author.id), m.author].slice(-3),
-                    },
-                  }
-            ),
+                    count: (x.replies?.count ?? 0) + 1,
+                    lastTs: m.ts,
+                    authors: [...(x.replies?.authors ?? []).filter((a) => a.id !== m.author.id), m.author].slice(-3),
+                  };
+              if (nextWorkflow === x.threadWorkflow && nextReplies === x.replies) return x;
+              return { ...x, replies: nextReplies, ...(nextWorkflow ? { threadWorkflow: nextWorkflow } : {}) };
+            }),
           }));
       }),
     [id]

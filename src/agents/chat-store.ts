@@ -542,15 +542,19 @@ export async function threadsForUser(
   limit = 50
 ): Promise<FollowedThread[]> {
   const followed = Object.keys(follows).filter((t) => follows[t] && MESSAGE_ID_PATTERN.test(t));
+  const opened = Object.keys(marks).filter((t) => MESSAGE_ID_PATTERN.test(t));
+  const extra = [...new Set([...followed, ...opened])];
   const rows = db()
     .prepare(
       `SELECT thread, channel, MAX(ts) AS last FROM messages WHERE ws = ? AND thread IS NOT NULL
          AND (thread IN (SELECT COALESCE(thread, id) FROM messages WHERE ws = ?
            AND json_extract(doc, '$.author.kind') = 'human' AND json_extract(doc, '$.author.id') = ?)
-           OR thread IN (SELECT value FROM json_each(?)))
+           OR thread IN (SELECT value FROM json_each(?))
+           OR channel LIKE 'dm-%'
+           OR channel = 'agent-chat')
        GROUP BY thread, channel ORDER BY last DESC LIMIT ?`
     )
-    .all(wsId, wsId, user, JSON.stringify(followed), Math.min(Math.max(limit, 1), 200) + 20) as Array<{
+    .all(wsId, wsId, user, JSON.stringify(extra), Math.min(Math.max(limit, 1), 200) + 20) as Array<{
     thread: string;
     channel: string;
   }>;
