@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { dataPath } from '../config/instance.js';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { scriptsRunBy } from './script-scan.js';
+import { gitSpawnAllowed } from '../utils/git-availability.js';
 import { dropWrittenText, extractLeadingCommandName, loadSecurityPolicy } from '../security/policy.js';
 
 /**
@@ -820,7 +821,7 @@ export function generateDestructiveCommandGuardScript(): string {
     `const scriptsRunBy = ${scriptsRunBy.toString()};`,
     'let scripts = [];',
     'try {',
-    '  scripts = scriptsRunBy(executed, String((input && input.cwd) || process.cwd()), { fs, path, execFileSync, env: process.env });',
+    `  scripts = scriptsRunBy(executed, String((input && input.cwd) || process.cwd()), { fs, path, execFileSync, env: process.env, gitAllowed: ${gitSpawnAllowed()} });`,
     '} catch {}',
     'for (const { file, text } of scripts) {',
     '  for (const [re, label] of patterns) {',

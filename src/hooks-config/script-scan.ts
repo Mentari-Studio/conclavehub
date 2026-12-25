@@ -11,6 +11,8 @@ interface ScanDeps {
   path: typeof path;
   execFileSync: typeof execFileSync;
   env: Record<string, string | undefined>;
+  /** `gitSpawnAllowed()` from when the hook script was written: false on a Mac where `git` would open an install window. */
+  gitAllowed: boolean;
 }
 
 /**
@@ -22,12 +24,13 @@ interface ScanDeps {
  * wildcards are not read; add them when agents are seen getting past the guard that way.
  */
 export function scriptsRunBy(command: string, cwd: string, deps: ScanDeps): { file: string; text: string }[] {
-  const { fs, path, execFileSync, env } = deps;
+  const { fs, path, execFileSync, env, gitAllowed } = deps;
   const found = new Map<string, string>();
   const MAX_BYTES = 1024 * 1024;
   const MAX_FILES = 20;
 
   const committed = (file: string): boolean => {
+    if (!gitAllowed) return false;
     const git = (...args: string[]) =>
       execFileSync('git', ['-c', 'core.fsmonitor=false', '-C', path.dirname(file), ...args, '--', file], {
         stdio: 'ignore',

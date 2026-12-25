@@ -134,6 +134,7 @@ const GATED: Record<string, number> = {
   'git-fetch.ts': 2,
   'git-workspace-status.ts': 1,
   'git-worktrees.ts': 1,
+  'hooks-config/script-scan.ts': 1,
   'readmymind-collectors.ts': 1,
   'web/repo-status.ts': 1,
   'web/routes/cases/case-crud-routes.ts': 5,
