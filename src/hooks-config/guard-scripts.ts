@@ -4,6 +4,7 @@
 import { join } from 'node:path';
 import { dataPath } from '../config/instance.js';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { scriptsRunBy } from './script-scan.js';
 import { dropWrittenText, extractLeadingCommandName, loadSecurityPolicy } from '../security/policy.js';
 
 /**
@@ -813,6 +814,18 @@ export function generateDestructiveCommandGuardScript(): string {
     '];',
     'for (const [re, label] of patterns) {',
     '  if (re.test(executed)) deny("Blocked by ConclaveHub safety net (" + label + "): " + cmd.slice(0, 120));',
+    '}',
+    '// 4. The same check on the shell scripts this command runs',
+    'const __name = (f) => f;', // esbuild may wrap nested functions of the embedded source in this
+    `const scriptsRunBy = ${scriptsRunBy.toString()};`,
+    'let scripts = [];',
+    'try {',
+    '  scripts = scriptsRunBy(executed, String((input && input.cwd) || process.cwd()), { fs, path, execFileSync, env: process.env });',
+    '} catch {}',
+    'for (const { file, text } of scripts) {',
+    '  for (const [re, label] of patterns) {',
+    '    if (re.test(normalize(text))) deny("Blocked by ConclaveHub safety net (" + label + " in the script " + file + "). Ask the user to check the script and run it.");',
+    '  }',
     '}',
     'const customRules = Array.isArray(policy.customBlocklist) ? policy.customBlocklist : [];',
     'const lowerCmd = cmd.toLowerCase();',

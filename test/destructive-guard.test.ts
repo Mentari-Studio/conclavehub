@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -124,5 +124,78 @@ describe('safe-bin PATH wrapper for all CLI agents', () => {
       else process.env.CONCLAVEHUB_DATA_DIR = prev;
       fs.rmSync(dataDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('scripts a command runs', () => {
+  const BAD = 'npm unpublish my-package';
+  let dir: string;
+  const guard = (command: string) => {
+    const out = execFileSync(process.execPath, ['-e', generateDestructiveCommandGuardScript()], {
+      input: JSON.stringify({ tool_input: { command }, cwd: dir }),
+      encoding: 'utf8',
+    });
+    return out ? (JSON.parse(out).hookSpecificOutput.permissionDecisionReason as string) : null;
+  };
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: dir, stdio: 'pipe' });
+
+  beforeAll(() => {
+    dir = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'conclavehub-scripts-')));
+    fs.mkdirSync(join(dir, 'sub'));
+    const files = {
+      'bad.sh': `#!/bin/bash\necho hi\n${BAD}\n`,
+      'sub/bad.txt': BAD,
+      'outer.sh': 'bash ./bad.sh\n',
+      'loop.sh': 'bash loop.sh\n',
+      'good.sh': `#!/bin/sh\n# never run: ${BAD}\necho ok\n`,
+      'tool.js': `#!/usr/bin/env node\n// ${BAD}\n`,
+      'notes.md': BAD,
+      'kept.sh': BAD,
+    };
+    for (const [name, text] of Object.entries(files)) fs.writeFileSync(join(dir, name), text);
+    git('init', '-q');
+    git('add', 'kept.sh');
+    git('commit', '-q', '--no-verify', '-m', 'x');
+  });
+  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  it.each([
+    'bash bad.sh',
+    'bash -eu "bad.sh" --now',
+    '/bin/sh ./bad.sh',
+    './bad.sh',
+    'chmod +x bad.sh && ./bad.sh',
+    'FOO=1 sudo ./bad.sh',
+    'timeout 60 ./bad.sh',
+    '. ./bad.sh',
+    'echo hi\nsource bad.sh',
+    'bash < bad.sh',
+    'cat bad.sh | sh',
+    'cd sub && bash bad.txt',
+    'S=sub; bash $S/bad.txt',
+    'bash -c "./bad.sh"',
+    'bash outer.sh',
+  ])('blocks %s', (cmd) => {
+    expect(guard(cmd)).toMatch(/npm unpublish in the script .*bad\.(sh|txt)/);
+  });
+
+  it.each([
+    'bash good.sh',
+    'bash loop.sh',
+    'bash good.sh notes.md',
+    'cat bad.sh',
+    'git add ./bad.sh',
+    'ls . bad.sh',
+    './tool.js',
+    'bash missing.sh',
+    'bash kept.sh',
+  ])('allows %s', (cmd) => {
+    expect(guard(cmd)).toBeNull();
+  });
+
+  it('checks a committed script again once it is changed', () => {
+    fs.appendFileSync(join(dir, 'kept.sh'), '\necho changed\n');
+    expect(guard('bash kept.sh')).toContain('kept.sh');
   });
 });
