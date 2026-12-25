@@ -114,6 +114,7 @@ it('refuses tests that prove nothing, and code among them', async () => {
 it('gives the maker red tests, and takes the step once they are green', async () => {
   const { writer, maker } = await started();
   expect((await live(writer)).state).toBe('done');
+  expect(git(dir, 'branch', '--list', `b-${writer.id}`)).toBe('');
   expect(await fs.readFile(join(maker.worktreePath!, 'test/sum.test.js'), 'utf8')).toBe(TEST);
   expect(workerPrompt(maker, 'Lead')).toContain('already in your worktree, written by a teammate: test/sum.test.js');
   await expect(report(maker)).rejects.toThrow('[CHECKS_FAILED]');

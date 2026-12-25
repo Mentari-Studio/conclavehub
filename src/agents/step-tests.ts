@@ -174,8 +174,13 @@ export async function lockTests(task: Task, skipped: string[] = []): Promise<voi
   await git(dir, 'commit', '--no-verify', '--allow-empty', '-m', task.title);
   const commit = await git(dir, 'rev-parse', 'HEAD');
   const earlier = locksOf(task)[task.testsFor];
-  // Its branch goes away with the worktree; this keeps the commit.
+  // Kept by this ref: the branch was never merged by itself, so nothing else would ever remove it.
   await git(dir, 'update-ref', `refs/conclavehub/tests/${task.id}`, commit);
+  const branch = await git(dir, 'branch', '--show-current');
+  if (branch) {
+    await git(dir, 'checkout', '-q', '--detach');
+    await git(dir, 'branch', '-D', branch);
+  }
   putDoc(
     'step-tests',
     task.origin.thread,
