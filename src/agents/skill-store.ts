@@ -440,7 +440,7 @@ export async function importSkill(
   const { meta, body } = parseSkill(raw, '');
   if (!meta.name) throw new AgentStoreError('SKILL.md needs a valid name', 'invalid');
   const description =
-    sourceUrl && meta.description.length > SKILL_DESCRIPTION_MAX
+    meta.description.length > SKILL_DESCRIPTION_MAX
       ? meta.description.slice(0, SKILL_DESCRIPTION_MAX - 1).trimEnd() + '…'
       : meta.description;
   const entries = Object.entries(files).filter(([k]) => k !== 'SKILL.md');
