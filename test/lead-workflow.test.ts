@@ -134,8 +134,9 @@ describe('Lead Delegation Workflow & Agent edit_message', () => {
         channel: 'general',
         messageId: wfMsg.id,
         text: 'Plan ready for approval:',
+        // Exactly what the lead_propose_plan tool sends: no questions, no answers.
         leadWorkflow: {
-          ...afterAnswer.leadWorkflow!,
+          title: 'Auth Rate Limiting',
           stage: 'plan',
           plan: {
             subtitle: '2 steps',
@@ -149,6 +150,24 @@ describe('Lead Delegation Workflow & Agent edit_message', () => {
     );
     expect(afterPlan.leadWorkflow?.stage).toBe('plan');
     expect(afterPlan.editedAt).toBe(clock);
+    expect(afterPlan.leadWorkflow?.answers?.q1.selected).toEqual(['10 per 15m']);
+
+    // 4b. User changes an answer after seeing the plan: the Lead reads the new one, then plans again
+    prompts.length = 0;
+    await chat.respondLeadWorkflow(ws, user, { channel: 'general', messageId: wfMsg.id, action: 'revise' });
+    await chat.respondLeadWorkflow(ws, user, {
+      channel: 'general',
+      messageId: wfMsg.id,
+      action: 'answer',
+      answers: { q1: { selected: ['5 per 15m'], other: 'Also lock the account' } },
+    });
+    await settle();
+    expect(prompts.map((p) => p.prompt).join()).toContain('5 per 15m, Also lock the account');
+    await chat.editAgentMessage(
+      ws,
+      { id: 'lead', name: 'Architect' },
+      { channel: 'general', messageId: wfMsg.id, leadWorkflow: { ...afterPlan.leadWorkflow!, questions: undefined } }
+    );
 
     // 5. User approves Plan -> locks into Goal checklist & wakes Lead
     prompts.length = 0;

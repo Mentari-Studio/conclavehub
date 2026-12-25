@@ -87,7 +87,6 @@ const WorkflowRespondSchema = z
     action: z.enum(['answer', 'skip', 'approve', 'revise', 'toggle_auto_approve']),
     answers: z.record(z.string().max(40), LeadWorkflowAnswerSchema).optional(),
     autoApprove: z.boolean().optional(),
-    note: z.string().max(500).optional(),
   })
   .strict();
 
@@ -347,7 +346,6 @@ export function registerAgentSelfRoutes(
           action: body.action,
           answers: body.answers,
           autoApprove: body.autoApprove,
-          note: body.note,
         });
         return { success: true, data: updated };
       } catch (err) {

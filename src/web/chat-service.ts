@@ -1882,6 +1882,10 @@ export function createChatService(deps: ChatDeps) {
               ...(requireCitations !== undefined ? { requireCitations } : {}),
               ...(researchNotes?.length ? { researchNotes } : {}),
               ...(nextTasks ? { tasks: nextTasks } : {}),
+              // The plan replaces the question card; what the user answered stays the scope of the work.
+              ...(!effectiveWorkflowInput.questions && prevWf?.questions
+                ? { questions: prevWf.questions, ...(prevWf.answers ? { answers: prevWf.answers } : {}) }
+                : {}),
               ...(autoApprove !== undefined ? { autoApprove } : {}),
               ...(preservedPlanning ? { planning: preservedPlanning } : {}),
               editedAt: ts,
@@ -2175,7 +2179,6 @@ export function createChatService(deps: ChatDeps) {
         action: 'answer' | 'skip' | 'approve' | 'revise' | 'toggle_auto_approve';
         answers?: LeadWorkflow['answers'];
         autoApprove?: boolean;
-        note?: string;
       }
     ): Promise<ChatMessage> {
       const ts = now();
