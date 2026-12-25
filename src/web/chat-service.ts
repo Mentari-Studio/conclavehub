@@ -650,9 +650,10 @@ export function createChatService(deps: ChatDeps) {
         const agent = await getAgent(last.agentId).catch(() => undefined);
         if (!agent) continue;
         last.fallbacks += 1;
+        // Never quote the limit text here: it would show on the new screen and read as a limit of the new CLI.
         const resumePrompt =
           `[ConclaveHub · Automatic Quota Failover] Your previous CLI (${source || 'primary'}) ${problem} ` +
-          `(${hit.reason}). You have been switched to the next fallback harness automatically. ` +
+          `and you have been switched to the next fallback harness automatically. ` +
           `Inspect existing files, worktrees, and open tasks in this workspace first so you continue seamlessly ` +
           `without duplicating completed work, then reply in the original thread.\n\n${last.prompt}`;
         try {
