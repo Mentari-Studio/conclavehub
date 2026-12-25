@@ -36,6 +36,46 @@ const DRILLS: Record<string, string> = {
   totals: 'many random amounts in random order (a property-based test): money, stock and other totals always add up',
 };
 
+/**
+ * The resend drill's hard part, given ready-made and taken only unchanged: a test with the right name once pressed an
+ * old button twice and lost no answer at all, while the new payment still counted double.
+ */
+export const LOSE_ANSWER = {
+  py: `def lose_answer(page, address, press):
+    lost = []
+
+    def cut(route):
+        if lost or route.request.method == "GET":
+            return route.continue_()
+        lost.append(route.fetch().status)
+        route.abort()
+
+    page.route(address, cut)
+    press()
+    page.wait_for_timeout(1000)
+    assert lost and lost[0] < 400, f"nothing was saved at {address}: {lost}"
+    try:
+        press()
+    except Exception:
+        pass  # the page took the button away
+    page.wait_for_timeout(1000)`,
+  js: `async function loseAnswer(page, address, press) {
+  const lost = [];
+  await page.route(address, async (route) => {
+    if (lost.length || route.request().method() === 'GET') return route.continue();
+    lost.push((await route.fetch()).status());
+    await route.abort();
+  });
+  await press();
+  await page.waitForTimeout(1000);
+  if (!lost.length || lost[0] >= 400) throw new Error('nothing was saved at ' + address + ': ' + lost);
+  await press().catch(() => {}); // the page may take the button away
+  await page.waitForTimeout(1000);
+}`,
+};
+/** Without what a formatter, a type checker or Playwright's async Python changes. */
+const bare = (code: string) => code.replace(/\b(async|await)\b|: any\b|(#|\/\/) .*|[\s"'`;,()]/g, '');
+
 interface StepTests {
   commit: string;
   files: string[];
@@ -116,6 +156,10 @@ export function testsBrief(
         Object.entries(DRILLS)
           .map(([id, what]) => `- drill:${id}: ${what}`)
           .join('\n') +
+        '\nFor drill:resend on a page, copy one of these two functions unchanged (Playwright) and call it: `address` is ' +
+        'the address the new button sends to, written out in the call (such as "**/api/orders/*/refunds"), and `press` ' +
+        'only presses the button; type before you call it. Then check that it counted once.\n' +
+        `\n${LOSE_ANSWER.py}\n\n${LOSE_ANSWER.js}\n` +
         '\nOne that cannot happen in this product goes in `skipped_drills` of report_result as "id: why".\n'
       : '') +
     '\nConclaveHub runs your tests when you call report_result and refuses them when they pass already.'
@@ -138,6 +182,32 @@ const BROKEN =
 /** A test that is not run proves nothing, whatever its reason. */
 const SKIPS =
   /pytest\.(mark\.)?(skip|xfail)|importorskip|unittest\.(skip|expectedFailure)|\.skipTest\(|\b(it|test|describe|suite|t)\.(skip|todo|fixme)|\bskip:\s*(true|['"`])|\bt\.Skip|@(Disabled|Ignore)\b|#\[ignore/;
+
+/** Why the resend drill of a product with a page proves nothing; empty when it does. `base` = the code before the plan. */
+async function weakResend(dir: string, base: string): Promise<string> {
+  const files = (await git(dir, 'grep', '--untracked', '-lE', 'lose_?[aA]nswer').catch(() => '')).split('\n');
+  const texts = await Promise.all(
+    files.filter((f) => TEST_CODE.test(f)).map((f) => readFile(join(dir, f), 'utf8').catch(() => ''))
+  );
+  const all = bare(texts.join('\n'));
+  if (!Object.values(LOSE_ANSWER).some((code) => all.includes(bare(code))))
+    return 'drill:resend does not lose an answer. Copy lose_answer (Python) or loseAnswer (JavaScript) from your task unchanged and call it.';
+  const calls = texts.flatMap((x) => [
+    ...x.matchAll(/(?<!def |function )lose_?[aA]nswer\(\s*[\w.]+\s*,\s*([^,\n]+),/g),
+  ]);
+  const addresses = calls.map((c) => c[1]).filter((a) => a.includes('/'));
+  if (!addresses.length) return 'drill:resend: write the address out in the call of lose_answer.';
+  for (const address of addresses)
+    for (const [word] of address.replace(/\$?\{[^}]*\}/g, '').matchAll(/[a-z][\w-]{2,}/gi)) {
+      const known = await git(dir, 'grep', '-lwF', '-e', word, base).catch(() => '');
+      const inCode = known.split('\n').some((f) => f && !TEST_CODE.test(f) && !/\.(md|txt)$/i.test(f));
+      if (!inCode) return '';
+    }
+  return (
+    `drill:resend tests ${addresses.join(', ')}, which was there before this work. Lose the answer of what is new. ` +
+    'When this work adds no address that saves something, say so in skipped_drills as "resend: why".'
+  );
+}
 
 const refuse = (why: string): never => {
   throw new AgentStoreError(`[TESTS_REFUSED] ${why} Then call report_result again.`, 'conflict');
@@ -167,14 +237,19 @@ export async function lockTests(task: Task, skipped: string[] = []): Promise<voi
     const lines = await git(dir, 'grep', '--untracked', '-hiE', 'drill[:_][a-z]+').catch(() => '');
     const inName = (id: string) =>
       new RegExp(`\\w*drill_${id}\\w*\\s*\\(|(['"\`])(?:(?!\\1).)*drill:${id}\\b`, 'i').test(lines);
-    const open = Object.keys(DRILLS).filter(
-      (id) => !inName(id) && !skipped.some((s) => new RegExp(`^(drill:)?${id}\\s*:.{10,}`).test(s))
-    );
+    const excused = (id: string) => skipped.some((s) => new RegExp(`^(drill:)?${id}\\s*:.{10,}`).test(s));
+    const open = Object.keys(DRILLS).filter((id) => !inName(id) && !excused(id));
     if (open.length)
       refuse(
         `No test and no reason for: ${open.map((id) => `drill:${id} (${DRILLS[id]})`).join('; ')}. ` +
           'Write the test with that mark in its name, or give the reason in skipped_drills.'
       );
+    // A test for a phone's width means there is a page.
+    if (inName('phone') && !excused('resend')) {
+      const first = Object.values(locksOf(task)).sort((a, b) => a.at - b.at)[0];
+      const weak = await weakResend(dir, first?.commit ?? 'HEAD');
+      if (weak) refuse(weak);
+    }
   }
 
   // shortcut: a suite that was red before counts as red here; compare with the main checkout if that ever happens.

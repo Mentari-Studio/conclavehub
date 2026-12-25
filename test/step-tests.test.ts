@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { agentsRoot, createAgent } from '../src/agents/agent-store.js';
 import { putDoc, resetConclaveHubDbForTests } from '../src/agents/conclavehub-db.js';
 import { delegate, rejectTask, reportResult, type DelegationDeps, workerPrompt } from '../src/agents/delegation.js';
-import { testsOf } from '../src/agents/step-tests.js';
+import { LOSE_ANSWER, testsOf } from '../src/agents/step-tests.js';
 import { getTask, type Task } from '../src/agents/task-store.js';
 import { updateWorktree } from '../src/agents/verify-gate.js';
 import { createWorkspace } from '../src/agents/workspace-store.js';
@@ -185,5 +185,27 @@ it('asks for every drill: a test with its mark, or the reason why not', async ()
   );
   const why = ['many', 'kill', 'resend', 'typing', 'together', 'phone'].map((d) => `${d}: it is one pure function`);
   await report(writer, { skipped_drills: why });
+  expect((await live(writer)).state).toBe('done');
+});
+
+it('takes the resend drill of a page only when it loses the answer of something new', async () => {
+  await put(dir, { 'server.js': "route('/api/debts/:id/paid');\n" });
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'app');
+  const { writer } = await plan(true);
+  const skipped_drills = ['many', 'kill', 'typing', 'together', 'totals'].map((d) => `${d}: not in this small test`);
+  const write = (extra: string) =>
+    put(writer.worktreePath!, {
+      'test/sum.test.js': `${TEST.replace('adds', 'drill:phone')}${TEST.split('\n')[1].replace('adds', 'drill:resend')}\n${extra}`,
+    });
+  const call = (address: string) => `const x = (page) => loseAnswer(page, ${address}, () => page.click('b'));\n`;
+  await write('');
+  await expect(report(writer, { skipped_drills })).rejects.toThrow('does not lose an answer');
+  await write(LOSE_ANSWER.js.replace('await route.abort()', 'await route.continue()') + call("'**/payments'"));
+  await expect(report(writer, { skipped_drills })).rejects.toThrow('does not lose an answer');
+  await write(`${LOSE_ANSWER.js}\n${call("'**/api/debts/*/paid'")}`);
+  await expect(report(writer, { skipped_drills })).rejects.toThrow('was there before this work');
+  await write(`${LOSE_ANSWER.js.replaceAll("'", '"')}\n${call('`**/api/debts/${1}/payments`')}`);
+  await report(writer, { skipped_drills });
   expect((await live(writer)).state).toBe('done');
 });
