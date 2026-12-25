@@ -413,6 +413,13 @@ export const CONCLAVEHUB_PUBLIC_ROUTES: ReadonlySet<string> = new Set([
   'GET /invite/:token',
   'GET /api/invites/:token',
   'POST /api/invites/:token/accept',
+  // Pro: "Forgot password?". The emailed token in the path is the credential (no API route here in Community Edition).
+  'GET /reset/:token',
+  'GET /forgot',
+  'GET /api/password/forgot',
+  'POST /api/password/forgot',
+  'GET /api/password/reset/:token',
+  'POST /api/password/reset/:token',
 ]);
 
 export function isConclaveHubPublic(req: FastifyRequest): boolean {

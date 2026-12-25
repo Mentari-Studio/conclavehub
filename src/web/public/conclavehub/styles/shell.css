@@ -351,6 +351,11 @@ dialog.phone-menu::backdrop {
   width: 100%;
   justify-content: center;
 }
+.auth-forgot {
+  align-self: center;
+  padding: 6px 8px;
+  font-size: 14px;
+}
 .auth-foot {
   margin: 4px 0 0;
   padding-top: 12px;

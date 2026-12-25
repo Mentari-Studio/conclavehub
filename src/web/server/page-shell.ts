@@ -48,6 +48,8 @@ export async function registerShellPages(server: Host): Promise<void> {
     '/setup/admin',
     '/setup/profile',
     '/invite/:token',
+    '/forgot',
+    '/reset/:token',
     '/home',
     '/assistant',
     '/support',

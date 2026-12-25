@@ -7,6 +7,7 @@ import { NOTIFY0, refreshNotifyPrefs } from '../notify.js';
 import { SettingList, SettingRow, SettingSection, State, Toggle } from '../settings-ui.js';
 import { useApi } from '../pages/shared.js';
 import { MailMe } from './email.js';
+import { RecoveryAddress } from '../password-reset.js';
 
 export function NotifySettings() {
   const [p] = useApi('api/me/prefs');
@@ -114,6 +115,7 @@ export function NotifySettings() {
       <p class="meta">These follow you on every device. Do not disturb, in your status menu, silences everything.</p>
     <//>
     <${MailMe} />
+    <${RecoveryAddress} />
     ${own.length > 0 &&
     html`<${SettingSection} title="Channels with their own setting">
       <${SettingList}>

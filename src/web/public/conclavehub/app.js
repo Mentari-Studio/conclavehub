@@ -12,6 +12,7 @@ import { html, render, useEffect, useState } from './vendor/htm-preact-standalon
 import { api, basic, errorText } from './api.js';
 import { avatarUrl } from './avatar.js';
 import { TaskBoardPage } from './pages/task-board.js';
+import { ForgotPassword, ResetPassword } from './password-reset.js';
 import { ProfileStep } from './wizard/profile-step.js';
 import { Wizard } from './wizard/wizard.js';
 import { BASE, currentPath, link, navigate, onNavigate } from './router.js';
@@ -246,12 +247,15 @@ function Login({ onDone }) {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [sso, setSso] = useState(null);
-  const created = new URLSearchParams(location.search).get('created') === '1';
+  const [canReset, setCanReset] = useState(false);
+  const query = new URLSearchParams(location.search);
+  const created = query.get('created') === '1';
 
   useEffect(() => {
     api('api/auth/sso/status').then((r) => {
       if (r.ok && r.json?.data) setSso(r.json.data);
     });
+    api('api/password/forgot').then((r) => setCanReset(!!(r.ok && r.json?.data?.available)));
   }, []);
 
   async function submit(e) {
@@ -272,6 +276,7 @@ function Login({ onDone }) {
         <p class="lead">Your distributed multi-agent workspace.</p>
       </div>
       ${created && html`<p class="ok" role="status">Admin account created. Sign in with your new credentials.</p>`}
+      ${query.get('reset') === '1' && html`<p class="ok" role="status">Password changed. Sign in with the new one.</p>`}
       ${err && html`<p class="error" role="alert">${err}</p>`}
       <label class="field"
         >Username
@@ -294,6 +299,8 @@ function Login({ onDone }) {
       <button class="btn primary auth-submit" disabled=${busy}>${busy ? 'Signing in…' : 'Sign in'}</button>
       ${sso?.enabled &&
       html`<a class="btn auth-submit" href="api/auth/sso/login">Sign in with ${sso.providerName || 'SSO'}</a>`}
+      ${canReset &&
+      html`<a class="auth-forgot" href=${BASE + 'forgot'} onClick=${link('/forgot')}>Forgot password?</a>`}
       <p class="auth-foot">Self-hosted · Private instance</p>
     </form>
   </div>`;
@@ -306,6 +313,8 @@ export function routeFor(path, { needsAdmin, me, setupDone, profile }) {
   if (needsAdmin) return path === '/setup/admin' ? null : '/setup/admin';
   // An invite link opens without an account; signed in, it is spent on someone else, so go home.
   if (path.startsWith('/invite/')) return me ? '/home' : null;
+  // A reset link works signed in too: it signs every device out.
+  if (path.startsWith('/reset/') || (path === '/forgot' && !me)) return null;
   if (!me) return path === '/login' ? null : '/login';
   const admin = me.role === 'admin';
   if (admin && !setupDone) return path === '/setup' ? null : '/setup';
@@ -394,6 +403,8 @@ function App() {
   };
   if (path === '/setup/admin') return html`<${SetupAdmin} onDone=${signedIn} />`;
   if (path === '/login') return html`<${Login} onDone=${signedIn} />`;
+  if (path === '/forgot') return html`<${ForgotPassword} />`;
+  if (path.startsWith('/reset/')) return html`<${ResetPassword} token=${decodeURIComponent(path.slice(7))} />`;
   if (path.startsWith('/invite/'))
     return html`<${AcceptInvite} token=${decodeURIComponent(path.slice(8))} onDone=${signedIn} />`;
 
