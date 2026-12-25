@@ -42,10 +42,9 @@ const postcss = require('postcss');
  */
 const ALLOW = new Map([
   // ['exampleMethod', 'called from the browser console when debugging X'],
-  ...['.pg-sec-head', '.pg-collab-bar', '.pg-collab-peers', '.pg-preview', '.pg-preview-code'].map((name) => [
-    name,
-    'used by the Pro edition, which adds its own panels to these pages',
-  ]),
+  ...['.pg-sec-head', '.pg-collab-bar', '.pg-collab-peers', '.pg-preview', '.pg-preview-code', '.edition-tag'].map(
+    (name) => [name, 'used by the Pro edition, which adds its own panels to these pages']
+  ),
   ['.pg-form-grid-3', 'part of the documented page grid (docs/LAYOUT_RULES.md), next to .pg-form-grid'],
 ]);
 
