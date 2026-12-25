@@ -9,8 +9,10 @@
  * @module launch-plan
  */
 
-import { existingMcpConfigPath, existingOpencodeMcpConfigPath } from './agents/snapshot.js';
+import { existsSync } from 'node:fs';
+import { existingAgentHome, existingMcpConfigPath, existingOpencodeMcpConfigPath } from './agents/snapshot.js';
 import { dataPath } from './config/instance.js';
+import { customModelConfigDir } from './custom-model-injection-apply.js';
 import { getCli } from './config/cli-registry/registry.js';
 import { renderLaunchCommandsAsBash, type LaunchCommand, type RenderedLaunch } from './config/cli-registry/argv.js';
 import { buildLaunchCommandFromRegistry, type SpawnBridgeOptions } from './session-cli-registry-bridge.js';
@@ -126,6 +128,18 @@ export function buildSessionEnvPlan(
     if (rawValue !== undefined && bashValue !== undefined) {
       env[item.name] = rawValue;
       cliEnv.push(`export ${item.name}=${bashValue}`);
+    }
+  }
+
+  const homeSpec = entry?.capabilities.agentHome;
+  const home = homeSpec && existingAgentHome(sessionId);
+  if (home) {
+    const own = { ...homeSpec.env };
+    // A custom model already gives the session a folder of its own through the same variable.
+    if (homeSpec.envVar && !existsSync(customModelConfigDir(sessionId))) own[homeSpec.envVar] = home;
+    for (const [name, value] of Object.entries(own)) {
+      env[name] = value;
+      cliEnv.push(`export ${name}=${shellescape(value)}`);
     }
   }
 

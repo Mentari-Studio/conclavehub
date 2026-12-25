@@ -535,6 +535,62 @@ function ImportSkillLink({ agents, action, onDone, onClose }) {
   </form>`;
 }
 
+/** Skills in the user's own CLIs. Agents do not see them until one is picked here. */
+function ImportOwnSkill({ agents, action, onDone }) {
+  const [own] = useApi('api/agents/own-skills');
+  const [name, setName] = useState('');
+  const [destination, setDestination] = useState(agents[0]?.id ?? '');
+  const agent = agents.find((a) => a.id === destination) ?? agents[0];
+  if (!own?.length) return null;
+  return html`<form
+    class="pg-box"
+    aria-label="Use one of your own skills"
+    onSubmit=${(event) => {
+      event.preventDefault();
+      if (!agent || !name) return;
+      void action.run('Importing skill…', async () => {
+        const r = await actionRequest(`api/agents/${enc(agent.id)}/skills/import-own`, {
+          method: 'POST',
+          body: { name, shared: destination === '' },
+        });
+        await onDone();
+        const { leftOut } = r.json.data;
+        return `${name} is waiting for your OK.${leftOut ? ` ${leftOut} of its files were left out: agents take notes and scripts only.` : ''}`;
+      });
+    }}
+  >
+    <h2>Use one of your own skills</h2>
+    <p class="meta">
+      Agents do not see what you installed in Claude Code, Codex, OpenCode or Antigravity. Pick a skill to give them a
+      copy.
+    </p>
+    <div class="pg-form-grid">
+      <div class="field">
+        <label for="io-name">Skill</label>
+        <select id="io-name" required value=${name} onChange=${(e) => setName(e.currentTarget.value)}>
+          <option value="">Choose a skill</option>
+          ${own.map((s) => html`<option key=${s.name} value=${s.name}>${s.name}</option>`)}
+        </select>
+      </div>
+      <div class="field">
+        <label for="io-to">Save to</label>
+        <${PickButton}
+          id="io-to"
+          title="Who gets this skill?"
+          items=${agentItems(agents)}
+          value=${destination}
+          all=${SHARED_LIBRARY}
+          onPick=${setDestination}
+        />
+      </div>
+    </div>
+    ${name && html`<p class="meta">${own.find((s) => s.name === name)?.description}</p>`}
+    <div class="pg-actions">
+      <button class="btn primary small" disabled=${!agent || !name || !!action.busy}>Import draft</button>
+    </div>
+  </form>`;
+}
+
 const SKILLS_SHOWN = 8;
 
 export function SkillsPage({ waitingCount }) {
@@ -545,6 +601,13 @@ export function SkillsPage({ waitingCount }) {
   const [filter, setFilter] = useState('All');
   const [teach, setTeach] = useState(false);
   const [importing, setImporting] = useState(false);
+  const imported = async () => {
+    setImporting(false);
+    setViewTab('Library');
+    setQ('');
+    setFilter('Waiting for OK');
+    await reload();
+  };
   const [viewing, setViewing] = useState(null);
   const [uses, setUses] = useState({});
   useEffect(() => {
@@ -595,18 +658,8 @@ export function SkillsPage({ waitingCount }) {
     <${ActionStatus} action=${action} />
     <${LoadStatus} error=${directory?.error} /> <${LoadStatus} error=${error} />
     ${importing &&
-    html`<${ImportSkillLink}
-      agents=${agents}
-      action=${action}
-      onClose=${() => setImporting(false)}
-      onDone=${async () => {
-        setImporting(false);
-        setViewTab('Library');
-        setQ('');
-        setFilter('Waiting for OK');
-        await reload();
-      }}
-    />`}
+    html`<${ImportOwnSkill} agents=${agents} action=${action} onDone=${imported} />
+      <${ImportSkillLink} agents=${agents} action=${action} onClose=${() => setImporting(false)} onDone=${imported} />`}
     ${teach && html`<${TeachSkill} agents=${agents} onDone=${reload} onClose=${() => setTeach(false)} />`}
     <${Tabs} tabs=${['Library', 'Hub & Workshop']} tab=${viewTab} setTab=${setViewTab} label="Skills sections" />
     ${viewTab === 'Hub & Workshop'

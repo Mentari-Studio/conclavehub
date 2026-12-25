@@ -50,7 +50,7 @@ const shellToken = z
   .max(256)
   .regex(/^[A-Za-z0-9._:@=+/,-]+$/, 'must be a plain word with no shell metacharacters');
 
-const flagToken = z.string().regex(/^--?[A-Za-z0-9][A-Za-z0-9-]*$/, 'must look like -x or --long-flag');
+const flagToken = z.string().regex(/^--?[A-Za-z0-9][A-Za-z0-9_-]*$/, 'must look like -x or --long-flag');
 
 const quoteStyle = z.enum(['auto', 'bare', 'double', 'single']);
 
@@ -89,6 +89,7 @@ const paramSpecSchema = z.union([
         'agentMcpTomlEnvVars',
         'agentStopHookToml',
         'agentMcpOpencodeConfigFile',
+        'agentHomeDir',
         'conclavehubPrefixedSessionId',
         'launcherDefaultTarget',
         'worktreeCommonGitDir',
@@ -243,6 +244,7 @@ const envExportSchema = z
             'agentMcpTomlEnvVars',
             'agentStopHookToml',
             'agentMcpOpencodeConfigFile',
+            'agentHomeDir',
             'conclavehubPrefixedSessionId',
             'launcherDefaultTarget',
             'worktreeCommonGitDir',
@@ -394,6 +396,37 @@ const capabilitiesSchema = z
       .strict()
       .optional(),
     agentStopHook: z.enum(['launch', 'agy-hooks-json', 'opencode-plugin', 'cursor-hooks-json']).optional(),
+    agentHome: z
+      .object({
+        real: mcpRelativePath,
+        envVar: envName.optional(),
+        own: z.array(mcpRelativePath).max(60),
+        dirs: z.array(mcpRelativePath).max(10).optional(),
+        env: z.record(envName, z.string().max(200)).optional(),
+        files: z
+          .array(
+            z
+              .object({
+                path: mcpRelativePath,
+                alt: z.array(mcpRelativePath).max(4).optional(),
+                format: z.enum(['toml', 'json']),
+                keep: z.array(z.string().min(1).max(80)).max(40),
+                set: z.record(z.string(), z.unknown()).optional(),
+                servers: z.enum(['codex-toml', 'antigravity-json']).optional(),
+                withConclaveHub: z.boolean().optional(),
+                trust: z
+                  .object({ key: z.string().min(1).max(80), as: z.enum(['list', 'table']) })
+                  .strict()
+                  .optional(),
+                allow: z.string().min(1).max(100).includes('{tool}').optional(),
+              })
+              .strict()
+          )
+          .min(1)
+          .max(4),
+      })
+      .strict()
+      .optional(),
     agentMcpRegister: z
       .object({
         add: z.array(z.string().min(1).max(200)).min(1).max(20),

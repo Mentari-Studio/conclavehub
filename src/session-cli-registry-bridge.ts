@@ -25,7 +25,8 @@ import {
   existingCopilotMcpConfigPath,
   existingSnapshotPath,
   agentMcpServer,
-  userPluginsOff,
+  claudeAgentSettings,
+  existingAgentHome,
   stopHookScriptPath,
 } from './agents/snapshot.js';
 import type { CliEntry } from './config/cli-registry/types.js';
@@ -293,13 +294,13 @@ export function buildLaunchCommandFromRegistry(
   // Key order (ultracode, advisorModel, statusLine, idleCompaction) keeps a launch without an
   // advisor or keep-warm byte-identical to one from before either existed.
   const advisorSettings = buildAdvisorSettings(options.advisorModel);
-  const pluginsOff = existingMcpConfigPath(options.sessionId) ? userPluginsOff() : undefined;
+  const forAgent = !!existingMcpConfigPath(options.sessionId);
   if (
     (effortFlag === '--settings' && effortValue) ||
     advisorSettings.advisorModel ||
     options.statusLineCommand ||
     options.idleCompactionOff ||
-    pluginsOff
+    forAgent
   ) {
     const settingsObj: Record<string, unknown> = {
       ...(effortFlag === '--settings' && effortValue ? JSON.parse(effortValue) : {}),
@@ -309,8 +310,11 @@ export function buildLaunchCommandFromRegistry(
       settingsObj.statusLine = { type: 'command', command: options.statusLineCommand };
     }
     if (options.idleCompactionOff) settingsObj.idleCompaction = false;
-    if (pluginsOff) settingsObj.enabledPlugins = pluginsOff;
-    engineValues.effortSettingsJson = JSON.stringify(settingsObj);
+    // Only Claude's template renders this value, so only Claude gets a settings file.
+    engineValues.effortSettingsJson =
+      forAgent && entry.capabilities.transcript === 'claude-jsonl'
+        ? claudeAgentSettings(options.sessionId, settingsObj)
+        : JSON.stringify(settingsObj);
   }
 
   // The Discord bridge's startup hint: undefined (so the flag is omitted) unless the bridge and its
@@ -319,6 +323,7 @@ export function buildLaunchCommandFromRegistry(
   // ConclaveHub: the frozen agent snapshot, present only for a session started as an agent.
   engineValues.agentSnapshotFile = existingSnapshotPath(options.sessionId);
   engineValues.agentMcpConfigFile = existingMcpConfigPath(options.sessionId);
+  engineValues.agentHomeDir = existingAgentHome(options.sessionId);
   const copilotMcp = existingCopilotMcpConfigPath(options.sessionId);
   engineValues.agentMcpCopilotConfigArg = copilotMcp ? `@${copilotMcp}` : undefined;
   if (engineValues.agentMcpConfigFile) {

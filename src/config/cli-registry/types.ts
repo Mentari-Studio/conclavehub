@@ -45,6 +45,8 @@ export type EngineValue =
   | 'agentStopHookToml'
   /** ConclaveHub: path of the session's opencode-format config file adding the conclavehub MCP server (`OPENCODE_CONFIG`). */
   | 'agentMcpOpencodeConfigFile'
+  /** ConclaveHub: the agent session's own settings folder (`capabilities.agentHome`). */
+  | 'agentHomeDir'
   /** `sessionId` prefixed `conclavehub_<id>` — codex's unique per-pane rollout originator. */
   | 'conclavehubPrefixedSessionId'
   /**
@@ -97,6 +99,36 @@ export type QuoteStyle = 'auto' | 'bare' | 'double' | 'single';
  * `~/.conclavehub/clis.json` can set it, so it must never be able to name `..` or an
  * absolute path.
  */
+/** How to build an agent session's own settings folder out of the CLI's real one. All paths are relative to `real`. */
+export interface AgentHomeSpec {
+  /** The CLI's real folder, relative to HOME. */
+  real: string;
+  /** The variable that moves it: read for a user who moved it, set for the agent. Without one, use the `agentHomeDir` engine value. */
+  envVar?: string;
+  /** What the user added to their CLI (skills, plugins, rules, hooks): left out. Everything else is linked. */
+  own: string[];
+  /** Folders created in the real one when missing, so a first conversation is not lost with the session. */
+  dirs?: string[];
+  /** Extra variables for the agent. */
+  env?: Record<string, string>;
+  /** Settings files written for the agent: `keep` names the user's top-level keys that stay (login, providers, trust). */
+  files: Array<{
+    path: string;
+    alt?: string[];
+    format: 'toml' | 'json';
+    keep: string[];
+    set?: Record<string, unknown>;
+    /** Adds the MCP servers turned on for this agent, in this format. */
+    servers?: McpConfigFormat;
+    /** The `conclavehub` server goes in this file too (a CLI with no per-launch flag for it). */
+    withConclaveHub?: boolean;
+    /** Where this CLI notes that a folder is trusted (`list`: an array of paths, `table`: `<path>.trust_level`). The agent's folder is added. */
+    trust?: { key: string; as: 'list' | 'table' };
+    /** Adds one `permissions.allow` entry per ConclaveHub tool; `{tool}` is its name. */
+    allow?: string;
+  }>;
+}
+
 export type AgentSkillDir = '.claude/skills' | '.agents/skills';
 
 /** One argv element. */
@@ -538,6 +570,8 @@ export interface CliCapabilities {
    * explicit opt-in (POST /api/agents/cli-mcp); `mcpConfig.path` is backed up first.
    */
   agentMcpRegister?: { add: string[]; remove: string[]; allow?: { path: string; entry: string } };
+  /** ConclaveHub: the settings folder an AGENT session gets instead of the user's own (src/agents/agent-home.ts). */
+  agentHome?: AgentHomeSpec;
   /**
    * ConclaveHub: how an AGENT session of this CLI reports the end of a turn to POST /api/hook-event
    * (event `stop`), so `wait until=stop` works without reading the screen.

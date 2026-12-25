@@ -49,9 +49,15 @@ async function mcpServersOf(mode: string): Promise<Record<string, unknown>> {
 export const cliMcpRegistered = async (mode: string): Promise<boolean> =>
   Object.hasOwn(await mcpServersOf(mode), AGENT_MCP_NAME);
 
+/** An agent with its own settings folder gets the tools there; the user's own config is not involved. */
+export const needsRegistration = (mode: string): boolean => {
+  const caps = getCli(mode)?.capabilities;
+  return !!caps?.agentMcpRegister && (!caps.agentHome || process.platform === 'win32');
+};
+
 /** An agent in this CLI could not post or report: its tools need the user's consent, and that was not given. */
 export const cliLacksTools = async (mode: string): Promise<boolean> =>
-  !!getCli(mode)?.capabilities.agentMcpRegister && !(await cliMcpRegistered(mode));
+  needsRegistration(mode) && !(await cliMcpRegistered(mode));
 
 /** Our entry (also under its old name) whose script is gone: the install was moved or renamed. */
 export function brokenRegistration(servers: Record<string, unknown>): string | undefined {

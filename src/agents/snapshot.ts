@@ -17,7 +17,7 @@
 import { createHash } from 'node:crypto';
 import { agentStopHookCommand } from '../hooks-config.js';
 import fs from 'node:fs/promises';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { type AgentProfile, agentsRoot, writeFileAtomic } from './agent-store.js';
@@ -247,18 +247,60 @@ export function existingMcpConfigPath(sessionId: string): string | undefined {
   const p = mcpConfigPath(sessionId);
   return existsSync(p) ? p : undefined;
 }
+/** An agent session's own settings folder (`capabilities.agentHome`, built by agent-home.ts). */
+export function agentHomePath(sessionId: string): string {
+  return snapshotPath(sessionId).replace(/\.md$/, '.home');
+}
+export function existingAgentHome(sessionId: string): string | undefined {
+  if (!sessionId || !SESSION_ID_RE.test(sessionId)) return undefined;
+  const p = agentHomePath(sessionId);
+  return existsSync(p) ? p : undefined;
+}
+
+/** What an agent still needs from `~/.claude/settings.json`: how to sign in, what is allowed, and how long history is kept. */
+const CLAUDE_SETTINGS_KEPT = [
+  'env',
+  'apiKeyHelper',
+  'awsAuthRefresh',
+  'awsCredentialExport',
+  'gcpAuthRefresh',
+  'proxyAuthHelper',
+  'otelHeadersHelper',
+  'forceLoginMethod',
+  'forceLoginOrgUUID',
+  'permissions',
+  'sandbox',
+  'model',
+  'cleanupPeriodDays',
+];
+
 /**
- * The user's own Claude Code plugins, switched off for one agent session (they change how an agent talks and cost
- * thousands of tokens at every start). The user's hooks, permissions and settings stay. Undefined when there are none.
+ * The `--settings` file of one Claude agent session. A file and not an argument, because `env` can hold a key and
+ * arguments are visible to every program on the computer.
  */
-export function userPluginsOff(): Record<string, false> | undefined {
+export function claudeAgentSettings(sessionId: string, settings: Record<string, unknown>): string {
+  let user: Record<string, unknown> = {};
   try {
     const dir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
-    const on = Object.keys(JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf-8')).enabledPlugins ?? {});
-    return on.length ? Object.fromEntries(on.map((name) => [name, false as const])) : undefined;
+    user = JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf-8')) as Record<string, unknown>;
   } catch {
-    return undefined; // no settings file, or not JSON: nothing to switch off
+    // no settings file, or not JSON (Claude itself ignores it then too)
   }
+  const kept = Object.fromEntries(CLAUDE_SETTINGS_KEPT.filter((k) => k in user).map((k) => [k, user[k]]));
+  const p = snapshotPath(sessionId).replace(/\.md$/, '.settings.json');
+  const all = {
+    ...kept,
+    skipDangerousModePermissionPrompt: true,
+    autoMemoryEnabled: false, // the agent has its own; this one is about the user's own chats in the folder
+    // Not covered by --strict-mcp-config: what the user connected on claude.ai, and what Claude Code brings itself.
+    disableClaudeAiConnectors: true,
+    disableBundledSkills: true,
+    enableArtifact: false,
+    enabledPlugins: { 'cc-plugin-easel@builtin': false },
+    ...settings,
+  };
+  writeFileSync(p, JSON.stringify(all, null, 2), { mode: 0o600 });
+  return p;
 }
 /** The `conclavehub mcp` server, launched the way this server was (tsx loader in dev, dist in production). */
 export function agentMcpServer(): { command: string; args: string[] } {
@@ -280,20 +322,21 @@ export async function writeStopHookScript(): Promise<void> {
   await writeFileAtomic(p, body);
 }
 
+/** The MCP servers the user turned on for an agent, with their real settings. Never return this over HTTP. */
+export async function agentServers(names: string[] = []): ReturnType<typeof resolveMcpServersForAgent> {
+  if (!names.length) return {};
+  return resolveMcpServersForAgent(names, { targets: mcpSyncTargets(await probeStockCliAvailability()) }).catch(
+    () => ({})
+  );
+}
+
 export async function writeMcpConfig(
   sessionId: string,
-  mcpServersOrNames?: string[] | Awaited<ReturnType<typeof resolveMcpServersForAgent>>
+  extra: Awaited<ReturnType<typeof agentServers>> = {}
 ): Promise<string> {
   // execArgv carries tsx's loader in dev; argv[1] is the entry (dist/index.js in production).
   // The pane's env already holds CONCLAVEHUB_API_URL / CONCLAVEHUB_SESSION_ID / CONCLAVEHUB_MUX.
   const baseServer = agentMcpServer();
-  const extra = Array.isArray(mcpServersOrNames)
-    ? mcpServersOrNames.length > 0
-      ? await resolveMcpServersForAgent(mcpServersOrNames, {
-          targets: mcpSyncTargets(await probeStockCliAvailability()),
-        }).catch(() => ({}) as Awaited<ReturnType<typeof resolveMcpServersForAgent>>)
-      : {}
-    : (mcpServersOrNames ?? {});
   const mcpServers: Record<string, Record<string, unknown>> = {};
   const opencodeMcp: Record<string, Record<string, unknown>> = {};
   const copilotMcp: Record<string, Record<string, unknown>> = {};
@@ -374,8 +417,8 @@ export async function removeSnapshot(sessionId: string): Promise<void> {
   if (!/^[A-Za-z0-9_-]{1,100}$/.test(sessionId)) return;
   const dir = join(agentsRoot(), '_snapshots');
   await Promise.all(
-    [`${sessionId}.md`, `${sessionId}.mcp.json`, `${sessionId}.opencode.json`, `${sessionId}.copilot-mcp.json`].map(
-      (n) => fs.rm(join(dir, n), { force: true })
+    ['md', 'mcp.json', 'opencode.json', 'copilot-mcp.json', 'settings.json', 'home'].map(
+      (ext) => fs.rm(join(dir, `${sessionId}.${ext}`), { recursive: true, force: true }) // links in it, not their targets
     )
   );
 }
@@ -389,6 +432,6 @@ export async function pruneSnapshots(maxAgeMs = 30 * 24 * 3600_000): Promise<voi
     if (n === 'conclavehub-stop-hook.sh') continue; // shared by every agent session, rewritten at launch
     const p = join(dir, n);
     const st = await fs.stat(p).catch(() => undefined);
-    if (st && now - st.mtimeMs > maxAgeMs) await fs.rm(p, { force: true });
+    if (st && now - st.mtimeMs > maxAgeMs) await fs.rm(p, { recursive: true, force: true });
   }
 }

@@ -15,7 +15,11 @@ describe('conclavehub MCP registration for user-config-only CLIs', () => {
 
     const file = join(homedir(), getCli('antigravity')!.capabilities.mcpConfig!.path); // the test's temp HOME
     expect(await cliMcpRegistered('antigravity')).toBe(false);
-    expect([await cliLacksTools('antigravity'), await cliLacksTools('claude')]).toEqual([true, false]);
+    // Its agents get the tools in their own settings folder; only Windows still needs the user's config.
+    expect([await cliLacksTools('antigravity'), await cliLacksTools('claude')]).toEqual([
+      process.platform === 'win32',
+      false,
+    ]);
     await fs.mkdir(join(file, '..'), { recursive: true });
     await fs.writeFile(file, JSON.stringify({ mcpServers: { conclavehub: { command: 'x' } } }));
     expect(await cliMcpRegistered('antigravity')).toBe(true);

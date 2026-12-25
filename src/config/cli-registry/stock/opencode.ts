@@ -79,6 +79,31 @@ export const OPENCODE: CliEntry = {
     // colour codes in the stream, so only `ctrl+p` matches.
     composerReadyMark: 'ctrl+p',
     agentStopHook: 'opencode-plugin',
+    // `$XDG_CONFIG_HOME` is every program's settings folder, so the rest of it (git, gh, ...) stays linked.
+    agentHome: {
+      real: '.config',
+      envVar: 'XDG_CONFIG_HOME',
+      own: [
+        'opencode/config.json',
+        'opencode/opencode.jsonc',
+        'opencode/tui.json',
+        'opencode/tui.jsonc',
+        'opencode/AGENTS.md',
+        ...['agent', 'command', 'mode', 'plugin', 'skill', 'tool'].flatMap((d) => [`opencode/${d}`, `opencode/${d}s`]),
+        'opencode/local-plugins',
+      ],
+      // Without the first one OpenCode also lists `~/.claude/skills` and `~/.agents/skills`; without the second it reads `~/.claude/CLAUDE.md`.
+      env: { OPENCODE_DISABLE_EXTERNAL_SKILLS: '1', OPENCODE_DISABLE_CLAUDE_CODE_PROMPT: '1' },
+      files: [
+        {
+          path: 'opencode/opencode.json',
+          alt: ['opencode/opencode.jsonc', 'opencode/config.json'],
+          format: 'json',
+          keep: ['provider', 'model', 'small_model', 'enabled_providers', 'disabled_providers', 'permission', 'share'],
+          set: { autoupdate: false },
+        },
+      ],
+    },
     // ConclaveHub review: one headless call (a local model through a Custom Model Endpoint, budget mode).
     review: { oneShot: ['run', '{prompt}'], modelArgs: ['-m', '{model}'] },
     ...agentDefaults(),

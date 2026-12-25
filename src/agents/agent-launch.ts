@@ -11,7 +11,8 @@ import { getCli } from '../config/cli-registry/index.js';
 import { getErrorMessage } from '../types.js';
 import { isTrustDialogScreen } from '../session-trust-dialog.js';
 import { type AgentProfile, recordAgentSession } from './agent-store.js';
-import { buildSnapshot, firstPromptText, writeMcpConfig, writeSnapshot } from './snapshot.js';
+import { buildAgentHome } from './agent-home.js';
+import { agentServers, buildSnapshot, firstPromptText, writeMcpConfig, writeSnapshot } from './snapshot.js';
 import { skillIndex } from './skill-store.js';
 import { ensureTurnEndHook } from './turn-end-hooks.js';
 
@@ -23,6 +24,8 @@ export interface AgentLaunchContext {
   local?: boolean;
   /** True when this launch runs on a free cloud tier (restricts snapshot + knowledge access). */
   freeTier?: boolean;
+  /** The session's own variables (a CLI folder the user moved). */
+  env?: Record<string, string>;
 }
 
 export async function prepareAgentLaunch(
@@ -48,8 +51,12 @@ export async function prepareAgentLaunch(
       extra: [{ title: 'Your skills (load one with skill_view before using it)', items: skills }],
     })
   );
-  await writeMcpConfig(sessionId, agent.mcpServers);
-  if (launch.local !== false) await ensureTurnEndHook(launch.mode, launch.workingDir); // file-based CLIs only; false = left as found
+  const servers = await agentServers(agent.mcpServers);
+  await writeMcpConfig(sessionId, servers);
+  if (launch.local !== false) {
+    await buildAgentHome(launch.mode, sessionId, launch.workingDir, servers, launch.env);
+    await ensureTurnEndHook(launch.mode, launch.workingDir); // file-based CLIs only; false = left as found
+  }
 }
 
 /** True when the CLI's launch template takes the snapshot file (registry data, no id check). */

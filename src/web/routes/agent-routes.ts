@@ -85,7 +85,7 @@ import type { RespawnPort, SessionPort } from '../ports/index.js';
 import { enabledCliIds, getCli } from '../../config/cli-registry/index.js';
 import { cliTakesSessionModel } from '../../session.js';
 import type { SessionMode } from '../../types/index.js';
-import { cliMcpRegistered, setCliMcp } from '../../agents/cli-mcp.js';
+import { cliMcpRegistered, needsRegistration, setCliMcp } from '../../agents/cli-mcp.js';
 import { isEstopActive, readEstop, setEstop } from '../../agents/estop.js';
 import { cancelHeadlessRuns } from '../../agents/review.js';
 import { agentGraph, agentInsights } from '../../agents/insights.js';
@@ -470,7 +470,7 @@ export function registerAgentRoutes(app: FastifyInstance, ctx: SessionPort & Res
   // MCP registration for CLIs that only read their user-level MCP config (capabilities.agentMcpRegister).
   app.get('/api/agents/cli-mcp', async (req, reply) => {
     if (!agentGate(req, reply)) return;
-    const ids = enabledCliIds().filter((id) => getCli(id)?.capabilities.agentMcpRegister);
+    const ids = enabledCliIds().filter(needsRegistration);
     const data = await Promise.all(
       ids.map(async (cli) => ({ cli, name: getCli(cli)!.label, registered: await cliMcpRegistered(cli) }))
     );

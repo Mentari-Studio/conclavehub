@@ -148,9 +148,9 @@ describe('claude agent launch', () => {
       const agent = String(line('slim-agent'));
       expect(agent).toContain('--strict-mcp-config');
       expect(agent).toContain('--disallowedTools');
-      expect(agent).toContain('"enabledPlugins":{"x@y":false}');
+      expect(agent).toContain('--setting-sources');
       const plain = String(line('slim-plain'));
-      expect(plain).not.toMatch(/strict-mcp-config|disallowedTools|enabledPlugins/);
+      expect(plain).not.toMatch(/strict-mcp-config|disallowedTools|setting-sources/);
     } finally {
       vi.unstubAllEnvs();
       await fs.rm(config, { recursive: true, force: true });

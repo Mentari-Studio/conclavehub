@@ -10,6 +10,8 @@
  * - PUT  /api/agents/:id/skills/:name/file { file, content }  support file (agent: own, not pinned)
  * - GET  /api/agents/:id/skills/:name/export            { files: { "SKILL.md", "references/*" } }
  * - POST /api/agents/:id/skills/import { files, shared? }  always lands as a draft (human)
+ * - GET  /api/agents/own-skills                        skills installed in the user's own CLIs (human)
+ * - POST /api/agents/:id/skills/import-own { name, shared? }  one of them, as a draft (human)
  * - POST /api/agents/:id/learn { text | sessionId | path, hint? }  background; GET for the last result
  * - POST /api/agents/:id/curate                         run the curator now (human, background)
  */
@@ -39,6 +41,7 @@ import {
   searchSkillHub,
   searchSkillHubLive,
 } from '../../agents/skills-sh.js';
+import { listOwnSkills, readOwnSkill } from '../../agents/own-skills.js';
 import { scanSkillFiles } from '../../agents/skill-scanner.js';
 import {
   createTeamSkill,
@@ -207,6 +210,34 @@ export function registerAgentSkillRoutes(app: FastifyInstance): void {
         .parse(req.body);
       const { files, sourceUrl } = await readSkillsShLink(url);
       return { success: true, data: await importSkill(shared ? null : c.agent.id, files, 'human', sourceUrl) };
+    } catch (err) {
+      return agentErrorReply(reply, err);
+    }
+  });
+
+  app.get('/api/agents/own-skills', async (req, reply) => {
+    if (!agentGate(req, reply)) return;
+    try {
+      if (req.headers['x-conclavehub-parent-session'])
+        throw new AgentStoreError("Only the user sees their own CLI's skills", 'forbidden');
+      return { success: true, data: await listOwnSkills() };
+    } catch (err) {
+      return agentErrorReply(reply, err);
+    }
+  });
+
+  app.post<{ Params: { id: string } }>('/api/agents/:id/skills/import-own', async (req, reply) => {
+    if (!agentGate(req, reply)) return;
+    try {
+      const c = await resolveCaller(req, req.params.id);
+      human(c.writer, 'import skills');
+      const { name, shared } = z
+        .object({ name: z.string().max(100), shared: z.boolean().optional() })
+        .strict()
+        .parse(req.body);
+      const { files, leftOut } = await readOwnSkill(name);
+      const skill = await importSkill(shared ? null : c.agent.id, files, 'human');
+      return { success: true, data: { ...skill, leftOut } };
     } catch (err) {
       return agentErrorReply(reply, err);
     }

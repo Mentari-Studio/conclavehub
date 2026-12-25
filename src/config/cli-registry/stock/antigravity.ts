@@ -32,12 +32,15 @@ export const ANTIGRAVITY: CliEntry = {
       dangerouslySkipPermissions: { type: 'bool' },
       model: { type: 'token', pattern: 'model' },
       resumeId: { type: 'token', pattern: 'id-dotted' },
+      agentHome: { type: 'engine', source: 'agentHomeDir' },
     },
     variants: [
       {
         id: 'default',
         args: [
           { lit: 'agy' },
+          // Not in `--help`; measured on 1.6.4: moves `~/.gemini`, the login (system keyring) still works.
+          { flag: '--gemini_dir', valueFrom: 'agentHome', quote: 'single', when: { param: 'agentHome', state: 'set' } },
           { flag: '--dangerously-skip-permissions', when: { param: 'dangerouslySkipPermissions', is: true } },
           { flag: '--model', valueFrom: 'model', when: { param: 'model', state: 'set' } },
           { flag: '--conversation', valueFrom: 'resumeId', when: { param: 'resumeId', state: 'set' } },
@@ -58,6 +61,52 @@ export const ANTIGRAVITY: CliEntry = {
   },
   capabilities: {
     agentStopHook: 'agy-hooks-json',
+    agentHome: {
+      real: '.gemini',
+      own: [
+        'GEMINI.md',
+        'AGENTS.md',
+        'settings.json',
+        'skills',
+        'extensions',
+        'commands',
+        'config/GEMINI.md',
+        'config/AGENTS.md',
+        'config/hooks.json',
+        'config/import_manifest.json',
+        ...['plugins', 'skills', 'rules', 'agents', 'workflows', 'sidecars'].map((d) => `config/${d}`),
+        ...['knowledge', 'mcp', 'plugin_data', 'plugin_cli_shims', 'daemon', 'persistent_terminals', 'presence'].map(
+          (d) => `antigravity-cli/${d}`
+        ),
+        'antigravity-cli/cli-server.json',
+        'antigravity-cli/cli.log',
+      ],
+      dirs: ['antigravity-cli/conversations', 'antigravity-cli/brain'],
+      files: [
+        {
+          path: 'config/mcp_config.json',
+          format: 'json',
+          keep: [],
+          servers: 'antigravity-json',
+          withConclaveHub: true,
+        },
+        {
+          path: 'antigravity-cli/settings.json',
+          format: 'json',
+          keep: [
+            'model',
+            'modelProvider',
+            'permissions',
+            'trustedWorkspaces',
+            'orchestrator',
+            'verbosity',
+            'colorScheme',
+          ],
+          allow: 'mcp(conclavehub/{tool})',
+          trust: { key: 'trustedWorkspaces', as: 'list' },
+        },
+      ],
+    },
     ...agentDefaults(),
     transcript: 'agy-jsonl',
     ...AGENTS_DIR_SKILL,

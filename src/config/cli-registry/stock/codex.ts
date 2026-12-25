@@ -153,6 +153,57 @@ export const CODEX: CliEntry = {
   },
   capabilities: {
     agentStopHook: 'launch',
+    // Measured on 0.179.0 (`codex debug prompt-input`): 41.8K characters at start with a user's own setup, 29.5K without.
+    // `features.apps` is the user's ChatGPT connectors; the skill list also reads `~/.agents/skills`, outside this folder.
+    agentHome: {
+      real: '.codex',
+      envVar: 'CODEX_HOME',
+      own: [
+        'AGENTS.md',
+        'AGENTS.override.md',
+        'hooks.json',
+        '.hook-trust',
+        'plugins',
+        'skills',
+        'prompts',
+        'agents',
+        'memories',
+        'memories_1.sqlite',
+        'vendor_imports',
+        '.tmp',
+        'tmp',
+        'app-server-control',
+        'app-server-daemon',
+      ],
+      dirs: ['sessions'],
+      files: [
+        {
+          path: 'config.toml',
+          format: 'toml',
+          keep: [
+            'model',
+            'model_provider',
+            'model_providers',
+            'model_reasoning_effort',
+            'approval_policy',
+            'sandbox_mode',
+            'sandbox_workspace_write',
+            'shell_environment_policy',
+            'chatgpt_base_url',
+            'openai_base_url',
+            'forced_login_method',
+            'forced_chatgpt_workspace_id',
+            'cli_auth_credentials_store',
+            'mcp_oauth_credentials_store',
+            'projects',
+            'notice',
+          ],
+          set: { features: { plugins: false, apps: false }, skills: { include_instructions: false } },
+          servers: 'codex-toml',
+          trust: { key: 'projects', as: 'table' },
+        },
+      ],
+    },
     // ConclaveHub review: one headless call; read-only sandbox, the answer is the last message.
     review: {
       oneShot: ['exec', '--skip-git-repo-check', '--sandbox', 'read-only', '{prompt}'],

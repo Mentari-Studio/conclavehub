@@ -43,7 +43,10 @@ export function AgentMcpAccess({ agent, onSaved }) {
     ${open &&
     html`<${Sheet} title=${`Extra tools for ${agent.name}`} onClose=${() => setOpen(false)}>
       <div class="stack">
-        <p class="meta">Turn on only what this agent needs. Add new ones in Settings → MCP & IDEs.</p>
+        <p class="meta">
+          This agent starts without the tools you set up in your own CLIs. Turn on only what it needs. Add new ones in
+          Settings → MCP & IDEs.
+        </p>
         <${SettingList}>
           ${servers.map(
             (s) =>

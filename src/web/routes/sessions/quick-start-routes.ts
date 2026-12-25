@@ -946,6 +946,7 @@ export function registerQuickStartRoutes(
           workingDir: workspacePath,
           local: !remote && !docker,
           freeTier: qsIsFreeCloud,
+          env: qsGatedEnvOverrides,
         });
       } catch (err) {
         await session.stop();

@@ -20,6 +20,7 @@ import { db, deleteDoc, getDoc, putDoc } from './conclavehub-db.js';
 import fs from 'node:fs/promises';
 import type { MemberJob, StartJob } from './host-members.js';
 import { writeMcpConfig, writeSnapshot } from './snapshot.js';
+import { buildAgentHome } from './agent-home.js';
 import { ensureTurnEndHook } from './turn-end-hooks.js';
 
 const name = z
@@ -112,7 +113,10 @@ export async function prepareMemberLaunch(
     await writeFileAtomic(cachedSnapshotPath(m.agentId), m.snapshot);
   }
   await writeMcpConfig(sessionId);
-  if (launch.local) await ensureTurnEndHook(launch.mode, launch.workingDir);
+  if (launch.local) {
+    await buildAgentHome(launch.mode, sessionId, launch.workingDir);
+    await ensureTurnEndHook(launch.mode, launch.workingDir);
+  }
 }
 
 /** Paths a member session's agent call is forwarded on (everything else stays local). */

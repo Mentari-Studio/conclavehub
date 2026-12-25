@@ -25,10 +25,15 @@ const AGENT_UNUSED_BUILTINS =
   'Agent,AskUserQuestion,CronCreate,CronDelete,CronList,EnterPlanMode,EnterWorktree,ExitPlanMode,ExitWorktree,' +
   'Monitor,NotebookEdit,PushNotification,RemoteTrigger,ScheduleWakeup,SendMessage,Skill,Workflow';
 
-/** An agent session gets its own MCP servers only (chosen per agent), never the user's personal ones. */
+/**
+ * An agent session gets its own MCP servers only (chosen per agent), never the user's personal ones. Leaving `user` out
+ * of the sources drops `~/.claude`'s CLAUDE.md, skills, hooks, plugins and settings; what must stay is in `--settings`
+ * (claudeAgentSettings). ConclaveHub's own hooks are in the workspace, so they stay.
+ */
 const AGENT_ONLY_ARGS: CliEntry['launch']['variants'][number]['args'] = [
   { flag: '--disallowedTools', value: AGENT_UNUSED_BUILTINS, when: { param: 'agentMcp', state: 'set' } },
   { flag: '--strict-mcp-config', when: { param: 'agentMcp', state: 'set' } },
+  { flag: '--setting-sources', value: 'project,local', when: { param: 'agentMcp', state: 'set' } },
 ];
 
 export const CLAUDE: CliEntry = {
