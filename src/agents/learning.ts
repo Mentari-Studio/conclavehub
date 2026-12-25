@@ -37,7 +37,7 @@ import { sanitizeTextForFreeTier } from './free-providers.js';
 import { getDataDir } from '../config/instance.js';
 import { readCustomModelHosts } from '../custom-model-hosts.js';
 import { isEstopActive } from './estop.js';
-import { binaryFor, extractJsonObject, fill, runHeadless, takeBudget } from './review.js';
+import { binaryFor, extractJsonObject, fill, withModel, runHeadless, takeBudget } from './review.js';
 import { dreamAgent } from './memory-dreaming.js';
 import { readDaemonConfig, recordDaemonRun } from './daemon-settings.js';
 import { transcriptText } from './session-index.js';
@@ -89,8 +89,11 @@ function reviewBinary(
   const caps = getCli(resolved.cli)?.capabilities.review;
   const bin = binaryFor(resolved.cli);
   if (!caps?.oneShot || !bin) throw new AgentStoreError(`"${resolved.cli}" cannot run a headless review`, 'refused');
-  const model = resolved.model && caps.modelArgs ? fill(caps.modelArgs, { model: resolved.model }) : [];
-  return { bin, args: (prompt) => [...fill(caps.oneShot!, { prompt }), ...model], label: resolved.label };
+  return {
+    bin,
+    args: (prompt) => withModel(fill(caps.oneShot!, { prompt }), caps.modelArgs, resolved.model),
+    label: resolved.label,
+  };
 }
 
 export async function oneShot(

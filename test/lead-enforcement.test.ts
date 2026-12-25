@@ -35,7 +35,13 @@ import { createWorkspace, DISCUSSION_CHANNEL, type Workspace } from '../src/agen
 import { changedInWorktree, detectTestCommand, leadMustCheck, updateWorktree } from '../src/agents/verify-gate.js';
 import { buildToolDefinitions, toolsForRole } from '../src/mcp-server.js';
 import { TOOL_GROUPS, toolGroupsOf } from '../src/mcp/tool-definitions.js';
-import { createChatService, evaluateLeadWatchdog, looksLikeQuestion, type ChatDeps } from '../src/web/chat-service.js';
+import {
+  ACCEPTANCE_CHECK,
+  createChatService,
+  evaluateLeadWatchdog,
+  looksLikeQuestion,
+  type ChatDeps,
+} from '../src/web/chat-service.js';
 
 const LEAD = { id: 'lead', name: 'Architect' };
 const BOSS = { kind: 'human' as const, id: 'boss', name: 'Boss' };
@@ -814,6 +820,7 @@ describe('an approved plan', () => {
       ['coder', 'step-4', ['t-2', 't-3']],
     ]);
     expect(given[0].brief).toContain('Build the report page');
+    expect(given.map((g) => g.brief.includes(ACCEPTANCE_CHECK))).toEqual([false, false, false, true]);
     expect(prompts).toEqual([]);
   });
 
@@ -906,6 +913,36 @@ describe('the watchdog on a result in review', () => {
     expect(look('review', 'running')).toBeUndefined();
     expect(look('review', 'queued')).toBeUndefined();
     expect(look('review', 'done')).toBe('review_stall');
+  });
+
+  it('flags execution_stall when a step fails and only downstream blocked tasks remain', () => {
+    const decision = evaluateLeadWatchdog({
+      workflowMsgId: 'm-1',
+      workflow: {
+        title: 'T',
+        stage: 'goal',
+        tasks: [
+          { id: 'step-8', label: 'UI', status: 'pending' },
+          { id: 'step-9', label: 'Run', status: 'pending' },
+        ],
+      },
+      threadTasks: [
+        { id: 't-8', title: 'UI', state: 'failed' },
+        { id: 't-9', title: 'Run', state: 'blocked' },
+      ] as never,
+    });
+    expect(decision).toMatchObject({ kind: 'execution_stall' });
+    expect(decision?.prompt).toContain('blocked waiting on it');
+
+    const withQueued = evaluateLeadWatchdog({
+      workflowMsgId: 'm-1',
+      workflow: { title: 'T', stage: 'goal', tasks: [{ id: 'step-8', label: 'UI', status: 'pending' }] },
+      threadTasks: [
+        { id: 't-8', title: 'UI', state: 'queued' },
+        { id: 't-9', title: 'Run', state: 'blocked' },
+      ] as never,
+    });
+    expect(withQueued).toBeNull();
   });
 });
 

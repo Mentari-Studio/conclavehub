@@ -565,6 +565,15 @@ export async function tick(deps: DelegationDeps): Promise<string[]> {
         continue;
       }
     }
+    if (!reason && t.state === 'running' && deps.modelLow) {
+      const endpoints = await readCustomModelHosts(getDataDir()).catch(() => []);
+      // The last tenth of a plan still beats starting over on a free cloud model.
+      const better = (pick: CliChoice) => !isFreeCloudChoice(pick, endpoints);
+      if (await moveOffLow(t, deps, 'low quota', better)) {
+        changed.push(t.id);
+        continue;
+      }
+    }
     if (!reason) continue;
     const next = await applyTaskEvent(t.id, { type: kind, reason, now: t0 });
     if (t.workerSessionId && deps.sessionAlive(t.workerSessionId))
@@ -577,37 +586,50 @@ export async function tick(deps: DelegationDeps): Promise<string[]> {
   return changed;
 }
 
+/** Moves a running task whose model is below the quota floor to the router's next pick, when `accept` takes that pick. */
+async function moveOffLow(
+  t: Task,
+  deps: DelegationDeps,
+  why: string,
+  accept: (pick: CliChoice, agent: AgentProfile) => boolean
+): Promise<boolean> {
+  const sid = t.workerSessionId;
+  if (t.state !== 'running' || !sid || !t.cli || !deps.modelLow) return false;
+  const low = await deps.modelLow({ cli: t.cli, model: t.model, endpoint: t.endpoint });
+  const agent = low ? await getAgent(t.to) : undefined;
+  if (!agent) return false;
+  const pick = await deps.pickCli(t, agent);
+  if ('hold' in pick || !accept(pick, agent)) return false;
+  if (pick.cli === t.cli && pick.model === t.model && pick.endpoint === t.endpoint) return false;
+  // Not put in triedClis: the task may come back to this model once its plan resets.
+  const next = await applyTaskEvent(t.id, {
+    type: 'requeue',
+    reason: `${why}: ${low}`.slice(0, 500),
+    expectedWorkerSessionId: sid,
+    verifyFeedback: t.verifyFeedback,
+    now: now(deps),
+  }).catch((err: unknown) => {
+    if (!(err instanceof AgentStoreError)) throw err; // it finished or moved in the meantime
+  });
+  if (!next) return false;
+  await deps.stopSession(sid).catch(() => {});
+  deps.releaseHarness?.(t);
+  deps.notify(next, 'rerouted');
+  return true;
+}
+
 /**
  * The user put models in the team's order while work runs: a task whose own model is running out moves to one of
  * them now, instead of when it stops halfway. Its worktree stays. Returns the ids that moved.
  */
 export async function switchToRaised(raised: CliChoice[], deps: DelegationDeps): Promise<string[]> {
   const moved: string[] = [];
-  if (!raised.length || !deps.modelLow) return moved;
-  for (const t of await listTasks()) {
-    const sid = t.workerSessionId;
-    if (t.state !== 'running' || !sid || !t.cli) continue;
-    const low = await deps.modelLow({ cli: t.cli, model: t.model, endpoint: t.endpoint });
-    const agent = low ? await getAgent(t.to) : undefined;
-    if (!agent || agent.cliChain?.length) continue; // an agent with its own list does not follow the team's
-    const pick = await deps.pickCli(t, agent);
-    if ('hold' in pick) continue;
-    if (!raised.some((c) => c.model === pick.model && (c.endpoint ?? c.cli) === (pick.endpoint ?? pick.cli))) continue;
-    const next = await applyTaskEvent(t.id, {
-      type: 'requeue',
-      reason: `model order changed: ${low}`.slice(0, 500),
-      expectedWorkerSessionId: sid,
-      verifyFeedback: t.verifyFeedback,
-      now: now(deps),
-    }).catch((err: unknown) => {
-      if (!(err instanceof AgentStoreError)) throw err; // it finished or moved in the meantime
-    });
-    if (!next) continue;
-    await deps.stopSession(sid).catch(() => {});
-    deps.releaseHarness?.(t);
-    deps.notify(next, 'rerouted');
-    moved.push(t.id);
-  }
+  if (!raised.length) return moved;
+  // An agent with its own list does not follow the team's.
+  const accept = (pick: CliChoice, agent: AgentProfile) =>
+    !agent.cliChain?.length &&
+    raised.some((c) => c.model === pick.model && (c.endpoint ?? c.cli) === (pick.endpoint ?? pick.cli));
+  for (const t of await listTasks()) if (await moveOffLow(t, deps, 'model order changed', accept)) moved.push(t.id);
   return moved;
 }
 

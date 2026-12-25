@@ -361,6 +361,19 @@ describe('talking in a task thread', () => {
     expect((await readChannel(ws.id, 'agent-chat')).messages[0].task?.waiting).toBe(0);
   });
 
+  it('a worker on an approved plan step wakes the lead with a question, not with its plan', async () => {
+    const chat = service();
+    const t = await running({ planStepId: 'step-1' });
+    await chat.taskChanged(t, 'started');
+    const coder = { id: 'coder', name: 'Coder', sessionId: 'w-coder' };
+    await chat.postAgent(ws, coder, { channel: 'agent-chat', thread: t.id, text: 'Rencana: cek handler' });
+    await settle();
+    expect(log.filter((l) => l.includes('s-mira'))).toHaveLength(0);
+    await chat.postAgent(ws, coder, { channel: 'agent-chat', thread: t.id, text: 'Pakai SQLite atau file?' });
+    await settle();
+    expect(log.filter((l) => l.includes('s-mira'))).toHaveLength(1);
+  });
+
   it('a ping for a busy agent goes to its task session now and its chat session after the task', async () => {
     const chat = service();
     const t = await running();

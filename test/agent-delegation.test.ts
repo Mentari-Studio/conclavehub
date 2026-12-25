@@ -261,6 +261,38 @@ describe('delegation', () => {
     const r = await delegate({ from: 'human', to: 'coder', title: 'q', brief: 'q' }, f.deps);
     expect(r.task).toMatchObject({ state: 'queued', reason: 'quota' });
   });
+
+  it('proactively reroutes a running worker when its plan drops below the remaining-quota floor', async () => {
+    let low: string | undefined;
+    let pick: { cli: string; model?: string } | { hold: string } = { cli: 'claude', model: 'opus' };
+    const f = fakeDeps({
+      pickCli: async () => pick,
+      modelLow: async () => low,
+    });
+    const { task } = await delegate({ from: 'human', to: 'coder', title: 'Build', brief: 'b' }, f.deps);
+    expect(task.state).toBe('running');
+
+    // Low quota but no healthy fallback available -> keep worker running.
+    low = 'claude has 8% left (floor 10%)';
+    pick = { hold: 'quota: codex benched' };
+    expect(await tick(f.deps)).toEqual([]);
+    expect(f.stopped).toEqual([]);
+
+    // Only a free cloud model is left -> the rest of the plan is still worth using.
+    pick = { cli: 'opencode', model: 'opencode/qwen-free' };
+    expect(await tick(f.deps)).toEqual([]);
+
+    // Healthy fallback available -> requeue and immediately start on fallback harness.
+    pick = { cli: 'codex', model: 'gpt-6.2-sol' };
+    expect(await tick(f.deps)).toEqual([task.id]);
+    expect(f.stopped).toEqual([task.workerSessionId]);
+    expect((await listTasks())[0]).toMatchObject({
+      state: 'running',
+      cli: 'codex',
+      model: 'gpt-6.2-sol',
+      attempts: 2,
+    });
+  });
 });
 
 describe('org memory and task history (P3 §9)', () => {

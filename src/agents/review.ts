@@ -4,10 +4,10 @@
  *
  * WHEN (`profile.review.timing`): `perTurn` every N user prompts, `sessionEnd` after 15 min idle,
  * `off`. HOW, best first (`profile.review.method`, `auto` picks):
- *   1. fork     a headless COPY of the conversation (`capabilities.review.fork`, claude
- *               `--fork-session`): sees the whole context, the live session is untouched
- *   2. oneShot  `review.cli` differs (budget mode, e.g. a local model): one headless call over a
- *               transcript excerpt; the model answers JSON ops that are applied here (no tools needed)
+ *   1. oneShot  one headless call of a small model over the recent transcript; it answers JSON ops that are
+ *               applied here (no tools needed)
+ *   2. fork     only when chosen: a headless COPY of the conversation (`capabilities.review.fork`, claude
+ *               `--fork-session`). Sees the whole context, and pays for all of it (200k tokens measured on a Lead)
  *   3. stopHook claude only: the Stop hook answers `{decision:"block", reason}`, so the review runs
  *               inside the live turn; `stop_hook_active` prevents a loop
  *   4. typed    the review prompt is typed into the pane once it is idle (any CLI)
@@ -99,6 +99,8 @@ export interface ReviewSession {
   workingDir: string;
   claudeSessionId?: string;
   isLimitPaused?: boolean;
+  /** Where the CLI keeps this conversation, when it is not a Claude transcript. */
+  transcriptFile?(): Promise<string | undefined>;
   writeViaMux(data: string): Promise<boolean>;
 }
 
@@ -125,6 +127,14 @@ export async function takeBudget(agentId: string): Promise<boolean> {
 
 export function fill(args: string[], values: Record<string, string>): string[] {
   return args.map((a) => (/^\{\w+\}$/.test(a) ? (values[a.slice(1, -1)] ?? '') : a));
+}
+
+/** The argv with the model in it. After `--` every word is part of the prompt, so the flag goes before it. */
+export function withModel(args: string[], modelArgs: string[] | undefined, model: string | undefined): string[] {
+  if (!model || !modelArgs) return args;
+  const end = args.indexOf('--');
+  const at = end < 0 ? args.length : end;
+  return [...args.slice(0, at), ...fill(modelArgs, { model }), ...args.slice(at)];
 }
 
 export function binaryFor(mode: string): string | undefined {
@@ -309,22 +319,25 @@ export async function runReview(s: ReviewSession, reason: string): Promise<Revie
     // A headless review runs on the CLI's own account, whatever endpoint the session used.
     const where = { dir: s.workingDir, caseName: entry.caseName };
     if (await sensitiveLaunchRefusal({ cli: reviewMode, model }, where)) return 'skipped';
-    const modelArgs = model && caps?.modelArgs ? fill(caps.modelArgs, { model }) : [];
     const method = agent.review.method;
     const bin = binaryFor(reviewMode);
 
-    if ((method === 'auto' || method === 'fork') && reviewMode === s.mode && caps?.fork && bin) {
+    // Only when asked for: a copy starts without the live session's prompt cache, so it pays for all of it again.
+    if (method === 'fork' && reviewMode === s.mode && caps?.fork && bin) {
       const mcpConfig = existingMcpConfigPath(s.id) ?? (await writeMcpConfig(s.id));
-      const args = [
-        ...fill(caps.fork, { resumeId: s.claudeSessionId || s.id, prompt: REVIEW_PROMPT, mcpConfig }),
-        ...modelArgs,
-      ];
+      const args = withModel(
+        fill(caps.fork, { resumeId: s.claudeSessionId || s.id, prompt: REVIEW_PROMPT, mcpConfig }),
+        caps.modelArgs,
+        model
+      );
       const r = await runHeadless(bin, args, { cwd: s.workingDir, env: reviewEnv(s.id) });
       if (r.code !== 0) console.warn(`[agents] fork review for ${s.id} exited ${r.code}`);
       return r.code === 0 ? 'fork' : 'failed';
     }
     if ((method === 'auto' || method === 'fork') && caps?.oneShot && bin) {
-      const transcript = transcriptText(await readTail(transcriptPathFor(s)).catch(() => ''));
+      const transcript = transcriptText(
+        await readTail((await s.transcriptFile?.().catch(() => undefined)) ?? transcriptPathFor(s)).catch(() => '')
+      );
       if (transcript) {
         const mem = await readMemory('memory', agent.id).catch(() => undefined);
         const endpoints = await readCustomModelHosts(getDataDir()).catch(() => []);
@@ -335,7 +348,7 @@ export async function runReview(s: ReviewSession, reason: string): Promise<Revie
         const prompt = isFreeCloudChoice({ cli: reviewMode, model }, endpoints)
           ? sanitizeTextForFreeTier(rawPrompt)
           : rawPrompt;
-        const r = await runHeadless(bin, [...fill(caps.oneShot, { prompt }), ...modelArgs], {
+        const r = await runHeadless(bin, withModel(fill(caps.oneShot, { prompt }), caps.modelArgs, model), {
           cwd: s.workingDir,
           env: { ...process.env },
         });
@@ -493,15 +506,19 @@ export function noteAgentActivity(kind: 'working' | 'idle', s: ReviewSession): v
 }
 
 /** The view of a live Session the review needs (Session is not imported here, to keep this module testable). */
-export function reviewSessionOf(session: {
-  id: string;
-  mode: string;
-  workingDir: string;
-  claudeSessionId: string | null;
-  isLimitPaused: boolean;
-  writeViaMux(data: string): Promise<boolean>;
-}): ReviewSession {
+export function reviewSessionOf(
+  session: {
+    id: string;
+    mode: string;
+    workingDir: string;
+    claudeSessionId: string | null;
+    isLimitPaused: boolean;
+    writeViaMux(data: string): Promise<boolean>;
+  },
+  transcriptFile?: ReviewSession['transcriptFile']
+): ReviewSession {
   return {
+    transcriptFile,
     id: session.id,
     mode: session.mode,
     workingDir: session.workingDir,

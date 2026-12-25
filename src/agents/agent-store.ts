@@ -42,7 +42,7 @@ export const ReviewSettingsSchema = z
     timing: z.enum(['perTurn', 'sessionEnd', 'off']).default('perTurn'),
     /** perTurn: review after every N user prompts (the reference agent nudge_interval). */
     every: z.number().int().min(1).max(200).default(10),
-    /** auto = best the CLI supports: fork, then typed nudge. */
+    /** auto = a small model over the recent transcript, else a typed nudge. fork = a copy of the whole session (costly). */
     method: z.enum(['auto', 'fork', 'stopHook', 'typed']).default('auto'),
     /** Run reviews on another CLI/model (budget mode: e.g. a local model). */
     cli: z.string().max(20).optional(),

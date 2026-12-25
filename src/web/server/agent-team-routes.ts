@@ -83,6 +83,9 @@ export function registerAgentTeam(server: Host, ctx: RouteContext, authState: Au
       const muxName = server.sessions.get(id)?.muxName;
       return muxName ? (server.mux.capturePaneText?.(muxName) ?? null) : null;
     },
+    resolveAgentSession: (wsId, agentId) => server.chatService?.sessionOf(wsId, agentId),
+    wakeAgent: (wsId, agentId, prompt, origin) =>
+      server.chatService?.wakeAgent(wsId, agentId, prompt, origin) ?? Promise.resolve(),
   });
   const transcript = (s: Session) => server.activitySource(s);
   const notifyTokenLimit = async (origin: TaskOrigin) => {
@@ -376,4 +379,10 @@ export function registerHostMember(server: Host): void {
   registerHostRoutes(server.app, member);
   if (!server.testMode && !process.env.VITEST) void member.run();
   server.app.addHook('onClose', async () => member.stop());
+}
+
+/** The file that conversation is in, once the CLI wrote one. */
+export async function transcriptFile(s: Session): Promise<string | undefined> {
+  const source = activitySource(s);
+  return source && (await resolveActivitySource(source))?.path;
 }

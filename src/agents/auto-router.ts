@@ -162,6 +162,7 @@ export function createPickCli(
     const chain = orderChainByComplexity(rotated, complexity);
     const traceId = task.origin?.thread || task.caseName || task.id;
     const why: string[] = [];
+    let waitFor: string | undefined;
     for (const c of chain) {
       const src = sourceOf(c);
       const key = c.model ? `${src}#${c.model}` : src;
@@ -174,11 +175,15 @@ export function createPickCli(
       const busy = harnessBusy?.(c, task, agent);
       if (busy) {
         why.push(`${src}: ${busy}`);
+        if (!inPool?.(c)) waitFor ??= busy;
         continue;
       }
       const blocked =
         sourceBlocked(src, readings(), quota, now()) ??
         (key !== src ? sourceBlocked(key, readings(), quota, now()) : undefined);
+      // Big work waits for the busy model: a free cloud model often fails at it, and the work starts over anyway.
+      if (!blocked && waitFor && complexity === 'deep' && inPool?.(c))
+        return { hold: `waiting for its turn: ${waitFor}` };
       if (!blocked) {
         if (inPool?.(c)) poolTurn += 1;
         recordFlightEvent({

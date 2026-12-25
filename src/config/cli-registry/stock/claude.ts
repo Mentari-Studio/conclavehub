@@ -220,13 +220,16 @@ export const CLAUDE: CliEntry = {
         '--',
         '{prompt}',
       ],
+      // Text in, JSON out: no tools, servers or personal settings, which cost 34k tokens before the first word (2.1).
       oneShot: [
         '-p',
         '--settings',
         '{"disableAllHooks":true}',
-        '--disallowedTools',
-        'Bash,Edit,Write,MultiEdit,NotebookEdit,WebFetch,WebSearch',
-        // variadic --allowedTools/--disallowedTools would swallow the prompt without this
+        '--setting-sources=',
+        '--strict-mcp-config',
+        '--no-session-persistence',
+        '--tools=',
+        // `--model` goes before this mark and the prompt after it
         '--',
         '{prompt}',
       ],

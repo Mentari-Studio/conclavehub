@@ -11,16 +11,15 @@ import { freeChain, freeModeApplies, isFreeCloudChoice, isFreeTierAgent } from '
 import { approvalInbox } from '../approval-inbox.js';
 import { SseEvent } from '../sse-events.js';
 import { getObservedPlanUsageReadings } from '../plan-usage-latest.js';
-import { agentForSession } from '../../agents/agent-store.js';
 import { createChatService, type ChatService } from '../chat-service.js';
 import { readDaemonConfig, recordDaemonRun } from '../../agents/daemon-settings.js';
-import { type TaskOrigin } from '../../agents/task-store.js';
+import { type Task, type TaskOrigin } from '../../agents/task-store.js';
 import { repositoryOfCase } from '../../agents/final-gate.js';
 import { delegate } from '../../agents/delegation.js';
-import { listWorkspaces } from '../../agents/workspace-store.js';
+import { listWorkspaces, type Workspace } from '../../agents/workspace-store.js';
 import { peopleDmFiles, sweepOrphanChatFiles } from '../../agents/chat-files.js';
 import { resolveCasePath } from '../routes/case-routes.js';
-import { getAgent } from '../../agents/agent-store.js';
+import { agentForSession, getAgent, type AgentProfile } from '../../agents/agent-store.js';
 import { agentEffortPayload, agentLaunchPayload } from '../routes/agent-routes.js';
 import { recordFlightEvent } from '../../agents/flight-recorder.js';
 import type { WebServer } from '../server.js';
@@ -28,6 +27,22 @@ import { InjectJson } from './agent-team-routes.js';
 
 /** What this file reads and calls on the server. */
 type Host = Pick<WebServer, 'broadcast' | 'cleanup' | 'cleanupSession' | 'respawnControllers' | 'sessions' | 'sse'>;
+
+/** The router works on tasks: a chat session asks for its model as one. */
+const chatTask = (ws: Workspace, agent: AgentProfile): Task => ({
+  id: `chat-${ws.id}-${agent.id}`,
+  title: `Chat in ${ws.name}`,
+  brief: '',
+  from: 'human',
+  to: agent.id,
+  caseName: ws.caseName,
+  depth: 0,
+  state: 'queued',
+  attempts: 0,
+  dedupeKey: '',
+  createdAt: Date.now(),
+  updatedAt: Date.now(),
+});
 
 /** The chat service: agents get messages in their chat session, delegation shows up as threads. */
 export function createChat(
@@ -46,21 +61,7 @@ export function createChat(
     ],
     start: async (ws, agent, prompt) => {
       // Use the same quota-aware auto-router as delegated tasks (bench failover, free-mode, sensitive-data).
-      const syntheticTask = {
-        id: `chat-${ws.id}-${agent.id}`,
-        title: `Chat in ${ws.name}`,
-        brief: '',
-        from: 'human',
-        to: agent.id,
-        caseName: ws.caseName,
-        depth: 0,
-        state: 'queued' as const,
-        attempts: 0,
-        dedupeKey: '',
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      };
-      const picked = await rt.deps.pickCli(syntheticTask, agent);
+      const picked = await rt.deps.pickCli(chatTask(ws, agent), agent);
       if ('hold' in picked) throw new Error(picked.hold);
       const viaEndpoint = picked.endpoint ? picked : undefined;
       const mode = picked.cli;
@@ -164,6 +165,15 @@ export function createChat(
     whySilent: rt.deps.whySilent,
     checkTeam: rt.checkTeam,
     sessionMeta: (id) => server.sessions.get(id)?.launchChoice,
+    modelLow: async (c, ws, agentId) => {
+      const low = await rt.deps.modelLow?.(c);
+      const agent = low ? await getAgent(agentId) : undefined;
+      if (!agent) return undefined;
+      // Nothing better to move to: the rest of this plan is still worth using.
+      const pick = await rt.deps.pickCli(chatTask(ws, agent), agent);
+      const endpoints = await readCustomModelHosts(getDataDir()).catch(() => []);
+      return 'hold' in pick || isFreeCloudChoice(pick, endpoints) ? undefined : low;
+    },
     bench: rt.deps.bench,
     stopSession: rt.deps.stopSession,
     delegateStep: async (ws, step) => {
@@ -209,6 +219,19 @@ export function startChatTimers(server: Host, chat: ChatService): void {
     15_000,
     {
       description: 'Chat/Lead quota failover watcher',
+    }
+  );
+  const bootResumeTimer = setTimeout(() => {
+    void chat.resumeStalledWorkflows().catch(() => {});
+  }, 8_000);
+  bootResumeTimer.unref();
+  server.cleanup.setInterval(
+    () => {
+      void chat.resumeStalledWorkflows().catch(() => {});
+    },
+    60_000,
+    {
+      description: 'Stalled Lead workflow auto-resume',
     }
   );
   const sweepOrphans = async () => {

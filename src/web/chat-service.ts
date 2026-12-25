@@ -135,6 +135,12 @@ export interface ChatDeps {
   checkTeam?(ws: Workspace): Promise<void>;
   /** Returns the CLI/model/endpoint a live chat session is currently running on. */
   sessionMeta?(sessionId: string): { cli: string; model?: string; endpoint?: string } | undefined;
+  /** A reason when the session's model is below the remaining-quota floor AND the agent has a better one to move to. */
+  modelLow?(
+    c: { cli: string; model?: string; endpoint?: string },
+    ws: Workspace,
+    agentId: string
+  ): Promise<string | undefined>;
   /** Benches an exhausted source or source#model so the fallback router skips it. */
   bench?(key: string, until: number | undefined, reason: string): Promise<unknown>;
   /** Stops an exhausted chat session before respawning on the next fallback harness. */
@@ -158,6 +164,16 @@ export interface ChatDeps {
   /** Timeout (ms) before posting a fallback notice if Lead has not answered a worker prompt (default 90_000). */
   leadPromptTimeoutMs?: number;
 }
+
+/** Goes with the last step of a plan. Tests prove that the code does what its author meant, not what the user wanted. */
+export const ACCEPTANCE_CHECK =
+  'Acceptance check, part of this step. Go through what the user asked for and answered above, one wish at a time. For each:\n' +
+  '1. Why do they want it? Say the purpose, not the feature.\n' +
+  '2. Follow it as the person who uses it, in the running product where you can: is everything they need to act on it there ' +
+  '(who, when, how much), and nothing that defeats it?\n' +
+  '3. Try to get around it as someone who would gain from that: skip it, do it in another order, see something too early, call it directly.\n' +
+  'Put one line per wish in `evidence`: "<wish>: holds | broken | not checked, because ...". A wish that is broken goes in ' +
+  '`needs_fix` when it is not yours to fix, even when every test passes.';
 
 export function createChatService(deps: ChatDeps) {
   const now = deps.now ?? Date.now;
@@ -352,7 +368,7 @@ export function createChatService(deps: ChatDeps) {
         if (await dropSilent(ws, leadId, decision.key, origin).catch(() => false)) {
           undeliveredNudges.add(decision.key);
           const prompt =
-            `[ConclaveHub] You take this over from an earlier session that stopped (${why.reason}). ` +
+            `[ConclaveHub] You take this over from an earlier session that stopped (${why.kind === 'usage' ? 'quota cap' : FAILURE_LABEL[why.kind ?? 'unknown']}). ` +
             `Read the thread and the open tasks first; do not repeat finished work.\n\n${decision.prompt}`;
           void enqueue(ws, leadId, prompt, wfMsg).finally(() => undeliveredNudges.delete(decision.key));
           return { action: 'nudged', kind: decision.kind };
@@ -559,23 +575,43 @@ export function createChatService(deps: ChatDeps) {
     const mark = origin && discussion ? { ...origin, discussionTurn: discussion.id } : origin;
     const s = getSession(key);
     if (s && deps.alive(s.id)) {
-      const safePrompt = (await deps.isFreeTier?.(ws, agentId, s.id)) ? sanitizeTextForFreeTier(prompt) : prompt;
-      if (discussion && !discussion.active()) throw new Error('Discussion turn is no longer deliverable');
-      // Marked before the send: the agent can delegate as soon as it reads the prompt.
-      markTurn(s.id, idle ? mark : undefined);
-      deps.trackTurn?.(s.id, idle ? origin : undefined, now());
-      try {
-        await deps.send(s.id, safePrompt);
-      } catch (error) {
-        markTurn(s.id, undefined);
-        deps.trackTurn?.(s.id, undefined, now());
-        throw error;
+      let reuse = true;
+      if (!deps.working(s.id) && deps.modelLow && deps.sessionMeta) {
+        const meta = deps.sessionMeta(s.id);
+        const low = meta ? await deps.modelLow(meta, ws, agentId).catch(() => undefined) : undefined;
+        if (low) {
+          reuse = false;
+          await deps.stopSession?.(s.id).catch(() => {});
+          sessions.delete(key);
+          markTurn(s.id, undefined);
+          if (persist) {
+            try {
+              deleteDoc('chat-session', key);
+            } catch {
+              /* ignore */
+            }
+          }
+        }
       }
-      s.sawWork = false;
-      s.startedAt = now();
-      setSession(key, s);
-      lastDeliveries.set(key, { ws, agentId, prompt: safePrompt, origin, fallbacks: 0 });
-      return;
+      if (reuse) {
+        const safePrompt = (await deps.isFreeTier?.(ws, agentId, s.id)) ? sanitizeTextForFreeTier(prompt) : prompt;
+        if (discussion && !discussion.active()) throw new Error('Discussion turn is no longer deliverable');
+        // Marked before the send: the agent can delegate as soon as it reads the prompt.
+        markTurn(s.id, idle ? mark : undefined);
+        deps.trackTurn?.(s.id, idle ? origin : undefined, now());
+        try {
+          await deps.send(s.id, safePrompt);
+        } catch (error) {
+          markTurn(s.id, undefined);
+          deps.trackTurn?.(s.id, undefined, now());
+          throw error;
+        }
+        s.sawWork = false;
+        s.startedAt = now();
+        setSession(key, s);
+        lastDeliveries.set(key, { ws, agentId, prompt: safePrompt, origin, fallbacks: 0 });
+        return;
+      }
     }
     const agent = await getAgent(agentId);
     if (!agent) return;
@@ -596,7 +632,7 @@ export function createChatService(deps: ChatDeps) {
    * the Fallback Priority chain with a seamless continuation prompt.
    */
   async function checkLimitFallbacks(): Promise<string[]> {
-    if (!deps.limitHit || checkingLimits) return [];
+    if ((!deps.limitHit && !deps.modelLow) || checkingLimits) return [];
     checkingLimits = true;
     const switched: string[] = [];
     try {
@@ -613,27 +649,45 @@ export function createChatService(deps: ChatDeps) {
             ? deps.whySilent?.(entry.id)
             : undefined;
         const hit = alive
-          ? (deps.limitHit(entry.id) ?? (refused?.kind === 'unknown' ? null : refused))
+          ? (deps.limitHit?.(entry.id) ?? (refused?.kind === 'unknown' ? null : refused))
           : speaking || t0 - entry.startedAt < 120_000
             ? deps.whySilent?.(entry.id)
             : null;
-        if (!hit) continue;
+        let lowReason: string | undefined;
+        if (!hit && alive && !speaking && deps.modelLow && deps.sessionMeta) {
+          const meta = deps.sessionMeta(entry.id);
+          const [wsId, agentId] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
+          const ws = lastDeliveries.get(key)?.ws ?? (await getWorkspace(wsId).catch(() => undefined));
+          lowReason = meta && ws ? await deps.modelLow(meta, ws, agentId).catch(() => undefined) : undefined;
+        }
+        if (!hit && !lowReason) continue;
         if (speaking) {
           const ws = await getWorkspace(d.workspace);
           if (ws) await replaceSpeaker(ws, d);
           switched.push(key);
           continue;
         }
-        const problem =
-          (hit.kind ?? 'usage') === 'usage'
-            ? 'hit a usage limit'
-            : `had a technical problem (${FAILURE_LABEL[hit.kind!]})`;
+        if (lowReason && !deps.working(entry.id)) {
+          await deps.stopSession?.(entry.id).catch(() => {});
+          sessions.delete(key);
+          markTurn(entry.id, undefined);
+          if (persist) {
+            try {
+              deleteDoc('chat-session', key);
+            } catch {
+              /* ignore */
+            }
+          }
+          continue;
+        }
         const meta = deps.sessionMeta?.(entry.id);
         const source = meta?.endpoint ?? meta?.cli ?? '';
-        const bKey = benchKey(source, meta?.model, hit.modelScoped);
-        if (bKey && !hit.requestScoped) {
-          const until = hit.resetAt ?? (hit.backoff ? undefined : t0 + (hit.cooldownMs ?? 60 * 60_000));
-          await deps.bench?.(bKey, until, hit.reason).catch(() => {});
+        if (hit) {
+          const bKey = benchKey(source, meta?.model, hit.modelScoped);
+          if (bKey && !hit.requestScoped) {
+            const until = hit.resetAt ?? (hit.backoff ? undefined : t0 + (hit.cooldownMs ?? 60 * 60_000));
+            await deps.bench?.(bKey, until, hit.reason).catch(() => {});
+          }
         }
         await deps.stopSession?.(entry.id).catch(() => {});
         sessions.delete(key);
@@ -650,9 +704,19 @@ export function createChatService(deps: ChatDeps) {
         const agent = await getAgent(last.agentId).catch(() => undefined);
         if (!agent) continue;
         last.fallbacks += 1;
+        const problem = hit
+          ? (hit.kind ?? 'usage') === 'usage'
+            ? 'hit a usage limit'
+            : `had a technical problem (${FAILURE_LABEL[hit.kind!]})`
+          : 'moved off';
         // Never quote the limit text here: it would show on the new screen and read as a limit of the new CLI.
+        const failoverSummary = hit
+          ? (hit.kind ?? 'usage') === 'usage'
+            ? 'was paused by a quota cap'
+            : `stopped (${FAILURE_LABEL[hit.kind!]})`
+          : `was below the remaining-quota floor (${lowReason})`;
         const resumePrompt =
-          `[ConclaveHub · Automatic Quota Failover] Your previous CLI (${source || 'primary'}) ${problem} ` +
+          `[ConclaveHub · Automatic Quota Failover] Your previous CLI (${source || 'primary'}) ${failoverSummary} ` +
           `and you have been switched to the next fallback harness automatically. ` +
           `Inspect existing files, worktrees, and open tasks in this workspace first so you continue seamlessly ` +
           `without duplicating completed work, then reply in the original thread.\n\n${last.prompt}`;
@@ -664,7 +728,9 @@ export function createChatService(deps: ChatDeps) {
           setSession(key, { id: newId, startedAt: now(), sawWork: false });
           switched.push(key);
           if (last.origin?.channel) {
-            const text = `${agent.name} ${problem} on \`${source || 'primary'}\` (${hit.reason}) — automatically switched to fallback harness.`;
+            const text = hit
+              ? `${agent.name} ${problem} on \`${source || 'primary'}\` — automatically switched to fallback harness.`
+              : `${agent.name} moved off \`${source || 'primary'}\` (${lowReason}) — automatically switched to fallback harness.`;
             const notice = await appendMessage(last.ws, {
               channel: last.origin.channel,
               ...(last.origin.thread ? { thread: last.origin.thread } : {}),
@@ -1076,7 +1142,9 @@ export function createChatService(deps: ChatDeps) {
         task.from === ORG_ROOT ||
         task.from === agent.id ||
         !ws.agents.includes(task.from) ||
-        relayedAttempt(task.id) === task.attempts
+        relayedAttempt(task.id) === task.attempts ||
+        // The user approved this step and its brief: only a question needs the Lead, not "I am on it".
+        (task.planStepId && !msg.text.includes('?'))
       )
         return;
       markRelayed(task.id, task.attempts);
@@ -1217,7 +1285,8 @@ export function createChatService(deps: ChatDeps) {
                 (step.tests ? `What must be tested: ${step.tests}\n\n` : '') +
                 (verifyCommand ? `ConclaveHub runs \`${verifyCommand}\` on your result.\n\n` : '') +
                 `This is step ${i + 1} of ${steps.length} of "${wf.title}". Do only this step:\n${tasks.map(line).join('\n')}` +
-                (asked ? `\n\n${asked}` : ''),
+                (asked ? `\n\n${asked}` : '') +
+                (i > 0 && i === steps.length - 1 ? `\n\n${ACCEPTANCE_CHECK}` : ''),
               scope: what,
               acceptanceCriteria: `${what}. ${step.tests ? `Tested: ${step.tests}. ` : ''}The project's own tests still pass.`,
               verifyCommand,
@@ -2419,6 +2488,46 @@ export function createChatService(deps: ChatDeps) {
     /** Inspect Lead workflow state and nudge or escalate if stalled (Layer #4). */
     checkLeadWatchdog,
 
+    /** Wakes an agent in a workspace with a prompt (used when a child task finishes after Lead failover/restart). */
+    async wakeAgent(wsId: string, agentId: string, prompt: string, origin?: TaskOrigin): Promise<void> {
+      const ws = await getWorkspace(wsId).catch(() => undefined);
+      if (ws && ws.agents.includes(agentId)) {
+        await queued(ws, agentId, prompt, origin);
+      }
+    },
+
+    /** Resumes stalled Lead workflows (e.g. pending review/done tasks after a server restart or failover). */
+    async resumeStalledWorkflows(): Promise<number> {
+      const allTasks = await listTasks().catch(() => [] as Task[]);
+      const cutoff = now() - 24 * 3600_000;
+      const busyThreads = new Set<string>();
+      const candidateThreads = new Map<string, { workspace: string; channel: string; thread: string }>();
+      for (const t of allTasks) {
+        const o = t.origin;
+        if (!o?.workspace || !o.channel || !o.thread) continue;
+        const tKey = `${o.workspace}:${o.channel}:${o.thread}`;
+        if (t.state === 'queued' || t.state === 'running') {
+          busyThreads.add(tKey);
+          continue;
+        }
+        // Reminder counts are kept in memory: without the cutoff, old work would wake its Lead after every restart.
+        if (['review', 'done', 'failed'].includes(t.state) && t.updatedAt >= cutoff) {
+          candidateThreads.set(tKey, { workspace: o.workspace, channel: o.channel, thread: o.thread });
+        }
+      }
+      let resumed = 0;
+      for (const [tKey, loc] of candidateThreads) {
+        if (busyThreads.has(tKey)) continue;
+        const ws = await getWorkspace(loc.workspace).catch(() => undefined);
+        if (!ws?.lead) continue;
+        const leadSession = getSession(`${ws.id}:${ws.lead}`);
+        if (leadSession && deps.alive(leadSession.id) && deps.working(leadSession.id)) continue;
+        const res = await checkLeadWatchdog(ws, loc.channel, loc.thread).catch(() => ({ action: 'none' as const }));
+        if (res.action !== 'none') resumed += 1;
+      }
+      return resumed;
+    },
+
     /** Auto-failover any active chat/Lead/DM session that hit a CLI quota/rate limit. */
     checkLimitFallbacks,
 
@@ -2430,10 +2539,20 @@ export function createChatService(deps: ChatDeps) {
 
     /** For tests and the agent panel: the chat session of an agent in a workspace. */
     sessionOf: (wsId: string, agentId: string) => getSession(`${wsId}:${agentId}`)?.id,
-    sessionState(wsId: string, agentId: string): { sessionId?: string; alive: boolean; working: boolean } {
+    sessionState(
+      wsId: string,
+      agentId: string
+    ): { sessionId?: string; alive: boolean; working: boolean; cli?: string; model?: string } {
       const id = getSession(`${wsId}:${agentId}`)?.id;
       const alive = !!id && deps.alive(id);
-      return { sessionId: alive ? id : undefined, alive, working: alive && deps.working(id!) };
+      const meta = alive ? deps.sessionMeta?.(id!) : undefined;
+      return {
+        sessionId: alive ? id : undefined,
+        alive,
+        working: alive && deps.working(id!),
+        ...(meta?.cli ? { cli: meta.cli } : {}),
+        ...(meta?.model ? { model: meta.model } : {}),
+      };
     },
   };
   return service;

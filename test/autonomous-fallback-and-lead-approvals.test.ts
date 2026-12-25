@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { classifyLimit } from '../src/agents/limit-rules.js';
+import { detectScreenLimit } from '../src/web/delegation-deps.js';
 import { answerDecision, createDecision, escalateDecision, listDecisions } from '../src/agents/decision-gate.js';
 import { agentLaunchPayload } from '../src/web/routes/agent-routes.js';
 import { createChatService } from '../src/web/chat-service.js';
@@ -96,7 +97,7 @@ describe('Autonomous fallback & Lead-first approvals', () => {
       caseName: 'Emberfall-RPG',
       lead: 'mira',
       agents: ['mira', 'lena'],
-      channels: [{ id: 'general', name: 'general', createdAt: Date.now() }],
+      channels: [{ id: 'general', name: 'general' }],
       createdAt: Date.now(),
     };
 
@@ -126,6 +127,7 @@ describe('Autonomous fallback & Lead-first approvals', () => {
       stopSession: async (id) => {
         stopped.push(id);
       },
+      maxWaitMs: 50,
       sleep: async () => {},
     });
 
@@ -150,8 +152,262 @@ describe('Autonomous fallback & Lead-first approvals', () => {
     expect(chat.sessionOf(ws.id, 'lena')).toBe('sess-lena-4');
     expect(startedSessions[2].prompt).toContain('Automatic Quota Failover');
     expect(startedSessions[3].prompt).toContain('Automatic Quota Failover');
-    expect(startedSessions[2].prompt).not.toContain('hit your usage limit'); // on the new screen it would read as a new limit
+    expect(startedSessions[2].prompt.toLowerCase()).not.toContain('usage limit'); // on the new screen it would read as a new limit
+    expect(startedSessions[3].prompt.toLowerCase()).not.toContain('usage limit');
     expect(broadcasts.some((b) => b.text.includes('Mira hit a usage limit'))).toBe(true);
     expect(broadcasts.some((b) => b.text.includes('Lena hit a usage limit'))).toBe(true);
+    expect(broadcasts.some((b) => b.text.includes("You've hit your usage limit"))).toBe(false);
+  });
+
+  it('does not cascade Claude limit banners or ConclaveHub failover notices onto codex or antigravity', () => {
+    const claudeBanner = ['limit reached · limit resets 2:30pm', 'Continuing automatically at 2:30pm · esc'].join('\n');
+    const now = Date.UTC(2026, 11, 25, 5, 0, 0);
+
+    const claudeHit = detectScreenLimit(claudeBanner, 'claude', now);
+    expect(claudeHit).not.toBeNull();
+    expect(claudeHit?.resetAt).toBeGreaterThan(now);
+
+    // Earlier channel_history output containing Claude's banner + current ConclaveHub failover notice
+    // must not trigger failover on codex or antigravity.
+    const fallbackScreen = [
+      claudeBanner,
+      ...Array.from({ length: 14 }, (_, i) => `working on task line ${i + 1}`),
+      'Kirana hit a usage limit on `claude` — automatically switched to fallback harness.',
+      '[ConclaveHub · Automatic Quota Failover] Your previous CLI (claude) was paused by a quota cap.',
+    ].join('\n');
+
+    expect(detectScreenLimit(fallbackScreen, 'codex', now)).toBeNull();
+    expect(detectScreenLimit(fallbackScreen, 'antigravity', now)).toBeNull();
+
+    expect(
+      classifyLimit(
+        [
+          'Kirana hit a usage limit on `claude` — automatically switched to fallback harness.',
+          '[ConclaveHub · Automatic Quota Failover] Your previous CLI (claude) was paused by a quota cap.',
+        ].join('\n')
+      )
+    ).toBeNull();
+
+    expect(classifyLimit('■ You’ve hit your usage limit. Upgrade to Pro or try again at 5:02 PM.')).not.toBeNull();
+    expect(classifyLimit('429 Too Many Requests')).not.toBeNull();
+  });
+
+  it('proactively moves idle and working chat sessions off a low-quota plan before hitting 0%', async () => {
+    await createAgent({ id: 'mira', name: 'Mira', role: 'Lead', preferredCli: 'claude' });
+    await createAgent({ id: 'lena', name: 'Lena', role: 'Frontend', preferredCli: 'claude' });
+
+    const ws: Workspace = {
+      id: 'emberfall-rpg',
+      name: 'Emberfall RPG',
+      caseName: 'Emberfall-RPG',
+      lead: 'mira',
+      agents: ['mira', 'lena'],
+      channels: [{ id: 'general', name: 'general' }],
+      createdAt: Date.now(),
+    };
+
+    const started: Array<{ agentId: string; id: string; prompt: string }> = [];
+    const stopped: string[] = [];
+    const benched: string[] = [];
+    const broadcasts: Array<{ text: string }> = [];
+    const workingIds = new Set<string>();
+    let low = false;
+    let counter = 0;
+
+    const chat = createChatService({
+      persistSessions: false,
+      start: async (_ws, agent, prompt) => {
+        const id = `sess-${agent.id}-${++counter}`;
+        started.push({ agentId: agent.id, id, prompt });
+        return id;
+      },
+      send: async () => {},
+      alive: (id) => !stopped.includes(id),
+      working: (id) => workingIds.has(id),
+      broadcast: (_ws, msg) => broadcasts.push({ text: msg.text }),
+      sessionMeta: () => ({ cli: 'claude', model: 'claude-opus-5-6' }),
+      modelLow: async () => (low ? 'claude has 8% left (floor 10%)' : undefined),
+      bench: async (key) => {
+        benched.push(key);
+      },
+      stopSession: async (id) => {
+        stopped.push(id);
+      },
+      maxWaitMs: 50,
+      sleep: async () => {},
+    });
+
+    await chat.postHuman(
+      ws,
+      { channel: 'general', text: '@Mira @Lena start' },
+      { kind: 'human', id: 'admin', name: 'Admin' }
+    );
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(chat.sessionOf(ws.id, 'mira')).toBe('sess-mira-1');
+    expect(chat.sessionOf(ws.id, 'lena')).toBe('sess-lena-2');
+
+    // Quota drops below 10%: Mira is working, Lena is idle.
+    low = true;
+    workingIds.add('sess-mira-1');
+
+    const switched = await chat.checkLimitFallbacks();
+    // Working session fails over proactively without benching; idle session is closed without re-sending prompt.
+    expect(switched).toEqual(['emberfall-rpg:mira']);
+    expect(stopped).toEqual(['sess-mira-1', 'sess-lena-2']);
+    expect(benched).toEqual([]);
+    expect(chat.sessionOf(ws.id, 'mira')).toBe('sess-mira-3');
+    expect(chat.sessionOf(ws.id, 'lena')).toBeUndefined();
+    expect(broadcasts.some((b) => b.text.includes('Mira moved off `claude` (claude has 8% left (floor 10%))'))).toBe(
+      true
+    );
+
+    // Next message to an idle low-quota session closes it and spawns fresh on fallback harness.
+    low = false;
+    await chat.postHuman(
+      ws,
+      { channel: 'general', text: '@Lena next step' },
+      { kind: 'human', id: 'admin', name: 'Admin' }
+    );
+    await new Promise((r) => setTimeout(r, 30));
+    expect(chat.sessionOf(ws.id, 'lena')).toBe('sess-lena-4');
+
+    low = true;
+    workingIds.delete('sess-lena-4');
+    await chat.postHuman(
+      ws,
+      { channel: 'general', text: '@Lena after low' },
+      { kind: 'human', id: 'admin', name: 'Admin' }
+    );
+    await new Promise((r) => setTimeout(r, 30));
+    expect(stopped).toContain('sess-lena-4');
+    expect(chat.sessionOf(ws.id, 'lena')).toBe('sess-lena-5');
+
+    expect(chat.sessionState(ws.id, 'lena')).toMatchObject({
+      sessionId: 'sess-lena-5',
+      alive: true,
+      cli: 'claude',
+      model: 'claude-opus-5-6',
+    });
+  });
+
+  it('includes agent-started DM threads in threadsForUser with unread counts', async () => {
+    const { appendMessage, threadsForUser } = await import('../src/agents/chat-store.js');
+    const ws: Workspace = {
+      id: 'ws-dm-threads',
+      name: 'DM Threads',
+      caseName: 'DM-Threads',
+      lead: 'kirana',
+      agents: ['kirana'],
+      channels: [{ id: 'general', name: 'general' }],
+      createdAt: Date.now(),
+    };
+    const root = await appendMessage(ws, {
+      channel: 'dm-kirana',
+      author: { kind: 'agent', id: 'kirana', name: 'Kirana' },
+      text: 'Status update root',
+    });
+    await appendMessage(ws, {
+      channel: 'dm-kirana',
+      thread: root.id,
+      author: { kind: 'agent', id: 'kirana', name: 'Kirana' },
+      text: 'New reply from Kirana',
+    });
+
+    const threads = await threadsForUser(ws.id, 'admin');
+    expect(threads).toHaveLength(1);
+    expect(threads[0].root.id).toBe(root.id);
+    expect(threads[0].unread).toBe(1);
+  });
+
+  it('automatically resumes stalled Lead workflows with pending review tasks after restart', async () => {
+    const { createWorkspace } = await import('../src/agents/workspace-store.js');
+    const { appendMessage } = await import('../src/agents/chat-store.js');
+    const { applyTaskEvent, createTask } = await import('../src/agents/task-store.js');
+
+    await createAgent({ id: 'kirana', name: 'Kirana', role: 'Lead', preferredCli: 'codex' });
+    await createAgent({ id: 'wulan', name: 'Wulan', role: 'Frontend', preferredCli: 'codex' });
+    const ws = await createWorkspace({
+      id: 'kasir-kopi-resume',
+      name: 'Kasir Kopi',
+      caseName: 'Kasir-Kopi',
+      lead: 'kirana',
+      agents: ['kirana', 'wulan'],
+    });
+
+    const root = await appendMessage(ws, {
+      channel: 'general',
+      author: { kind: 'human', id: 'admin', name: 'Admin' },
+      text: 'Build kasir kopi',
+    });
+    await appendMessage(ws, {
+      channel: 'general',
+      thread: root.id,
+      author: { kind: 'agent', id: 'kirana', name: 'Kirana' },
+      text: 'Executing plan',
+      leadWorkflow: {
+        stage: 'goal',
+        title: 'Kasir Kopi',
+      },
+    });
+    const { task: reviewTask } = await createTask({
+      title: 'Build UI',
+      brief: 'Build UI',
+      from: 'kirana',
+      to: 'wulan',
+      caseName: 'Kasir-Kopi',
+      origin: { workspace: ws.id, channel: 'general', thread: root.id },
+    });
+    const t0 = Date.now();
+    await applyTaskEvent(reviewTask.id, { type: 'start', workerSessionId: 'w-1', cli: 'codex', now: t0 });
+    await applyTaskEvent(reviewTask.id, {
+      type: 'result',
+      result: { status: 'done', summary: 'UI ready' },
+      needsReview: true,
+      reviewWhy: 'needs check',
+      now: t0 + 1,
+    });
+
+    const wakes: Array<{ agentId: string; prompt: string }> = [];
+    let working = true;
+    const chat = createChatService({
+      persistSessions: false,
+      start: async (_ws, agent, prompt) => {
+        wakes.push({ agentId: agent.id, prompt });
+        return `sess-${agent.id}-resumed`;
+      },
+      send: async (_id, prompt) => {
+        wakes.push({ agentId: 'kirana', prompt });
+      },
+      alive: () => true,
+      working: () => working,
+      broadcast: () => {},
+      maxWaitMs: 50,
+      sleep: async () => {},
+    });
+
+    // Simulate Lead already working -> skip.
+    await chat.wakeAgent(ws.id, 'kirana', 'initial');
+    wakes.length = 0;
+    expect(await chat.resumeStalledWorkflows()).toBe(0);
+    expect(wakes).toHaveLength(0);
+
+    // Lead is idle (e.g. after server restart) -> automatically nudged for pending review task.
+    working = false;
+    expect(await chat.resumeStalledWorkflows()).toBe(1);
+    await new Promise((r) => setTimeout(r, 40));
+    expect(wakes.some((w) => w.agentId === 'kirana' && w.prompt.includes(reviewTask.id))).toBe(true);
+
+    // Work nobody touched for a day stays asleep.
+    const later = createChatService({
+      persistSessions: false,
+      start: async () => 'never',
+      send: async () => {},
+      alive: () => false,
+      working: () => false,
+      broadcast: () => {},
+      now: () => Date.now() + 25 * 3600_000,
+    });
+    expect(await later.resumeStalledWorkflows()).toBe(0);
   });
 });

@@ -96,11 +96,25 @@ export const LIMIT_RULES: LimitRule[] = [
 
 const HTTP_429_RE = /(?:http|status|error|code)[:\s(]*429\b|\b429\b/i;
 
+const OWN_FAILOVER_NOTICE_PATTERNS = [
+  /\bhit a usage limit on\s+[`'"]?[a-z0-9._-]+[`'"]?/i,
+  /\[ConclaveHub\s*[·-]\s*Automatic Quota Failover\]/i,
+  /\bdid not answer on\s+.+?(?:Starting it once more|Trying the next model on the priority list)/i,
+];
+
+/** Remove ConclaveHub's own failover/status lines so channel history or resume prompts never re-trigger limit detection. */
+export function stripOwnFailoverNotices(text: string): string {
+  return text
+    .split('\n')
+    .filter((line) => !OWN_FAILOVER_NOTICE_PATTERNS.some((re) => re.test(line)))
+    .join('\n');
+}
+
 /** Pure: the first rule the screen tail matches, or null. */
 export function classifyLimit(text: string): LimitVerdict | null {
   // Normalize smart/curly apostrophes (e.g. Codex prints "You’ve hit your usage limit")
   // so ASCII rule strings match reliably across terminal TUIs.
-  const normalized = text.replace(/[\u2018\u2019]/g, "'");
+  const normalized = stripOwnFailoverNotices(text).replace(/[\u2018\u2019]/g, "'");
   const lower = normalized.toLowerCase();
   for (const r of LIMIT_RULES) {
     const at = lower.indexOf(r.text);
@@ -163,7 +177,7 @@ export const LIMIT_WHILE_WORKING_MS = 2 * MIN;
 /** Holds a verdict back while the agent works, until the same one was there for LIMIT_WHILE_WORKING_MS. */
 export function createLimitWatch() {
   const seen = new Map<string, { reason: string; since: number }>();
-  return (id: string, hit: LimitVerdict | null, working: boolean, now: number): LimitVerdict | null => {
+  return <T extends LimitVerdict>(id: string, hit: T | null, working: boolean, now: number): T | null => {
     if (!hit) {
       seen.delete(id);
       return null;

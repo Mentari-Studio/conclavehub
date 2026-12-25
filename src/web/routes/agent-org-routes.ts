@@ -209,7 +209,7 @@ export function registerAgentOrgRoutes(
       await monitor?.refreshFast().catch(() => {}); // the last reading can be ten minutes old
       await switchToRaised(raised, deps);
     }
-    await tick(failover ? deps : { ...deps, limitHit: undefined });
+    await tick(failover ? deps : { ...deps, limitHit: undefined, modelLow: undefined });
   };
   if (!process.env.VITEST) {
     const timer = setInterval(() => {

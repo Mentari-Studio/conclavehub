@@ -21,6 +21,8 @@ import {
 import { buildSnapshot } from '../agents/snapshot.js';
 import { skillIndex } from '../agents/skill-store.js';
 import { workerPrompt, type CliChoice, type DelegationDeps } from '../agents/delegation.js';
+import type { TaskOrigin } from '../agents/task-store.js';
+import type { LimitVerdict } from '../agents/limit-rules.js';
 import { createPickCli, chainOf, providerOf, sourceOf } from '../agents/auto-router.js';
 import { updateWorktree } from '../agents/verify-gate.js';
 import { repositoryOfCase } from '../agents/final-gate.js';
@@ -31,6 +33,7 @@ import { discoverAvailableFreeChoices } from '../agents/free-model-discovery.js'
 import { sanitizeTextForFreeTier } from '../agents/free-providers.js';
 import { isAllowedChoice } from '../agents/sensitive-data.js';
 import { listWorkspaces, type Workspace } from '../agents/workspace-store.js';
+import { getCli } from '../config/cli-registry/index.js';
 import { ORG_ROOT } from '../agents/org-store.js';
 import {
   benchSource,
@@ -38,13 +41,14 @@ import {
   createUsageMonitor,
   parseClaudeOAuthUsage,
   readQuota,
+  readingsFromPlanUsage,
   sourceBlocked,
   type UsageMonitor,
   type UsageReading,
 } from '../agents/usage-monitor.js';
 import { readClaudeOAuthCredentials, refreshClaudeOAuthViaCli } from '../claude-credentials.js';
 import { isAntigravityAvailable } from '../utils/antigravity-cli-resolver.js';
-import { classifyLimit, createLimitWatch, diagnoseSilence } from '../agents/limit-rules.js';
+import { classifyLimit, createLimitWatch, diagnoseSilence, stripOwnFailoverNotices } from '../agents/limit-rules.js';
 import { listDecisions } from '../agents/decision-gate.js';
 import { getDataDir } from '../config/instance.js';
 import { readCustomModelHosts, withWorkingCli } from '../custom-model-hosts.js';
@@ -60,10 +64,53 @@ import { SseEvent } from './sse-events.js';
 import { internalHeader } from './conclavehub-auth.js';
 
 interface Ctx {
-  sessions: Map<string, { paneExit?: unknown; screenBlocked?: boolean; totalCost: number; isWorking?: boolean }>;
+  sessions: Map<
+    string,
+    {
+      paneExit?: unknown;
+      screenBlocked?: boolean;
+      totalCost: number;
+      isWorking?: boolean;
+      mode?: string;
+      launchChoice?: { cli: string; endpoint?: string; model?: string };
+    }
+  >;
   broadcast(event: string, data: unknown): void;
   /** The pane's visible text, or null without a pane. */
   screen(sessionId: string): string | null;
+  /** Resolve the active chat session id for an agent in a workspace when fromSessionId is stale. */
+  resolveAgentSession?(wsId: string, agentId: string): string | undefined;
+  /** Spawn/wake an agent in a workspace when no live session exists. */
+  wakeAgent?(wsId: string, agentId: string, prompt: string, origin?: TaskOrigin): Promise<void>;
+}
+
+/** Detect a quota/rate-limit banner in the tail of a terminal screen for the given CLI. */
+export function detectScreenLimit(
+  text: string,
+  cli?: string,
+  now = Date.now()
+): (LimitVerdict & { resetAt?: number }) | null {
+  if (!text) return null;
+  // Inspect the last 14 non-empty lines so TUI footers/composers (e.g. Codex's 6-line
+  // composer + status bar below "You’ve hit your usage limit") do not push the limit line out.
+  const tail = text
+    .split('\n')
+    .filter((l) => l.trim().length > 0)
+    .slice(-14)
+    .join('\n');
+  const cleanedTail = stripOwnFailoverNotices(tail);
+  // Only a CLI that prints Claude's own format: another one may be showing a Claude banner it read in the chat.
+  if (cli && getCli(cli)?.capabilities.external === false) {
+    const claude = detectUsageLimitPause(cleanedTail, now);
+    if (claude) {
+      return {
+        reason: claude.matched.slice(0, 200),
+        kind: 'usage',
+        resetAt: Math.max(claude.resetAt, now + 60_000),
+      };
+    }
+  }
+  return classifyLimit(cleanedTail);
 }
 
 /** Basic credentials of this server, when it has a password (single-user mode). */
@@ -215,9 +262,17 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
     onChange: (readings) => ctx.broadcast(SseEvent.AgentUsage, { readings }),
   });
 
+  function currentReadings(now = Date.now()): Map<string, UsageReading> {
+    const next = new Map(monitor.readings());
+    for (const r of readingsFromPlanUsage(getLatestPlanUsage(), now)) {
+      if (r.remainingPct !== undefined) next.set(r.source, r);
+    }
+    return next;
+  }
+
   let merging: Promise<void> = Promise.resolve();
   const pickChoice = createPickCli(
-    () => monitor.readings(),
+    () => currentReadings(),
     undefined,
     async (task, agent) => {
       const ws = (await listWorkspaces()).find((w) => w.caseName === task.caseName);
@@ -471,7 +526,9 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
     },
     modelLow: async (c) => {
       const quota = await readQuota();
-      const low = (key: string) => sourceBlocked(key, monitor.readings(), quota, Date.now());
+      const now = Date.now();
+      const readings = currentReadings(now);
+      const low = (key: string) => sourceBlocked(key, readings, quota, now);
       return low(sourceOf(c)) ?? (c.model ? low(`${sourceOf(c)}#${c.model}`) : undefined);
     },
     pickCli: async (task, agent) => {
@@ -483,21 +540,29 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
       ctx.broadcast(SseEvent.AgentTask, { task, change });
       // Event-driven parent wake: when a delegated child task finishes or needs review,
       // post to the parent session's inbox and wake it if idle so parent agents don't poll.
-      if (
-        task.from !== ORG_ROOT &&
-        task.fromSessionId &&
-        (change === 'done' || change === 'failed' || change === 'review')
-      ) {
-        const parent = ctx.sessions.get(task.fromSessionId);
-        if (parent && !parent.paneExit) {
-          const summary = task.result?.summary || task.reason || `status ${task.state}`;
-          const note =
-            `[ConclaveHub · Task ${task.state}] "${task.title}" (${task.id}) assigned to ${task.to}: ${summary.slice(0, 600)}` +
-            (task.state === 'review' ? ' — Inspect with task_result and call accept_task or reject_task.' : '');
+      if (task.from !== ORG_ROOT && (change === 'done' || change === 'failed' || change === 'review')) {
+        const summary = task.result?.summary || task.reason || `status ${task.state}`;
+        const note =
+          `[ConclaveHub · Task ${task.state}] "${task.title}" (${task.id}) assigned to ${task.to}: ${summary.slice(0, 600)}` +
+          (task.state === 'review' ? ' — Inspect with task_result and call accept_task or reject_task.' : '');
+        const directParent = task.fromSessionId ? ctx.sessions.get(task.fromSessionId) : undefined;
+        const fallbackId =
+          (!directParent || directParent.paneExit) && task.origin?.workspace
+            ? ctx.resolveAgentSession?.(task.origin.workspace, task.from)
+            : undefined;
+        const fallbackParent = fallbackId ? ctx.sessions.get(fallbackId) : undefined;
+        const parentSessionId =
+          directParent && !directParent.paneExit
+            ? task.fromSessionId
+            : fallbackParent && !fallbackParent.paneExit
+              ? fallbackId
+              : undefined;
+        const parent = parentSessionId ? ctx.sessions.get(parentSessionId) : undefined;
+        if (parentSessionId && parent && !parent.paneExit) {
           void app
             .inject({
               method: 'POST',
-              url: `/api/sessions/${encodeURIComponent(task.fromSessionId)}/inbox`,
+              url: `/api/sessions/${encodeURIComponent(parentSessionId)}/inbox`,
               headers: { 'content-type': 'application/json', ...internalAuthHeaders() },
               payload: { text: note },
             })
@@ -506,29 +571,24 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
             void app
               .inject({
                 method: 'POST',
-                url: `/api/sessions/${encodeURIComponent(task.fromSessionId)}/input`,
+                url: `/api/sessions/${encodeURIComponent(parentSessionId)}/input`,
                 headers: { 'content-type': 'application/json', ...internalAuthHeaders() },
                 payload: { input: `${note.replace(/[\r\n]+/g, ' ')}\r` },
               })
               .catch(() => undefined);
           }
+        } else if (task.origin?.workspace && ctx.wakeAgent) {
+          void ctx.wakeAgent(task.origin.workspace, task.from, note, task.origin).catch(() => undefined);
         }
       }
     },
     limitHit(id) {
       const text = ctx.screen(id);
       if (!text) return null;
-      const claude = detectUsageLimitPause(text);
-      if (claude)
-        return { reason: claude.matched.slice(0, 200), resetAt: Math.max(claude.resetAt, Date.now() + 60_000) };
-      // Inspect the last 14 non-empty lines so TUI footers/composers (e.g. Codex's 6-line
-      // composer + status bar below "You’ve hit your usage limit") do not push the limit line out.
-      const tail = text
-        .split('\n')
-        .filter((l) => l.trim().length > 0)
-        .slice(-14)
-        .join('\n');
-      return limitWatch(id, classifyLimit(tail), !!ctx.sessions.get(id)?.isWorking, Date.now());
+      const session = ctx.sessions.get(id);
+      const cli = session?.launchChoice?.cli ?? session?.mode;
+      const now = Date.now();
+      return limitWatch(id, detectScreenLimit(text, cli, now), !!session?.isWorking, now);
     },
     whySilent(id) {
       const s = ctx.sessions.get(id);
@@ -604,7 +664,8 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
     const quota = await readQuota();
     const agents = (await listAgents()).filter((a) => ws.agents.includes(a.id) && a.id !== ws.lead);
     const now = Date.now();
-    const out = (key: string) => sourceBlocked(key, monitor.readings(), quota, now);
+    const readings = currentReadings(now);
+    const out = (key: string) => sourceBlocked(key, readings, quota, now);
     const choices = agents
       .filter((a) => !a.host || a.host === 'local')
       .flatMap((a) =>

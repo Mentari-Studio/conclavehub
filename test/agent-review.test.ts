@@ -10,11 +10,13 @@ import {
   applyOneShot,
   DAILY_REVIEW_BUDGET,
   extractJsonObject,
+  fill,
   needsVerification,
   onAgentHookEvent,
   REVIEW_PROMPT,
   runReview,
   safeTranscriptPath,
+  withModel,
   type ReviewSession,
 } from '../src/agents/review.js';
 import { claudeProjectsDir } from '../src/utils/claude-transcript.js';
@@ -144,6 +146,14 @@ describe('review', () => {
     });
     expect((await listSkills('os')).map((k) => k.name)).toEqual(['release']);
     expect((await searchAgentSessions('os', 'release flow'))[0].kind).toBe('summary');
+  });
+
+  it('puts the model before `--`, where it is a setting and not part of the prompt', () => {
+    const { oneShot, modelArgs } = getCli('claude')!.capabilities.review!;
+    const args = withModel(fill(oneShot!, { prompt: 'hi' }), modelArgs, 'haiku');
+    expect(args.slice(-4)).toEqual(['--model', 'haiku', '--', 'hi']);
+    expect(withModel(['exec', 'hi'], ['-m', '{model}'], 'mini')).toEqual(['exec', 'hi', '-m', 'mini']);
+    expect(withModel(['exec', 'hi'], ['-m', '{model}'], undefined)).toEqual(['exec', 'hi']);
   });
 
   it('registry: claude forks, codex/opencode one-shot, argv placeholders only', () => {

@@ -69,6 +69,7 @@ const DSH_SEQ_MAX_SESSIONS = 500;
 
 import { existingMcpConfigPath } from '../../agents/snapshot.js';
 import { onAgentHookEvent, reviewSessionOf } from '../../agents/review.js';
+import { transcriptFile } from '../server/agent-team-routes.js';
 
 export function registerHookEventRoutes(
   app: FastifyInstance,
@@ -360,9 +361,11 @@ export function registerHookEventRoutes(
       (event === 'stop' || event === 'prompt_submitted') &&
       hooksAvailableForMode(session.mode, sessionHookOptions(session))
     ) {
-      const agentReply = await onAgentHookEvent(event, data ?? undefined, reviewSessionOf(session)).catch(
-        () => undefined
-      );
+      const agentReply = await onAgentHookEvent(
+        event,
+        data ?? undefined,
+        reviewSessionOf(session, () => transcriptFile(session))
+      ).catch(() => undefined);
       // Sent as a string: the global envelope hook would wrap an object in {success,data},
       // and claude reads `decision` only at the top level of the hook's stdout.
       if (agentReply) return reply.type('application/json').send(JSON.stringify(agentReply));

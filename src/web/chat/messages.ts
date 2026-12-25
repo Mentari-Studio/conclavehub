@@ -353,14 +353,16 @@ export function evaluateLeadWatchdog(opts: {
   }
   if (workflow.stage === 'goal' && workflow.tasks?.length) {
     const nextPending = workflow.tasks.find((t) => t.status === 'pending');
-    const hasActive = threadTasks.some(
-      (t) => t.state === 'blocked' || t.state === 'queued' || t.state === 'running' || t.state === 'review'
-    );
-    if (nextPending && !hasActive) {
+    const hasProgress = threadTasks.some((t) => t.state === 'queued' || t.state === 'running' || t.state === 'review');
+    if (nextPending && !hasProgress) {
+      const blockedCount = threadTasks.filter((t) => t.state === 'blocked').length;
+      const blockedNote = blockedCount
+        ? ` (${blockedCount} downstream task${blockedCount === 1 ? ' is' : 's are'} blocked waiting on it)`
+        : '';
       return {
         kind: 'execution_stall',
         key: `${workflowMsgId}:exec:${nextPending.id}`,
-        prompt: `[SOP Watchdog] Checklist step "${nextPending.id}" (${nextPending.label}) is pending with no active worker. Call delegate_task(plan_step_id="${nextPending.id}", ...) now.`,
+        prompt: `[SOP Watchdog] Checklist step "${nextPending.id}" (${nextPending.label}) is pending with no active worker${blockedNote}. Call delegate_task(plan_step_id="${nextPending.id}", ...) now.`,
       };
     }
   }

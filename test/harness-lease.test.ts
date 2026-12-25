@@ -91,4 +91,19 @@ describe('HarnessLeaseManager & auto-router fallback', () => {
       expect(choice.skipped).toContain('leased by Alice');
     }
   });
+
+  it('big work waits for the busy model instead of starting on a free cloud model', async () => {
+    const chain = [{ cli: 'claude' }, { cli: 'opencode', endpoint: 'or', model: 'a:free' }];
+    const pick = createPickCli(
+      () => new Map(),
+      () => 1000,
+      undefined,
+      async () => (c) => !!c.model?.endsWith(':free'),
+      undefined,
+      (c) => (c.cli === 'claude' ? 'in use by Alice' : undefined)
+    );
+    const big = { ...makeTask('t3'), brief: 'x'.repeat(700) };
+    expect(await pick(big, makeAgent('b', chain))).toEqual({ hold: 'waiting for its turn: in use by Alice' });
+    expect(await pick({ ...makeTask('t4'), brief: 'small' }, makeAgent('b', chain))).toMatchObject({ model: 'a:free' });
+  });
 });

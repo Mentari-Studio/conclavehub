@@ -861,7 +861,8 @@ const AGENT_TOOL_DEFINITIONS: ToolDefinition[] = [
               tests: {
                 type: 'string',
                 maxLength: 500,
-                description: 'What must be tested for this step: normal cases, edge cases, errors',
+                description:
+                  'What must be tested for this step: normal cases, edge cases, errors, and how someone could get around a rule',
               },
               parallel: {
                 type: 'boolean',
