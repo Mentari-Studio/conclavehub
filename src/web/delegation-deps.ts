@@ -469,6 +469,11 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
     releaseHarness: (task) => {
       defaultHarnessLeases.releaseByTask(task.id);
     },
+    modelLow: async (c) => {
+      const quota = await readQuota();
+      const low = (key: string) => sourceBlocked(key, monitor.readings(), quota, Date.now());
+      return low(sourceOf(c)) ?? (c.model ? low(`${sourceOf(c)}#${c.model}`) : undefined);
+    },
     pickCli: async (task, agent) => {
       const picked = await pickChoice(task, agent);
       if ('hold' in picked || !picked.endpoint) return picked;

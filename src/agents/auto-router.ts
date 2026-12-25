@@ -63,6 +63,13 @@ export function chainOf(agent: AgentProfile, defaultCliChain?: CliChoice[], opts
   return dedupeChoices([...base, ...opts.freeFallbackTail]);
 }
 
+/** Entries the user added, or moved ahead of another one, between two versions of a chain. */
+export function raisedChoices(before: CliChoice[], after: CliChoice[]): CliChoice[] {
+  const old = before.map(choiceKey);
+  const rank = (c: CliChoice) => old.indexOf(choiceKey(c));
+  return after.filter((c, i) => rank(c) < 0 || after.slice(i + 1).some((y) => rank(y) >= 0 && rank(y) < rank(c)));
+}
+
 export const sourceOf = (c: CliChoice) => c.endpoint ?? c.cli;
 
 /**

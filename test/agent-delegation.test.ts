@@ -4,8 +4,16 @@ import { join } from 'node:path';
 import { createAgent, agentsRoot } from '../src/agents/agent-store.js';
 import { canDelegate, delegatesOf, orgSliceItems, OrgSchema, writeOrg, readOrg } from '../src/agents/org-store.js';
 import { reduceTask, listTasks, type Task } from '../src/agents/task-store.js';
-import { cancelTask, delegate, reportResult, tick, type DelegationDeps } from '../src/agents/delegation.js';
+import {
+  cancelTask,
+  delegate,
+  reportResult,
+  switchToRaised,
+  tick,
+  type DelegationDeps,
+} from '../src/agents/delegation.js';
 import { setEstop } from '../src/agents/estop.js';
+import { raisedChoices } from '../src/agents/auto-router.js';
 import { resetConclaveHubDbForTests } from '../src/agents/conclavehub-db.js';
 import { recordThreadTokens, setThreadTokenLimit, threadTokens } from '../src/agents/thread-tokens.js';
 
@@ -107,6 +115,29 @@ describe('task state machine', () => {
 });
 
 describe('delegation', () => {
+  it('moves running work off a model that is running out when the user puts another one in the order', async () => {
+    const claude = { cli: 'claude', model: 'haiku' };
+    const luna = { cli: 'codex', model: 'luna' };
+    const free = { cli: 'opencode', model: 'free' };
+    expect(raisedChoices([claude, free], [claude, luna, free])).toEqual([luna]);
+    expect(raisedChoices([claude, free, luna], [claude, luna, free])).toEqual([luna]);
+    expect(raisedChoices([claude, luna, free], [luna, free])).toEqual([]); // a removal raises nothing
+
+    let next: typeof luna = claude;
+    let low: string | undefined = undefined;
+    const f = fakeDeps({ pickCli: async () => next, modelLow: async () => low });
+    const { task } = await delegate({ from: 'human', to: 'coder', title: 'Build', brief: 'b' }, f.deps);
+    next = luna;
+    expect(await switchToRaised([luna], f.deps)).toEqual([]); // enough quota: it stays
+    low = 'claude has 8% left (floor 10%)';
+    expect(await switchToRaised([free], f.deps)).toEqual([]); // the router would not use the new entry
+    expect(f.stopped).toEqual([]);
+    expect(await switchToRaised([luna], f.deps)).toEqual([task.id]);
+    expect(f.stopped).toEqual([task.workerSessionId]);
+    await tick(f.deps);
+    expect((await listTasks())[0]).toMatchObject({ state: 'running', cli: 'codex', model: 'luna', attempts: 2 });
+  });
+
   it('holds a capped thread and resumes its workers when the limit is removed', async () => {
     const f = fakeDeps({ threadBudgetReached: (origin) => threadTokens(origin).reached });
     const origin = { workspace: 'ws', channel: 'general', thread: 'm-one' };

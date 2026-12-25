@@ -27,7 +27,7 @@ import { isWorkspaceMember } from '../../agents/chat-access.js';
 import { z } from 'zod';
 import { AgentStoreError, getAgent, listAgents, updateAgent } from '../../agents/agent-store.js';
 import { discoverAvailableFreeChoices } from '../../agents/free-model-discovery.js';
-import { dedupeChoices } from '../../agents/auto-router.js';
+import { dedupeChoices, raisedChoices } from '../../agents/auto-router.js';
 import { getDataDir } from '../../config/instance.js';
 import { readCustomModelHosts } from '../../custom-model-hosts.js';
 import { readPaBriefSchedule, runScheduledPaBriefs, writePaBriefSchedule } from '../../cron/pa-brief-scheduler.js';
@@ -70,6 +70,7 @@ import {
   delegate,
   rejectTask,
   reportResult,
+  switchToRaised,
   tick,
   type DelegationDeps,
 } from '../../agents/delegation.js';
@@ -201,11 +202,18 @@ export function registerAgentOrgRoutes(
     return monitor.refreshFast(forceProbe ? { force: true } : undefined);
   };
 
+  const pass = async (raised: CliChoice[] = []): Promise<void> => {
+    // The switch turns off failover only: deadlines and queued tasks still need the pass.
+    const failover = readDaemonConfig().quotaFailover.enabled;
+    if (failover && raised.length) {
+      await monitor?.refreshFast().catch(() => {}); // the last reading can be ten minutes old
+      await switchToRaised(raised, deps);
+    }
+    await tick(failover ? deps : { ...deps, limitHit: undefined });
+  };
   if (!process.env.VITEST) {
     const timer = setInterval(() => {
-      // The switch turns off failover only: deadlines and queued tasks still need the pass.
-      const failover = readDaemonConfig().quotaFailover.enabled;
-      void tick(failover ? deps : { ...deps, limitHit: undefined }).catch((e) => console.warn('[tasks] tick:', e));
+      void pass().catch((e) => console.warn('[tasks] tick:', e));
     }, 15_000);
     // Human decision 2026-11-29: every quota source every 10 min, first read shortly after boot.
     const usage = setInterval(() => {
@@ -467,7 +475,15 @@ export function registerAgentOrgRoutes(
         })
         .strict()
         .parse(req.body ?? {});
-      return { success: true, data: await writeQuota(b) };
+      const before = await readQuota();
+      const saved = await writeQuota(b);
+      const raised = [
+        ...raisedChoices(before.defaultCliChain, saved.defaultCliChain),
+        ...raisedChoices(before.defaultWorkerCliChain, saved.defaultWorkerCliChain),
+      ];
+      // Not awaited: moving running work stops sessions, and the settings page waits for this answer.
+      void pass(raised).catch((e) => console.warn('[tasks] model order:', e));
+      return { success: true, data: saved };
     } catch (err) {
       return agentErrorReply(reply, err);
     }

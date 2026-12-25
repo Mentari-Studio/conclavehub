@@ -61,6 +61,8 @@ export interface DelegationDeps {
   sessionAlive(sessionId: string): boolean;
   sessionCostUsd(sessionId: string): number | undefined;
   stopSession(sessionId: string): Promise<void>;
+  /** Why this model should take no new work (below its quota floor, or resting); undefined = it is fine. */
+  modelLow?: (c: CliChoice) => Promise<string | undefined>;
   /** Auto-router (P3 §7): which CLI to run, or why the task must wait. */
   pickCli(task: Task, agent: AgentProfile): Promise<CliChoice | { hold: string; exhausted?: boolean }>;
   notify(task: Task, change: string): void;
@@ -576,6 +578,40 @@ export async function tick(deps: DelegationDeps): Promise<string[]> {
 }
 
 /**
+ * The user put models in the team's order while work runs: a task whose own model is running out moves to one of
+ * them now, instead of when it stops halfway. Its worktree stays. Returns the ids that moved.
+ */
+export async function switchToRaised(raised: CliChoice[], deps: DelegationDeps): Promise<string[]> {
+  const moved: string[] = [];
+  if (!raised.length || !deps.modelLow) return moved;
+  for (const t of await listTasks()) {
+    const sid = t.workerSessionId;
+    if (t.state !== 'running' || !sid || !t.cli) continue;
+    const low = await deps.modelLow({ cli: t.cli, model: t.model, endpoint: t.endpoint });
+    const agent = low ? await getAgent(t.to) : undefined;
+    if (!agent || agent.cliChain?.length) continue; // an agent with its own list does not follow the team's
+    const pick = await deps.pickCli(t, agent);
+    if ('hold' in pick) continue;
+    if (!raised.some((c) => c.model === pick.model && (c.endpoint ?? c.cli) === (pick.endpoint ?? pick.cli))) continue;
+    const next = await applyTaskEvent(t.id, {
+      type: 'requeue',
+      reason: `model order changed: ${low}`.slice(0, 500),
+      expectedWorkerSessionId: sid,
+      verifyFeedback: t.verifyFeedback,
+      now: now(deps),
+    }).catch((err: unknown) => {
+      if (!(err instanceof AgentStoreError)) throw err; // it finished or moved in the meantime
+    });
+    if (!next) continue;
+    await deps.stopSession(sid).catch(() => {});
+    deps.releaseHarness?.(t);
+    deps.notify(next, 'rerouted');
+    moved.push(t.id);
+  }
+  return moved;
+}
+
+/**
  * After a failed check the next entry of this agent's own CLI chain takes over (the user orders it, cheap first).
  * Returns the key to skip, or undefined when no other entry can run now: then the same model tries again. Never
  * reaches outside that chain, so a worker limited to free models stays on free models.
@@ -833,11 +869,15 @@ const reportNudges = new Map<string, { count: number; at: number }>();
 /** A worker whose turn ended without `report_result` is told so (twice at most): its task would wait for the deadline. */
 export async function nudgeIdleWorker(
   sessionId: string,
-  send: (sessionId: string, prompt: string) => Promise<void>
+  send: (sessionId: string, prompt: string) => Promise<void>,
+  at = Date.now()
 ): Promise<boolean> {
   const t = (await listTasks()).find((x) => x.workerSessionId === sessionId && x.state === 'running');
   const sent = reportNudges.get(sessionId)?.count ?? 0;
   if (!t || sent >= 2) return false;
+  // A CLI also goes idle right after it boots, before the task text is typed in: a reminder then would be all it reads.
+  // shortcut: a turn that really ends this early gets no reminder, track the prompt's delivery if that shows up.
+  if (at - (t.startedAt ?? 0) < 30_000) return false;
   reportNudges.set(sessionId, { count: sent + 1, at: Date.now() });
   await send(
     sessionId,

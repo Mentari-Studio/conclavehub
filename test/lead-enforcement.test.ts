@@ -974,8 +974,11 @@ describe('a worker that stalls', () => {
     expect((await getTask(task.id))!.workerSessionId).toBe(id);
     const silent = async () => {
       const sid = (await getTask(task.id))!.workerSessionId!;
-      await nudgeIdleWorker(sid, async () => {});
-      await nudgeIdleWorker(sid, async () => {});
+      // Idle right after its start: the CLI has just booted and the task text is still on its way.
+      expect(await nudgeIdleWorker(sid, async () => {})).toBe(false);
+      const later = Date.now() + 120_000;
+      await nudgeIdleWorker(sid, async () => {}, later);
+      await nudgeIdleWorker(sid, async () => {}, later);
       await tick(deps);
     };
     // A lost connection may be a one-off: the same model starts once more before the next one takes over.
