@@ -20,6 +20,8 @@ export const TaskResultSchema = z
     summary: z.string().min(1).max(4000),
     files: z.array(z.string().max(500)).max(100).default([]),
     evidence: z.array(z.string().max(1000)).max(50).default([]),
+    /** Problems this worker found in finished work: the plan does not close over them. */
+    needs_fix: z.array(z.string().min(1).max(500)).max(20).optional(),
   })
   .strict();
 export type TaskResult = z.infer<typeof TaskResultSchema>;

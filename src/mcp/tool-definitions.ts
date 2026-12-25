@@ -667,6 +667,13 @@ const AGENT_TOOL_DEFINITIONS: ToolDefinition[] = [
         summary: { type: 'string', minLength: 1, maxLength: 4000 },
         files: { type: 'array', items: { type: 'string', maxLength: 500 }, maxItems: 100 },
         evidence: { type: 'array', items: { type: 'string', maxLength: 1000 }, maxItems: 50 },
+        needs_fix: {
+          type: 'array',
+          items: { type: 'string', maxLength: 500 },
+          maxItems: 20,
+          description:
+            'Faults you found in finished work of others, one line each. The plan stays open until they are fixed.',
+        },
       },
       required: ['status', 'summary'],
       additionalProperties: false,

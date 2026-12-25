@@ -727,6 +727,10 @@ export function createToolRunner(deps: ToolRunnerDeps) {
         files: Array.isArray(args.files) ? args.files.filter((f) => typeof f === 'string').slice(0, 100) : [],
         evidence: Array.isArray(args.evidence) ? args.evidence.filter((f) => typeof f === 'string').slice(0, 50) : [],
       };
+      const fixes = Array.isArray(args.needs_fix)
+        ? args.needs_fix.filter((f) => typeof f === 'string' && f.trim())
+        : [];
+      if (fixes.length) body.needs_fix = fixes.slice(0, 20);
       return agentCall({ method: 'POST', path: '/api/agents/self/report', body }, signal);
     },
     async workspaces_overview(_args, signal) {

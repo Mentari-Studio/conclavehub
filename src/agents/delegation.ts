@@ -693,6 +693,14 @@ export async function reportResult(workerSessionId: string, raw: unknown, deps: 
     needsReview = true;
     reviewWhy = `the worker reports it as ${result.status}`;
   }
+  if (t.planStepId && result.needs_fix?.length) {
+    needsReview = true;
+    reviewWhy =
+      `it found problems that must be fixed before the plan closes: ${result.needs_fix.map((f, i) => `(${i + 1}) ${f}`).join(' ')}`.slice(
+        0,
+        2000
+      );
+  }
   const mergeFirst = result.status === 'done' && !needsReview && mergesOnDone(t, deps);
   let next = await applyTaskEvent(t.id, {
     type: 'result',
@@ -880,6 +888,12 @@ export function workerPrompt(t: Task, senderName: string): string {
     '{status: done|partial|blocked|failed, summary, files (paths you changed or made), evidence (commands run,',
     `test output lines)}. The summary is posted in the thread as your reply to ${senderName}: write it as that`,
     'chat message (what you did, what is left), not a report. Your sender reads only that, not this conversation.',
+    ...(t.planStepId
+      ? [
+          'If you found a fault in work that is already finished and it is not yours to fix, list it in `needs_fix` (one',
+          'line each: what is wrong, where, whose step). It is then fixed and you check again. Leave out wishes and ideas.',
+        ]
+      : []),
     t.deadlineMinutes ? `You have ${t.deadlineMinutes} minutes; the task is cancelled after that.` : '',
   ]
     .filter((l, i, a) => l || a[i - 1])

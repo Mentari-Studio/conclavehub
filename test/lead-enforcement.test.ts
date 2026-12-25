@@ -636,6 +636,19 @@ describe('a step that needs the lead', () => {
     expect(prompts.filter((p) => /needs your check|failed:/.test(p.prompt))).toHaveLength(1);
   });
 
+  it('stays open when the check itself is done but found faults, until the lead sends it round again', async () => {
+    const deps = workers({});
+    const { task } = await delegate({ ...step, title: 'Check all' }, deps);
+    const found = await reportResult(
+      task.workerSessionId!,
+      { status: 'done', summary: 'Checked', evidence: ['e'], needs_fix: ['wrong total in report.js (coder)'] },
+      deps
+    );
+    expect(found.state).toBe('review');
+    expect(found.reason).toContain('(1) wrong total in report.js (coder)');
+    expect((await rejectTask(task.id, 'lead', 'fixed, check again', deps)).state).not.toBe('failed');
+  });
+
   it('brings what was merged meanwhile into the worktree of a step that runs again', async () => {
     const dir = join(getCasesDir(), 'enf-update');
     const wt = join(getCasesDir(), 'enf-update-wt');
