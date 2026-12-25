@@ -356,6 +356,7 @@ export interface JudgeInput {
   testsExpected?: string;
   /** Only these tools (the final check: those that passed for a step). */
   only?: string[];
+  /** Only the tests, for one yes or no: pytest stops at the first red one, the rest would only wait out time limits. */
   testsOnly?: boolean;
 }
 
@@ -384,8 +385,9 @@ export async function judge(input: JudgeInput): Promise<VerifyRunResult | null> 
   const passed: string[] = [];
   const known: string[] = [];
   let exitCode = 1;
+  const firstRed = input.testsOnly ? 'export PYTEST_ADDOPTS="$PYTEST_ADDOPTS -x"; ' : '';
   const run = async (c: Check, where: string, p: Project) =>
-    runVerifyCommand(typeof c.command === 'string' ? c.command : c.command(p), where, CHECK_TIMEOUT_MS);
+    runVerifyCommand(firstRed + (typeof c.command === 'string' ? c.command : c.command(p)), where, CHECK_TIMEOUT_MS);
 
   if (checks.some((c) => c.kind === 'test')) {
     const wrote = changed?.some((f) => TEST_CODE.test(f));

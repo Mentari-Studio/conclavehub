@@ -162,7 +162,10 @@ export function testsBrief(
         `\n${LOSE_ANSWER.py}\n\n${LOSE_ANSWER.js}\n` +
         '\nOne that cannot happen in this product goes in `skipped_drills` of report_result as "id: why".\n'
       : '') +
-    '\nConclaveHub runs your tests when you call report_result and refuses them when they pass already.'
+    '\nRed is what they must be, so do not run them all to look at it: every button that is not there yet waits out its ' +
+    'time limit. Let a browser test wait at most 2 seconds for an element, and run only a test you doubt. Work out every ' +
+    'expected number from the data of that test, step by step. ' +
+    'ConclaveHub runs your tests when you call report_result and refuses them when they pass already.'
   );
 }
 
