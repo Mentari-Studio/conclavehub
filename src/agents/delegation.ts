@@ -742,10 +742,13 @@ async function settleReport(workerSessionId: string, raw: unknown, deps: Delegat
   const t = (await listTasks()).find((x) => x.workerSessionId === workerSessionId && x.state === 'running');
   if (!t) throw new AgentStoreError('This session is not working on a task', 'forbidden');
 
+  if (t.chooseChecks && result.status === 'partial') result.status = 'done';
   if (t.chooseChecks && t.caseName && result.status === 'done')
     await saveChoice(t.caseName, await resolveCasePath(t.caseName), result.checks, t.to, t.verifyCommand);
 
-  if (t.testsFor && result.status === 'done') {
+  if (t.testsFor && result.status !== 'failed') {
+    // "partial" is no way around the check: tests are taken, or refused with the reason.
+    result.status = 'done';
     try {
       await lockTests(t, result.skipped_drills);
     } catch (err) {

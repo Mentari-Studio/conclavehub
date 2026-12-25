@@ -228,9 +228,11 @@ export async function lockTests(task: Task, skipped: string[] = []): Promise<voi
   if (other.length) refuse(`Only tests belong here; take these back out: ${other.slice(0, 10).join(', ')}.`);
   const texts = await Promise.all(tests.map((f) => readFile(join(dir, f), 'utf8').catch(() => '')));
   if (!texts.some((x) => ASSERTS.test(x))) refuse('The tests check nothing: no assertion in them.');
+  // All at once: only a few refusals are left before the step goes on without these tests.
+  const faults: string[] = [];
   const skips = tests.filter((_, i) => SKIPS.test(texts[i]));
   if (skips.length)
-    refuse(
+    faults.push(
       `Tests in ${skips.join(', ')} can be skipped, and a skipped test proves nothing. Make them run: add what they need ` +
         '(a browser for a page, for example) to the test packages of the project.'
     );
@@ -243,7 +245,7 @@ export async function lockTests(task: Task, skipped: string[] = []): Promise<voi
     const excused = (id: string) => skipped.some((s) => new RegExp(`^(drill:)?${id}\\s*:.{10,}`).test(s));
     const open = Object.keys(DRILLS).filter((id) => !inName(id) && !excused(id));
     if (open.length)
-      refuse(
+      faults.push(
         `No test and no reason for: ${open.map((id) => `drill:${id} (${DRILLS[id]})`).join('; ')}. ` +
           'Write the test with that mark in its name, or give the reason in skipped_drills.'
       );
@@ -251,9 +253,10 @@ export async function lockTests(task: Task, skipped: string[] = []): Promise<voi
     if (inName('phone') && !excused('resend')) {
       const first = Object.values(locksOf(task)).sort((a, b) => a.at - b.at)[0];
       const weak = await weakResend(dir, first?.commit ?? 'HEAD');
-      if (weak) refuse(weak);
+      if (weak) faults.push(weak);
     }
   }
+  if (faults.length) refuse(faults.join('\n'));
 
   // shortcut: a suite that was red before counts as red here; compare with the main checkout if that ever happens.
   const res = await runTests(task.caseName, dir);

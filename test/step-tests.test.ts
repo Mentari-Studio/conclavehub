@@ -199,8 +199,11 @@ it('takes the resend drill of a page only when it loses the answer of something 
       'test/sum.test.js': `${TEST.replace('adds', 'drill:phone')}${TEST.split('\n')[1].replace('adds', 'drill:resend')}\n${extra}`,
     });
   const call = (address: string) => `const x = (page) => loseAnswer(page, ${address}, () => page.click('b'));\n`;
-  await write('');
-  await expect(report(writer, { skipped_drills })).rejects.toThrow('does not lose an answer');
+  // Neither "partial" nor "blocked" gets around it, and every fault is named at once.
+  await write("t.skip('later');\n");
+  await expect(report(writer, { status: 'partial', skipped_drills: skipped_drills.slice(1) })).rejects.toThrow(
+    /can be skipped[^]*reason for: drill:many[^]*does not lose an answer/
+  );
   await write(LOSE_ANSWER.js.replace('await route.abort()', 'await route.continue()') + call("'**/payments'"));
   await expect(report(writer, { skipped_drills })).rejects.toThrow('does not lose an answer');
   await write(`${LOSE_ANSWER.js}\n${call("'**/api/debts/*/paid'")}`);
