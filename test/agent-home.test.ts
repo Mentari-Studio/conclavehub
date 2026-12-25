@@ -1,6 +1,6 @@
 /** An agent session's own settings folder: the user's login and history stay, their MCP servers, skills and rules do not. */
 import fs from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse as parseToml } from 'smol-toml';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -158,6 +158,7 @@ describe.skipIf(process.platform === 'win32')('agent home', () => {
       ultracode: true,
       disableClaudeAiConnectors: true,
     });
+    expect(settings.claudeMdExcludes).toContain(join(homedir(), '.claude/**'));
     expect(settings.hooks).toBeUndefined();
     expect(settings.enabledPlugins).not.toHaveProperty('a@b');
 

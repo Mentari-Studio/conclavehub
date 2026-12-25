@@ -280,8 +280,8 @@ const CLAUDE_SETTINGS_KEPT = [
  */
 export function claudeAgentSettings(sessionId: string, settings: Record<string, unknown>): string {
   let user: Record<string, unknown> = {};
+  const dir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
   try {
-    const dir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
     user = JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf-8')) as Record<string, unknown>;
   } catch {
     // no settings file, or not JSON (Claude itself ignores it then too)
@@ -297,6 +297,8 @@ export function claudeAgentSettings(sessionId: string, settings: Record<string, 
     disableBundledSkills: true,
     enableArtifact: false,
     enabledPlugins: { 'cc-plugin-easel@builtin': false },
+    // A project under the home folder gets ~/.claude/CLAUDE.md as a parent folder's file, even without user settings.
+    claudeMdExcludes: [...new Set([dir, join(homedir(), '.claude')])].map((d) => `${d}/**`),
     ...settings,
   };
   writeFileSync(p, JSON.stringify(all, null, 2), { mode: 0o600 });
