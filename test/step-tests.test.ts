@@ -176,7 +176,10 @@ it('lets the Lead unlock a wrong test, and nobody else', async () => {
 
 it('asks for every drill: a test with its mark, or the reason why not', async () => {
   const { writer } = await plan(true);
-  await put(writer.worktreePath!, { 'test/sum.test.js': TEST.replace('adds', 'adds drill:totals') });
+  const wt = writer.worktreePath!;
+  await put(wt, { 'test/sum.test.js': `// drill:kill is covered\n${TEST.replace("t('adds'", "t.skip('adds'")}` });
+  await expect(report(writer)).rejects.toThrow('a skipped test proves nothing');
+  await put(wt, { 'test/sum.test.js': `// drill:kill is covered\n${TEST.replace('adds', 'adds drill:totals')}` });
   await expect(report(writer, { skipped_drills: ['phone: no page at all'] })).rejects.toThrow(
     /No test and no reason for: drill:many .*drill:kill .*drill:resend .*drill:together [^:]*:[^;]*\. Write/
   );

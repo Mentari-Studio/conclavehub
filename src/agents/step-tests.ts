@@ -108,10 +108,10 @@ export function testsBrief(
     '- Where the plan leaves a name, address or format open, choose it, and say it in a comment at the top of the test ' +
     'file: the maker builds exactly that.\n' +
     '- A test sets up its own data and picks a free port. It fails now for one reason only: what must hold does not hold yet.\n' +
-    '- Change only tests, and the files that make them run (packages, test configuration). Build nothing of the step.\n' +
+    '- Change only tests, and the files that make them run (packages, test configuration). Packages that only tests need, a browser too, are always allowed. Never skip a test. Build nothing of the step.\n' +
     (drills
       ? '\nThis is the last step with tests, so the whole plan must have survived these by now. Write each one that ' +
-        'this product can meet, with its mark (such as `drill:kill`) in the name of the test. When there is a page, resend, typing and phone go through ' +
+        'this product can meet, with its mark in the name of the test (`drill:kill`, or `drill_kill` in a function name). When there is a page, resend, typing and phone go through ' +
         'that page in a real browser, the way a person uses it:\n' +
         Object.entries(DRILLS)
           .map(([id, what]) => `- drill:${id}: ${what}`)
@@ -135,6 +135,10 @@ const ASSERTS = /assert|expect|should|require\.|t\.(Error|Fatal)|verify\(|check\
 const BROKEN =
   /IndentationError|TabError|SyntaxError(?!: The requested module)|Unexpected token|Transform failed|error TS1\d{3}\b/;
 
+/** A test that is not run proves nothing, whatever its reason. */
+const SKIPS =
+  /pytest\.(mark\.)?(skip|xfail)|importorskip|unittest\.(skip|expectedFailure)|\.skipTest\(|\b(it|test|describe|suite|t)\.(skip|todo|fixme)|\bskip:\s*(true|['"`])|\bt\.Skip|@(Disabled|Ignore)\b|#\[ignore/;
+
 const refuse = (why: string): never => {
   throw new AgentStoreError(`[TESTS_REFUSED] ${why} Then call report_result again.`, 'conflict');
 };
@@ -151,13 +155,20 @@ export async function lockTests(task: Task, skipped: string[] = []): Promise<voi
   if (other.length) refuse(`Only tests belong here; take these back out: ${other.slice(0, 10).join(', ')}.`);
   const texts = await Promise.all(tests.map((f) => readFile(join(dir, f), 'utf8').catch(() => '')));
   if (!texts.some((x) => ASSERTS.test(x))) refuse('The tests check nothing: no assertion in them.');
+  const skips = tests.filter((_, i) => SKIPS.test(texts[i]));
+  if (skips.length)
+    refuse(
+      `Tests in ${skips.join(', ')} can be skipped, and a skipped test proves nothing. Make them run: add what they need ` +
+        '(a browser for a page, for example) to the test packages of the project.'
+    );
 
   if (task.drills) {
-    // Also those an earlier step brought.
-    const found = await git(dir, 'grep', '--untracked', '-hoE', 'drill:[a-z]+').catch(() => '');
+    // Also those an earlier step brought. Only the name of a test counts: a comment can promise anything.
+    const lines = await git(dir, 'grep', '--untracked', '-hiE', 'drill[:_][a-z]+').catch(() => '');
+    const inName = (id: string) =>
+      new RegExp(`\\w*drill_${id}\\w*\\s*\\(|(['"\`])(?:(?!\\1).)*drill:${id}\\b`, 'i').test(lines);
     const open = Object.keys(DRILLS).filter(
-      (id) =>
-        !found.split('\n').includes(`drill:${id}`) && !skipped.some((s) => new RegExp(`^${id}\\s*:.{10,}`).test(s))
+      (id) => !inName(id) && !skipped.some((s) => new RegExp(`^(drill:)?${id}\\s*:.{10,}`).test(s))
     );
     if (open.length)
       refuse(
