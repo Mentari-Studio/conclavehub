@@ -49,6 +49,18 @@ export function agentStopHookCommand(): string {
   );
 }
 
+/** Sends a hook's payload and prints the server's answer: may this command or edit run? No answer in time means yes. */
+export function agentToolHookCommand(event: HookEventType = 'pre_tool'): string {
+  return (
+    `[ -n "$CONCLAVEHUB_SESSION_ID" ] && [ -n "$CONCLAVEHUB_API_URL" ] || { echo '{}'; exit 0; }; ` +
+    `{ printf '{"event":"${event}","sessionId":"%s","data":' "$CONCLAVEHUB_SESSION_ID"; cat; printf '}'; } | ` +
+    `curl -skf --max-time 5 -X POST "$CONCLAVEHUB_API_URL/api/hook-event" ` +
+    `-H 'Content-Type: application/json' ` +
+    `-H "X-ConclaveHub-Hook-Secret: $(cat "$CONCLAVEHUB_HOOK_SECRET_FILE" 2>/dev/null)" ` +
+    `--data-binary @- 2>/dev/null || echo '{}'`
+  );
+}
+
 export function agentConversationHookCommand(): string {
   return (
     `[ -n "$CONCLAVEHUB_SESSION_ID" ] && [ -n "$CONCLAVEHUB_API_URL" ] || { echo '{}'; exit 0; }; ` +
@@ -128,6 +140,11 @@ export function generateHooksConfig(): { hooks: Record<string, unknown[]> } {
           hooks: [{ type: 'command', command: curlCmd('stop'), timeout: HOOK_TIMEOUT_SECONDS }],
         },
       ],
+      StopFailure: [
+        {
+          hooks: [{ type: 'command', command: curlCmdSilent('agent_error'), timeout: HOOK_TIMEOUT_SECONDS }],
+        },
+      ],
       // The pane's LIVE conversation id, reported by the CLI process itself.
       // Without it the response viewer has to guess which `<uuid>.jsonl` a pane
       // is on after a `/clear`, and the only anchor it can guess from is an
@@ -149,6 +166,10 @@ export function generateHooksConfig(): { hooks: Record<string, unknown[]> } {
               timeout: HOOK_TIMEOUT_SECONDS,
             },
           ],
+        },
+        {
+          matcher: 'Bash|Monitor|Edit|MultiEdit|Write|NotebookEdit',
+          hooks: [{ type: 'command', command: agentToolHookCommand(), timeout: HOOK_TIMEOUT_SECONDS }],
         },
       ],
       SubagentStop: [
@@ -458,6 +479,7 @@ export async function refreshStaleConclaveHubHooks(casePath: string): Promise<vo
     // workspace's settings file on every Claude spawn. The sibling markers are
     // quote-free for the same reason.
     const hasPromptSubmit = hooksJson.includes('prompt_submitted');
+    const hasToolHook = hooksJson.includes('pre_tool') && hooksJson.includes('agent_error');
     if (
       !isOurs ||
       (hasSecret &&
@@ -466,6 +488,7 @@ export async function refreshStaleConclaveHubHooks(casePath: string): Promise<vo
         hasDestructiveGuard &&
         hasElicitationComplete &&
         hasPromptSubmit &&
+        hasToolHook &&
         !hasTlsFlaglessCurl)
     )
       return;

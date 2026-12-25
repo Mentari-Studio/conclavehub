@@ -30,6 +30,8 @@ export const HookEventSchema = z.object({
     // dialog answered in the terminal resolves its Approvals Inbox item at once
     // instead of lingering red until the next `stop`.
     'agent_working',
+    'pre_tool',
+    'agent_error',
   ]),
   sessionId: z.string().min(1),
   data: z.record(z.string(), z.unknown()).nullable().optional(),

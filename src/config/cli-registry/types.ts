@@ -43,6 +43,8 @@ export type EngineValue =
   | 'agentMcpTomlEnvVars'
   /** ConclaveHub: codex `--config hooks.Stop=[…]` value running agentStopHookCommand(). */
   | 'agentStopHookToml'
+  /** ConclaveHub: codex `--config hooks.PreToolUse=[…]` value running agentToolHookCommand(). */
+  | 'agentToolHookToml'
   /** ConclaveHub: path of the session's opencode-format config file adding the conclavehub MCP server (`OPENCODE_CONFIG`). */
   | 'agentMcpOpencodeConfigFile'
   /** ConclaveHub: the agent session's own settings folder (`capabilities.agentHome`). */

@@ -129,6 +129,7 @@ const GIT_SPAWN = /\b(?:spawn|spawnSync|execFile|execFileSync|execFileAsync|exec
  */
 const GATED: Record<string, number> = {
   'agents/final-gate.ts': 1,
+  'agents/project-checks.ts': 1,
   'agents/verify-gate.ts': 2,
   'git-clone.ts': 2,
   'git-fetch.ts': 2,

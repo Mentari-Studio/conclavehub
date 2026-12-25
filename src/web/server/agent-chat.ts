@@ -165,6 +165,7 @@ export function createChat(
     whySilent: rt.deps.whySilent,
     checkTeam: rt.checkTeam,
     sessionMeta: (id) => server.sessions.get(id)?.launchChoice,
+    contextTokens: (id) => server.sessions.get(id)?.contextTokens,
     modelLow: async (c, ws, agentId) => {
       const low = await rt.deps.modelLow?.(c);
       const agent = low ? await getAgent(agentId) : undefined;

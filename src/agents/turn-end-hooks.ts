@@ -8,7 +8,7 @@
 import fs from 'node:fs/promises';
 import { join } from 'node:path';
 import { getCli } from '../config/cli-registry/index.js';
-import { agentConversationHookCommand, agentStopHookCommand } from '../hooks-config.js';
+import { agentConversationHookCommand, agentStopHookCommand, agentToolHookCommand } from '../hooks-config.js';
 import { writeFileAtomic } from './agent-store.js';
 
 export const AGY_HOOK_NAME = 'conclavehub-turn-end';
@@ -28,9 +28,11 @@ async function plainDirs(root: string, parts: string[]): Promise<boolean> {
 
 export function opencodePluginSource(): string {
   return `${PLUGIN_MARKER}
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 const CMD = ${JSON.stringify(agentStopHookCommand())};
 const IDENTITY = ${JSON.stringify(agentConversationHookCommand())};
+const FAILED = ${JSON.stringify(agentToolHookCommand('agent_error'))};
+const TOOL = ${JSON.stringify(agentToolHookCommand())};
 let last;
 function report(sessionId) {
   if (!process.env.CONCLAVEHUB_SESSION_ID || !sessionId || last === sessionId) return;
@@ -41,9 +43,25 @@ function report(sessionId) {
   p.stdin.end(JSON.stringify({ sessionId }));
 }
 export const ConclaveHubTurnEnd = async () => ({
+  "tool.execute.before": async ({ tool }) => {
+    if (!process.env.CONCLAVEHUB_SESSION_ID || !/^(bash|edit|write|patch|apply_patch|multiedit)$/.test(tool)) return;
+    const r = spawnSync("sh", ["-c", TOOL], { input: JSON.stringify({ tool_name: tool }), encoding: "utf8", timeout: 6000 });
+    let why;
+    try { why = JSON.parse(r.stdout).hookSpecificOutput?.permissionDecisionReason; } catch {}
+    if (why) throw new Error(why);
+  },
   "chat.message": async ({ sessionID }) => report(sessionID),
   event: async ({ event }) => {
     if (event.type === "session.created" && !event.properties?.info?.parentID) report(event.properties?.info?.id);
+    if (event.type === "session.error" && process.env.CONCLAVEHUB_SESSION_ID) {
+      const e = event.properties?.error ?? {};
+      if (e.name === "MessageAbortedError") return;
+      const p = spawn("sh", ["-c", FAILED], { stdio: ["pipe", "ignore", "ignore"] });
+      p.on("error", () => {});
+      p.stdin.on("error", () => {});
+      p.stdin.end(JSON.stringify({ status: e.data?.statusCode, message: String(e.data?.message ?? e.name ?? "").slice(0, 500) }));
+      return;
+    }
     if (event.type !== "session.idle" || !process.env.CONCLAVEHUB_SESSION_ID) return;
     const p = spawn("sh", ["-c", CMD], { stdio: ["pipe", "ignore", "ignore"] });
     p.stdin.end("{}");
@@ -68,10 +86,21 @@ async function ensureAgyHook(workingDir: string): Promise<boolean> {
     }
   }
   const legacy = { Stop: [{ type: 'command', command: agentStopHookCommand(), timeout: 30 }] };
-  if (Object.hasOwn(doc, AGY_HOOK_NAME) && JSON.stringify(doc[AGY_HOOK_NAME]) !== JSON.stringify(legacy)) return true;
-  doc[AGY_HOOK_NAME] = {
+  const talks = {
     ...legacy,
     PreInvocation: [{ type: 'command', command: agentConversationHookCommand(), timeout: 3 }],
+  };
+  // Only a block ConclaveHub wrote itself is brought up to date.
+  const written = Object.hasOwn(doc, AGY_HOOK_NAME) ? JSON.stringify(doc[AGY_HOOK_NAME]) : undefined;
+  if (written && written !== JSON.stringify(legacy) && written !== JSON.stringify(talks)) return true;
+  doc[AGY_HOOK_NAME] = {
+    ...talks,
+    PreToolUse: [
+      {
+        matcher: 'run_command|send_command_input|write_to_file|replace_file_content|multi_replace_file_content',
+        hooks: [{ type: 'command', command: agentToolHookCommand(), timeout: 10 }],
+      },
+    ],
   };
   await fs.mkdir(join(workingDir, '.agents'), { recursive: true });
   await writeFileAtomic(file, JSON.stringify(doc, null, 2) + '\n');

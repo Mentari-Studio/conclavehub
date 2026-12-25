@@ -26,6 +26,10 @@ export interface VerifyRunResult {
   exitCode: number;
   outputTail: string;
   durationMs: number;
+  /** Tools of the project's list that passed (project-checks.ts). */
+  passed?: string[];
+  /** Tools that fail in the main checkout too: not this result's fault. */
+  known?: string[];
 }
 
 /** Reads `verify: <command>` from the case's project memory, falling back to `conclavehub.yaml`. */
@@ -56,6 +60,8 @@ export function runVerifyCommand(
       cwd,
       stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, CI: '1' },
+      // Its own process group, so a time-out ends what the command started too.
+      detached: process.platform !== 'win32',
     });
 
     let buf = '';
@@ -71,7 +77,12 @@ export function runVerifyCommand(
 
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill('SIGTERM');
+      try {
+        if (child.pid && process.platform !== 'win32') process.kill(-child.pid, 'SIGKILL');
+        else child.kill('SIGKILL');
+      } catch {
+        /* it ended by itself in this very moment */
+      }
     }, timeoutMs);
 
     child.on('error', (err) => {

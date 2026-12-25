@@ -731,6 +731,7 @@ export function createToolRunner(deps: ToolRunnerDeps) {
         ? args.needs_fix.filter((f) => typeof f === 'string' && f.trim())
         : [];
       if (fixes.length) body.needs_fix = fixes.slice(0, 20);
+      if (Array.isArray(args.checks)) body.checks = args.checks.filter((c) => typeof c === 'string').slice(0, 30);
       return agentCall({ method: 'POST', path: '/api/agents/self/report', body }, signal);
     },
     async workspaces_overview(_args, signal) {

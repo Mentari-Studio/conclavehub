@@ -117,7 +117,11 @@ export type HookEventType =
   // No Claude Code hook behind this one: it is the DeepSeek status bridge's
   // "a turn STARTED" report (see deepseek-status-shim.ts). Keep in step with
   // HookEventSchema in web/schemas.ts.
-  | 'agent_working';
+  | 'agent_working'
+  // Before an agent runs a command or changes a file: the answer may refuse it (web/chat/lead-lock.ts).
+  | 'pre_tool'
+  // The turn ended on a provider error (agents/session-errors.ts).
+  | 'agent_error';
 
 // ========== API Response Types ==========
 

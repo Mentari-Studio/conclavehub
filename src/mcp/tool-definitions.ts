@@ -674,6 +674,12 @@ const AGENT_TOOL_DEFINITIONS: ToolDefinition[] = [
           description:
             'Faults you found in finished work of others, one line each. The plan stays open until they are fixed.',
         },
+        checks: {
+          type: 'array',
+          items: { type: 'string', maxLength: 60 },
+          maxItems: 30,
+          description: 'Only when the task asks you to pick tools: their ids.',
+        },
       },
       required: ['status', 'summary'],
       additionalProperties: false,

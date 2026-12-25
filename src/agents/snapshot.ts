@@ -15,7 +15,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { agentStopHookCommand } from '../hooks-config.js';
+import { agentStopHookCommand, agentToolHookCommand } from '../hooks-config.js';
 import fs from 'node:fs/promises';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -317,11 +317,17 @@ export function agentMcpServer(): { command: string; args: string[] } {
 export function stopHookScriptPath(): string {
   return join(agentsRoot(), '_snapshots', 'conclavehub-stop-hook.sh');
 }
+export function toolHookScriptPath(): string {
+  return join(agentsRoot(), '_snapshots', 'conclavehub-tool-hook.sh');
+}
 export async function writeStopHookScript(): Promise<void> {
-  const p = stopHookScriptPath();
-  const body = `#!/bin/sh\n${agentStopHookCommand()}\n`;
-  if ((await fs.readFile(p, 'utf-8').catch(() => '')) === body) return;
-  await writeFileAtomic(p, body);
+  for (const [p, command] of [
+    [stopHookScriptPath(), agentStopHookCommand()],
+    [toolHookScriptPath(), agentToolHookCommand()],
+  ]) {
+    const body = `#!/bin/sh\n${command}\n`;
+    if ((await fs.readFile(p, 'utf-8').catch(() => '')) !== body) await writeFileAtomic(p, body);
+  }
 }
 
 /** The MCP servers the user turned on for an agent, with their real settings. Never return this over HTTP. */

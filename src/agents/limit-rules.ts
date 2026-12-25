@@ -25,7 +25,7 @@ export const FAILURE_LABEL: Record<FailureKind, string> = {
   harness: 'CLI problem',
   provider: 'provider connection',
   model: 'model unavailable',
-  request: 'request too large',
+  request: 'request refused',
   unknown: 'no answer',
 };
 
@@ -135,6 +135,31 @@ export function classifyLimit(text: string): LimitVerdict | null {
   return null;
 }
 
+/**
+ * Pure: what a failed provider call means, from its HTTP status. Every status has an answer, and so does an error
+ * without one: a failure nobody has seen before still moves the work to the next model.
+ */
+export function classifyReported(status: number | undefined, message: string): LimitVerdict {
+  const said = message.replace(/\s+/g, ' ').trim().slice(0, 160);
+  const reason = [status && `HTTP ${status}`, said].filter(Boolean).join(': ') || 'the provider gave no reason';
+  // Wording that says more than the status does: which model, how long, a full context.
+  const known = classifyLimit(message);
+  if (known) return { ...known, reason };
+  // "Provider returned error" of a gateway is about the one model behind it.
+  if (status === 429) return { kind: 'usage', reason, backoff: true, modelScoped: true };
+  if (status === 402) return { kind: 'usage', reason, backoff: true };
+  if (status === 401 || status === 403 || status === 407)
+    return { kind: 'login', reason, cooldownMs: 30 * MIN, modelScoped: true };
+  // The model is gone, or was never open to this account: that does not change within the hour.
+  if (status === 404 || status === 410) return { kind: 'model', reason, cooldownMs: 6 * 60 * MIN, modelScoped: true };
+  if (status && status < 500 && status !== 408 && status !== 409 && status !== 425)
+    return { kind: 'request', reason, requestScoped: true };
+  return { kind: 'provider', reason, cooldownMs: 15 * MIN, modelScoped: true };
+}
+
+/** An HTTP status in an error line; a bare number is too common to count. */
+const STATUS_RE = /(?:http|status|error|code)\b[^\n\d]{0,16}([45]\d\d)\b/i;
+
 /** Checked only on an agent that already failed to answer: these words are common in ordinary work. */
 const SILENCE_RULES: [RegExp, string, FailureKind][] = [
   [
@@ -163,6 +188,8 @@ export function diagnoseSilence(screen: string | null, exited: boolean): LimitVe
     .slice(-14);
   const limit = classifyLimit(lines.join('\n'));
   if (limit) return limit;
+  const failed = lines.find((l) => STATUS_RE.test(l));
+  if (failed) return classifyReported(Number(STATUS_RE.exec(failed)![1]), failed.slice(0, 100));
   for (const [re, why, kind] of SILENCE_RULES) {
     const line = lines.find((l) => re.test(l));
     if (line) return { kind, reason: `${why} ("${line.slice(0, 100)}")`, cooldownMs: 30 * MIN, modelScoped: true };

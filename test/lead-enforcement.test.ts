@@ -814,13 +814,15 @@ describe('an approved plan', () => {
       { title: 'Join', worker: 'coder' },
     ]);
     expect(given.map((g) => [g.to, g.step, g.dependsOn])).toEqual([
-      ['coder', 'step-1', []],
-      ['design', 'step-2', ['t-1']],
-      ['data', 'step-3', ['t-1']],
-      ['coder', 'step-4', ['t-2', 't-3']],
+      ['coder', undefined, undefined], // picks the plan's checks first
+      ['coder', 'step-1', ['t-1']],
+      ['design', 'step-2', ['t-2']],
+      ['data', 'step-3', ['t-2']],
+      ['coder', 'step-4', ['t-3', 't-4']],
     ]);
-    expect(given[0].brief).toContain('Build the report page');
-    expect(given.map((g) => g.brief.includes(ACCEPTANCE_CHECK))).toEqual([false, false, false, true]);
+    expect(given[0].brief).toContain('- js-test (test, JavaScript / TypeScript)');
+    expect(given[1].brief).toContain('Build the report page');
+    expect(given.map((g) => g.brief.includes(ACCEPTANCE_CHECK))).toEqual([false, false, false, false, true]);
     expect(prompts).toEqual([]);
   });
 
@@ -829,7 +831,7 @@ describe('an approved plan', () => {
       { title: 'API', worker: 'coder' },
       { title: 'Mystery', worker: 'ghost' },
     ]);
-    expect(given).toHaveLength(1);
+    expect(given.map((g) => g.step)).toEqual([undefined, 'step-1']);
     expect(prompts).toHaveLength(1);
     expect(prompts[0].prompt).toContain('[step-2] Mystery');
     expect(prompts[0].prompt).not.toContain('[step-1]');

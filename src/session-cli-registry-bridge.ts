@@ -28,6 +28,7 @@ import {
   claudeAgentSettings,
   existingAgentHome,
   stopHookScriptPath,
+  toolHookScriptPath,
 } from './agents/snapshot.js';
 import type { CliEntry } from './config/cli-registry/types.js';
 import {
@@ -342,6 +343,7 @@ export function buildLaunchCommandFromRegistry(
     engineValues.agentMcpTomlEnvVars = `mcp_servers.conclavehub.env_vars=${JSON.stringify(vars)}`;
     // JSON string escapes are valid in a TOML basic string.
     engineValues.agentStopHookToml = `hooks.Stop=[{hooks=[{type="command",command=${JSON.stringify(`sh '${stopHookScriptPath()}'`)},timeout=30}]}]`;
+    engineValues.agentToolHookToml = `hooks.PreToolUse=[{matcher="Bash|apply_patch|Edit|Write",hooks=[{type="command",command=${JSON.stringify(`sh '${toolHookScriptPath()}'`)},timeout=10}]}]`;
   }
   engineValues.worktreeCommonGitDir = resolveWorktreeCommonGitDir(options.workingDir);
 

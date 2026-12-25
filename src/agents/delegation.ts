@@ -19,7 +19,9 @@ import { canDelegate, readOrg, ORG_ROOT } from './org-store.js';
 import { orgForCase, workspaceForCase } from './workspace-store.js';
 import { benchKey, FAILURE_LABEL, worthRestart, type LimitVerdict } from './limit-rules.js';
 import { isFreeCloudChoice } from './free-mode.js';
-import { changedInWorktree, leadMustCheck, verifyTaskResult, type VerifyRunResult } from './verify-gate.js';
+import { changedInWorktree, leadMustCheck, type VerifyRunResult } from './verify-gate.js';
+import { checksNote, saveChoice, verifyStep } from './project-checks.js';
+import { resolveCasePath } from '../web/routes/case-routes.js';
 import { getCasesDir } from '../config/cases-dir.js';
 import { getDataDir } from '../config/instance.js';
 import { readRepoConfig } from '../config/repo-config.js';
@@ -122,6 +124,10 @@ export interface DelegateInput {
   acceptanceCriteria?: string;
   /** The approved plan's test command (see Task.verifyCommand). */
   verifyCommand?: string;
+  /** What the plan wants tested in this step (see Task.testsExpected). */
+  testsExpected?: string;
+  /** Set by the server for the reviewer's task that picks the plan's tools. */
+  chooseChecks?: boolean;
   worktree?: boolean;
   deadlineMinutes?: number;
   budgetUsd?: number;
@@ -162,7 +168,7 @@ export async function delegate(
   if (input.from !== ORG_ROOT && origin) {
     const threadMsgs = await readThread(origin.workspace, origin.channel, origin.thread).catch(() => []);
     const wf = [...threadMsgs].reverse().find((m) => !m.deleted && m.leadWorkflow)?.leadWorkflow;
-    if (wf) {
+    if (wf && !input.chooseChecks) {
       if (!isToolAllowedInStage('delegate_task', wf.stage, wf.workflowMode)) {
         recordSopViolation({
           code: 'DELEGATION_BEFORE_APPROVAL',
@@ -287,6 +293,8 @@ export async function delegate(
       ...(input.scope?.trim() ? { scope: input.scope.trim() } : {}),
       ...(input.acceptanceCriteria?.trim() ? { acceptanceCriteria: input.acceptanceCriteria.trim() } : {}),
       ...(input.verifyCommand?.trim() ? { verifyCommand: input.verifyCommand.trim() } : {}),
+      ...(input.testsExpected?.trim() ? { testsExpected: input.testsExpected.trim() } : {}),
+      ...(input.chooseChecks ? { chooseChecks: true } : {}),
       initialState,
       ...(origin ? { origin: { workspace: origin.workspace, channel: origin.channel, thread: origin.thread } } : {}),
       depth,
@@ -363,7 +371,10 @@ async function pumpOnce(deps: DelegationDeps): Promise<void> {
   let dagChanged = false;
   for (const t of all.filter((x) => x.state === 'blocked')) {
     const ups = (t.dependsOn ?? []).map((id) => current(byId.get(id)));
-    const bad = ups.find((u) => !u || u.state === 'failed' || u.state === 'cancelled');
+    const bad = ups.find(
+      // Nobody picked the tools: the plan goes on with those the project is set up for.
+      (u) => !u || (!u.chooseChecks && (u.state === 'failed' || u.state === 'cancelled'))
+    );
     if (bad?.state === 'failed' && bad.planStepId && bad.origin && t.planStepId) continue;
     if (bad || ups.some((u) => !u)) {
       const reason = bad
@@ -371,7 +382,7 @@ async function pumpOnce(deps: DelegationDeps): Promise<void> {
         : `upstream dependency missing (${(t.dependsOn ?? []).join(', ')})`;
       deps.notify(await applyTaskEvent(t.id, { type: 'fail', reason, now: now(deps) }), 'failed');
       dagChanged = true;
-    } else if (ups.every((u) => u?.state === 'done')) {
+    } else if (ups.every((u) => u?.state === 'done' || (u?.chooseChecks && TERMINAL.has(u.state)))) {
       deps.notify(await applyTaskEvent(t.id, { type: 'unblock', now: now(deps) }), 'unblocked');
       dagChanged = true;
     }
@@ -437,6 +448,8 @@ async function pumpOnce(deps: DelegationDeps): Promise<void> {
   }
 }
 
+/** Idle this long with a task open, nothing asked and nothing reported: the next model takes over. */
+const SILENT_MS = 5 * 60_000;
 const idleSince = new Map<string, number>();
 /**
  * Idle for over a minute with its task open, and either reminded twice or with the cause on its screen (an instant
@@ -452,7 +465,8 @@ async function staysSilent(sessionId: string, t0: number, deps: DelegationDeps):
   const sent = reportNudges.get(sessionId);
   if (sent && sent.count >= 2 && t0 - sent.at >= 60_000) return true;
   const kind = t0 - since >= 60_000 ? deps.whySilent?.(sessionId)?.kind : undefined;
-  return !!kind && kind !== 'unknown';
+  // Nothing on its screen explains it and no reminder went out: a refusal nobody has seen before looks like this.
+  return kind === 'unknown' ? t0 - since >= SILENT_MS : !!kind;
 }
 
 /** The next entry of the chain takes over from a worker that gave nothing back, with the cause on the task. */
@@ -647,21 +661,49 @@ async function nextChoiceAfter(t: Task, deps: DelegationDeps): Promise<string | 
   return pick && !('hold' in pick) ? key : undefined;
 }
 
-/** The worker's `report_result`: only from the worker session of a running task. */
-export async function reportResult(workerSessionId: string, raw: unknown, deps: DelegationDeps): Promise<Task> {
+/** Tasks whose failed check was told to their worker in its own session; the next failure goes to another model. */
+const toldInSession = new Set<string>();
+/** A CLI that stopped waiting for the checks never reads their answer: past this, the failure restarts the task. */
+const ANSWER_READ_MS = 45_000;
+const reporting = new Map<string, Promise<Task>>();
+/** The worker's `report_result`: only from the worker session of a running task. A repeat while the checks run joins them. */
+export function reportResult(workerSessionId: string, raw: unknown, deps: DelegationDeps): Promise<Task> {
+  const open = reporting.get(workerSessionId);
+  if (open) return open;
+  const run = settleReport(workerSessionId, raw, deps).finally(() => reporting.delete(workerSessionId));
+  reporting.set(workerSessionId, run);
+  return run;
+}
+
+async function settleReport(workerSessionId: string, raw: unknown, deps: DelegationDeps): Promise<Task> {
   const result: TaskResult = TaskResultSchema.parse(raw);
   const t = (await listTasks()).find((x) => x.workerSessionId === workerSessionId && x.state === 'running');
   if (!t) throw new AgentStoreError('This session is not working on a task', 'forbidden');
 
+  if (t.chooseChecks && t.caseName && result.status === 'done')
+    await saveChoice(t.caseName, await resolveCasePath(t.caseName), result.checks, t.to, t.verifyCommand);
+
   let testsPassed = false;
   let reviewWhy: string | undefined;
-  if (result.status === 'done') {
-    const verify = await (deps.verifyResult ? deps.verifyResult(t, result) : verifyTaskResult(t)).catch(() => null);
+  // A reviewer that lists faults of others is right to see red tests: the lead has those fixed first.
+  if (result.status === 'done' && !t.chooseChecks && !result.needs_fix?.length) {
+    const verify = await (deps.verifyResult ? deps.verifyResult(t, result) : verifyStep(t)).catch((err: unknown) => {
+      console.warn('[delegation] checks could not run:', err);
+      return null;
+    });
     if (verify) {
       if (!verify.ok) {
-        // The plan's own command may fail for reasons outside this step: one more try, then the lead looks.
-        const planOnly = verify.command === t.verifyCommand;
+        // A step's maker gets the exact error twice: first in its own session, which still knows the work, then on
+        // the next model. After that the lead changes the approach.
+        const planOnly = !!t.planStepId || verify.command === t.verifyCommand;
         const maxRetries = planOnly ? 1 : (deps.maxVerifyRetries ?? 2);
+        if (verify.passed && !t.sentBack && !toldInSession.has(t.id) && verify.durationMs < ANSWER_READ_MS) {
+          toldInSession.add(t.id);
+          throw new AgentStoreError(
+            `[CHECKS_FAILED] Not accepted yet. Fix these, then call report_result again:\n${verify.outputTail}`,
+            'conflict'
+          );
+        }
         if ((t.sentBack ?? 0) < maxRetries) {
           deps.releaseHarness?.(t);
           const benchCli = await nextChoiceAfter(t, deps);
@@ -729,7 +771,10 @@ export async function reportResult(workerSessionId: string, raw: unknown, deps: 
       testsPassed = verify.ok;
       if (result.evidence.length < 50) {
         const how = verify.ok ? `passed (${verify.durationMs}ms)` : `FAILED (exit ${verify.exitCode})`;
-        result.evidence.push(`[verify] ${verify.command} ${how}`.slice(0, 1000));
+        const what = verify.ok && verify.passed?.length ? verify.passed.join(' + ') : verify.command;
+        result.evidence.push(`[verify] ${what} ${how}`.slice(0, 1000));
+        if (verify.known?.length)
+          result.evidence.push(`[verify] ${verify.known.join(' + ')} failed before this step too`);
       }
     }
   }
@@ -739,6 +784,7 @@ export async function reportResult(workerSessionId: string, raw: unknown, deps: 
   if (changed?.length) result.files = changed.slice(0, 100);
   const endpoints = await readCustomModelHosts(getDataDir()).catch(() => []);
   let needsReview =
+    !t.chooseChecks &&
     result.status !== 'failed' &&
     (!!reviewWhy || isFreeCloudChoice({ cli: t.cli ?? '', endpoint: t.endpoint, model: t.model }, endpoints));
   // Owner's rule: the lead checks the tests; work that passes tests it did not touch needs nobody's approval.
@@ -933,6 +979,7 @@ export function workerPrompt(t: Task, senderName: string): string {
     `ConclaveHub task ${t.id} from ${senderName}: ${t.title}`,
     '',
     t.brief,
+    t.planStepId && checksNote(t.caseName) ? `\n${checksNote(t.caseName)}` : '',
     t.verifyFeedback ? `\nPREVIOUS ATTEMPT FAILED VERIFICATION — FIX THESE ERRORS:\n${t.verifyFeedback}` : '',
     '',
     `Talking in chat: ${senderName} and the user follow this task in its #agent-chat thread, never your terminal.`,

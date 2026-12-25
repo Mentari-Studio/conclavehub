@@ -1198,6 +1198,11 @@ export class Session extends EventEmitter {
     this._autoOps.checkAutoClear();
   }
 
+  /** Size of the conversation as the CLI last reported it. */
+  get contextTokens(): number | undefined {
+    return this._contextReport?.tokens;
+  }
+
   get contextUsedPercent(): number | undefined {
     const report = this._contextReport;
     return report?.windowSize ? Math.min(100, (100 * report.tokens) / report.windowSize) : undefined;

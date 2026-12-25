@@ -77,7 +77,10 @@ import { THREAD_TOKEN_LIMIT } from '../agents/thread-tokens.js';
 import { sanitizeTextForFreeTier } from '../agents/free-providers.js';
 import { endedThreadTasks, recapText } from '../agents/thread-recap.js';
 import { ORG_ROOT } from '../agents/org-store.js';
-import { detectTestCommand, isNewProject } from '../agents/verify-gate.js';
+import { detectTestCommand, isNewProject, resolveVerifyRecipe } from '../agents/verify-gate.js';
+import { choiceBrief, needsChoice } from '../agents/project-checks.js';
+import { isQaRole } from '../agents/final-gate.js';
+import { resolveCasePath } from './routes/case-routes.js';
 import { isPeopleDm, onHumanMessage } from '../agents/chat-access.js';
 import { recallRelevantContext } from '../agents/session-index.js';
 import { redactSecrets } from '../agents/text-safety.js';
@@ -111,6 +114,9 @@ export {
 } from './chat/messages.js';
 export { chatTurnOrigin, resetTurnOriginCacheForTests } from './chat/turn-origin.js';
 
+/** An agent whose conversation is this long starts its next turn in a fresh one. */
+const FULL_CONTEXT_TOKENS = 120_000;
+
 export interface ChatDeps {
   weeklyQuotaReadings?(): UsageReading[];
   threadBudgetReached?(origin: TaskOrigin): boolean;
@@ -120,6 +126,8 @@ export interface ChatDeps {
   /** Types one prompt and presses Enter. */
   send(sessionId: string, prompt: string): Promise<void>;
   alive(sessionId: string): boolean;
+  /** Size of the session's conversation, when its CLI reports it. */
+  contextTokens?(sessionId: string): number | undefined;
   working(sessionId: string): boolean;
   broadcast(ws: Workspace, message: ChatMessage): void;
   broadcastTyping?(event: ChatTypingEvent): void;
@@ -360,10 +368,10 @@ export function createChatService(deps: ChatDeps) {
       return { action: 'nudged', kind: decision.kind };
     }
     if (count === maxNudges && decision.kind !== 'intake_stall') {
-      // A Lead whose provider or CLI failed is moved to its next model; one that just stopped is the user's call.
+      // The next model takes over, whether the provider failed or the Lead just stopped; only then the user hears of it.
       const lead = leadId ? getSession(`${ws.id}:${leadId}`) : undefined;
       const why = lead ? deps.whySilent?.(lead.id) : undefined;
-      if (why && why.kind !== 'unknown' && leadId && wfMsg) {
+      if (why && leadId && wfMsg) {
         const origin = { workspace: ws.id, channel, thread };
         if (await dropSilent(ws, leadId, decision.key, origin).catch(() => false)) {
           undeliveredNudges.add(decision.key);
@@ -561,6 +569,49 @@ export function createChatService(deps: ChatDeps) {
     }
   }
 
+  /** What the server knows of a thread, for an agent that goes on in a fresh conversation. */
+  async function onRecord(ws: Workspace, o: TaskOrigin): Promise<string> {
+    const msgs = (await readThread(ws.id, o.channel, o.thread).catch(() => [] as ChatMessage[])).filter(
+      (m) => !m.deleted
+    );
+    const wf = [...msgs].reverse().find((m) => m.leadWorkflow)?.leadWorkflow;
+    const tasks = (await listTasks())
+      .filter((t) => t.origin?.workspace === ws.id && t.origin.channel === o.channel && t.origin.thread === o.thread)
+      .slice(0, 20)
+      .reverse();
+    const names = new Map(await Promise.all(ws.agents.map(async (id) => [id, await agentName(id)] as const)));
+    const asked = await userBrief(ws, o.channel, o.thread).catch(() => '');
+    return [
+      '[ConclaveHub] You go on in a fresh conversation; the earlier one had grown too long. All that is on record for ' +
+        `this thread (channel "${o.channel}", thread "${o.thread}") follows. Do not repeat finished work.`,
+      ...(asked ? ['', asked] : []),
+      ...(wf
+        ? [
+            '',
+            `Plan "${wf.title}", stage ${wf.stage}:`,
+            ...(wf.tasks ?? []).map((t) => `- [${t.id}] ${t.status}: ${t.label}`),
+          ]
+        : []),
+      ...(tasks.length
+        ? [
+            '',
+            'Tasks, oldest first:',
+            ...tasks.map(
+              (t) =>
+                `- ${t.id} ${t.planStepId ?? ''} (${names.get(t.to) ?? t.to}) ${t.state}: ${t.title}` +
+                (t.result ? `. ${ONE_LINE(t.result.summary, 300)}` : t.reason ? `. ${ONE_LINE(t.reason, 200)}` : '')
+            ),
+          ]
+        : []),
+      '',
+      'Last messages in the thread:',
+      ...msgs.slice(-8).map((m) => `- ${m.author.name}: ${ONE_LINE(m.text, 400)}`),
+      '',
+      'Now:',
+      '',
+    ].join('\n');
+  }
+
   async function deliverOne(
     ws: Workspace,
     agentId: string,
@@ -576,11 +627,14 @@ export function createChatService(deps: ChatDeps) {
     const s = getSession(key);
     if (s && deps.alive(s.id)) {
       let reuse = true;
-      if (!deps.working(s.id) && deps.modelLow && deps.sessionMeta) {
-        const meta = deps.sessionMeta(s.id);
-        const low = meta ? await deps.modelLow(meta, ws, agentId).catch(() => undefined) : undefined;
-        if (low) {
+      if (!deps.working(s.id)) {
+        const meta = deps.sessionMeta?.(s.id);
+        const low = meta ? await deps.modelLow?.(meta, ws, agentId).catch(() => undefined) : undefined;
+        // Every step of a turn sends the whole conversation again: past this size a fresh one is far cheaper.
+        const full = !discussion && !!origin && (deps.contextTokens?.(s.id) ?? 0) >= FULL_CONTEXT_TOKENS;
+        if (low || full) {
           reuse = false;
+          if (origin && !discussion) prompt = (await onRecord(ws, origin)) + prompt;
           await deps.stopSession?.(s.id).catch(() => {});
           sessions.delete(key);
           markTurn(s.id, undefined);
@@ -1252,6 +1306,37 @@ export function createChatService(deps: ChatDeps) {
     void queued(ws, task.from, `${what}\n\n${next}`, task.origin).catch((e) => console.warn('[chat] ask lead:', e));
   }
 
+  /** The reviewer picks the plan's tools from the server's list, before the first step. Undefined when they are known. */
+  async function chooseChecks(
+    ws: Workspace,
+    leadId: string,
+    msg: ChatMessage,
+    planTest?: string
+  ): Promise<string | undefined> {
+    const wf = msg.leadWorkflow!;
+    if (!ws.caseName || (await resolveVerifyRecipe(ws.caseName))) return undefined;
+    const dir = await resolveCasePath(ws.caseName);
+    if (!(await needsChoice(ws.caseName, dir))) return undefined;
+    const team = (await Promise.all(ws.agents.filter((id) => id !== leadId).map((id) => getAgent(id)))).filter(
+      (a) => a !== undefined
+    );
+    const reviewer = team.find((a) => isQaRole(a.role)) ?? team[0];
+    if (!reviewer) return undefined;
+    const plan = (wf.plan?.steps ?? [])
+      .map((s, i) => `${i + 1}. ${s.title}${s.detail ? `: ${s.detail}` : ''}${s.tests ? ` (tests: ${s.tests})` : ''}`)
+      .join('\n');
+    return deps.delegateStep!(ws, {
+      from: leadId,
+      to: reviewer.id,
+      title: `Pick the checks for "${wf.title}"`.slice(0, 200),
+      brief: await choiceBrief(dir, `${wf.title}\n${plan}`.slice(0, 6000), planTest),
+      ...(planTest ? { verifyCommand: planTest } : {}),
+      chooseChecks: true,
+      worktree: false,
+      origin: { workspace: ws.id, channel: msg.channel, thread: msg.thread ?? msg.id },
+    });
+  }
+
   /**
    * An approved plan starts by itself: each step goes to its worker and waits for the step before it (or runs beside
    * it when marked `parallel`). Steps the server cannot hand out (no known worker, a refusal) are left to the Lead.
@@ -1267,7 +1352,11 @@ export function createChatService(deps: ChatDeps) {
     const verifyCommand = wf.plan?.verify?.trim() || (await detectTestCommand(ws.caseName));
     if (deps.delegateStep && steps.length === tasks.length) {
       const asked = await userBrief(ws, msg.channel, thread);
-      let before: string[] = [];
+      const choice = await chooseChecks(ws, leadId, msg, verifyCommand).catch((e) => {
+        console.warn('[chat] choose checks:', e);
+        return undefined;
+      });
+      let before: string[] = choice ? [choice] : [];
       let group: string[] = [];
       for (const [i, step] of steps.entries()) {
         const [to] = step.worker ? await memberIds(ws, [step.worker]) : [];
@@ -1283,13 +1372,13 @@ export function createChatService(deps: ChatDeps) {
               brief:
                 `${what}\n\n` +
                 (step.tests ? `What must be tested: ${step.tests}\n\n` : '') +
-                (verifyCommand ? `ConclaveHub runs \`${verifyCommand}\` on your result.\n\n` : '') +
                 `This is step ${i + 1} of ${steps.length} of "${wf.title}". Do only this step:\n${tasks.map(line).join('\n')}` +
                 (asked ? `\n\n${asked}` : '') +
                 (i > 0 && i === steps.length - 1 ? `\n\n${ACCEPTANCE_CHECK}` : ''),
               scope: what,
               acceptanceCriteria: `${what}. ${step.tests ? `Tested: ${step.tests}. ` : ''}The project's own tests still pass.`,
               verifyCommand,
+              testsExpected: step.tests,
               planStepId: tasks[i].id,
               dependsOn: before,
               worktree: true,

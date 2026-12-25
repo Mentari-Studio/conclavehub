@@ -70,6 +70,8 @@ const DSH_SEQ_MAX_SESSIONS = 500;
 import { existingMcpConfigPath } from '../../agents/snapshot.js';
 import { onAgentHookEvent, reviewSessionOf } from '../../agents/review.js';
 import { transcriptFile } from '../server/agent-team-routes.js';
+import { clearSessionError, noteSessionError } from '../../agents/session-errors.js';
+import { leadLock } from '../chat/lead-lock.js';
 
 export function registerHookEventRoutes(
   app: FastifyInstance,
@@ -80,6 +82,30 @@ export function registerHookEventRoutes(
     const sessionForHook = ctx.sessions.get(sessionId);
     if (!sessionForHook) {
       return createErrorResponse(ApiErrorCode.NOT_FOUND, 'Session not found');
+    }
+
+    if (event === 'agent_error') {
+      noteSessionError(sessionId, data);
+      return {};
+    }
+    // A tool call or a new prompt: whatever failed before is over.
+    if (event === 'pre_tool' || event === 'prompt_submitted') clearSessionError(sessionId);
+    if (event === 'pre_tool') {
+      const call = data?.toolCall as { name?: unknown } | undefined; // Antigravity's shape
+      const reason = await leadLock(sessionId, String(data?.tool_name ?? call?.name ?? '')).catch(() => undefined);
+      const answer = !reason
+        ? {}
+        : call
+          ? { decision: 'deny', reason }
+          : {
+              hookSpecificOutput: {
+                hookEventName: 'PreToolUse',
+                permissionDecision: 'deny',
+                permissionDecisionReason: reason,
+              },
+            };
+      // A string, so the envelope hook leaves it alone: the CLIs read the decision only at the top level.
+      return reply.type('application/json').send(JSON.stringify(answer));
     }
 
     if (data && Object.hasOwn(data, 'meetingConversation')) {

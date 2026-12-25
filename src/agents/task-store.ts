@@ -22,6 +22,8 @@ export const TaskResultSchema = z
     evidence: z.array(z.string().max(1000)).max(50).default([]),
     /** Problems this worker found in finished work: the plan does not close over them. */
     needs_fix: z.array(z.string().min(1).max(500)).max(20).optional(),
+    /** The tools a reviewer picked for the plan (project-checks.ts). */
+    checks: z.array(z.string().max(60)).max(30).optional(),
   })
   .strict();
 export type TaskResult = z.infer<typeof TaskResultSchema>;
@@ -55,6 +57,10 @@ export interface Task {
   acceptanceCriteria?: string;
   /** The approved plan's test command, used when the project has no `verify:` recipe of its own. */
   verifyCommand?: string;
+  /** What the plan wants tested in this step: code without tests is sent back. */
+  testsExpected?: string;
+  /** The reviewer's task that picks the plan's tools (project-checks.ts); it is no step of the plan. */
+  chooseChecks?: boolean;
   origin?: TaskOrigin;
   /** 0 = created by the user; each agent hand-off adds one. */
   depth: number;
@@ -290,6 +296,8 @@ export interface NewTask {
   scope?: string;
   acceptanceCriteria?: string;
   verifyCommand?: string;
+  testsExpected?: string;
+  chooseChecks?: boolean;
   initialState?: 'blocked' | 'queued';
   origin?: TaskOrigin;
   depth: number;

@@ -144,7 +144,8 @@ export type DocKind =
   | 'rating'
   | 'thread-token-event'
   | 'thread-token-session'
-  | 'deleted-workspace';
+  | 'deleted-workspace'
+  | 'project-checks';
 
 export function getDoc<T>(kind: DocKind, id: string): T | undefined {
   const row = db().prepare('SELECT doc FROM docs WHERE kind = ? AND id = ?').get(kind, id);

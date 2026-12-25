@@ -12,6 +12,7 @@ import type { Workspace } from './workspace-store.js';
 import { recordSopViolation } from './sop-telemetry.js';
 import { gitSpawnAllowed } from '../utils/git-availability.js';
 import { resolveVerifyRecipe, runVerifyCommand, type VerifyRunResult } from './verify-gate.js';
+import { isCheckId, judge } from './project-checks.js';
 import { listCaseWorktrees, resolveCaseRepository, type CaseRepository } from '../git-worktrees.js';
 import { resolveCasePath } from '../web/routes/case-routes.js';
 
@@ -47,11 +48,17 @@ async function defaultListWorktrees(caseName: string): Promise<Array<{ path: str
   return res.worktrees.map((w) => ({ path: w.path, name: w.name }));
 }
 
-async function defaultVerifyMain(caseName: string, planCommand?: string): Promise<VerifyRunResult | null> {
-  const command = (await resolveVerifyRecipe(caseName)) ?? planCommand;
-  if (!command) return null;
+async function defaultVerifyMain(
+  caseName: string,
+  planCommand?: string,
+  checks: string[] = []
+): Promise<VerifyRunResult | null> {
+  const recipe = await resolveVerifyRecipe(caseName);
   const casePath = await resolveCasePath(caseName).catch(() => undefined);
   if (!casePath) return null;
+  if (!recipe && checks.length) return judge({ caseName, dir: casePath, only: checks });
+  const command = recipe ?? planCommand;
+  if (!command) return null;
   return runVerifyCommand(command, casePath);
 }
 
@@ -79,7 +86,7 @@ export async function runFinalIntegrationGate(opts: {
   threadTasks: Task[];
   agents: AgentProfile[];
   listWorktreesFn?: (caseName: string) => Promise<Array<{ path: string; name?: string }>>;
-  verifyMainFn?: (caseName: string, planCommand?: string) => Promise<VerifyRunResult | null>;
+  verifyMainFn?: (caseName: string, planCommand?: string, checks?: string[]) => Promise<VerifyRunResult | null>;
   checkDirtyMainFn?: (caseName: string) => Promise<string[]>;
   /** Files already changed when the work was approved (the user's own edits): not the Lead's doing. */
   dirtyBefore?: string[];
@@ -90,7 +97,7 @@ export async function runFinalIntegrationGate(opts: {
 
   // 0. Strict coordinator mode: refuse direct uncommitted edits on main workspace
   // A worker without a worktree edits the main checkout itself, so changes there say nothing about the Lead.
-  const workerOnMain = threadTasks.some((t) => t.state === 'done' && !t.worktreePath);
+  const workerOnMain = threadTasks.some((t) => t.state === 'done' && !t.worktreePath && !t.chooseChecks);
   if (ws.agents.length >= 2 && ws.leadMayCode !== true && ws.caseName && !workerOnMain) {
     const before = new Set(opts.dirtyBefore ?? []);
     const dirty = (await (opts.checkDirtyMainFn ?? dirtyMain)(ws.caseName)).filter((l) => !before.has(l));
@@ -174,7 +181,12 @@ export async function runFinalIntegrationGate(opts: {
     const proven = threadTasks.find(
       (t) => t.verifyCommand && t.result?.evidence?.some((e) => e.startsWith(`[verify] ${t.verifyCommand} passed`))
     );
-    const verifyRes = await (opts.verifyMainFn ?? defaultVerifyMain)(ws.caseName, proven?.verifyCommand);
+    const checks = threadTasks.flatMap((t) =>
+      (t.result?.evidence ?? []).flatMap((e) => /^\[verify\] (.+) passed \(/.exec(e)?.[1].split(' + ') ?? [])
+    );
+    const verifyRes = await (opts.verifyMainFn ?? defaultVerifyMain)(ws.caseName, proven?.verifyCommand, [
+      ...new Set(checks.filter((c) => isCheckId(c))),
+    ]);
     if (verifyRes && !verifyRes.ok) {
       recordSopViolation({
         code: 'MAIN_VERIFY_FAILED',

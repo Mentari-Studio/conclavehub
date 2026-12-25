@@ -40,6 +40,7 @@ export {
 export { settingsWriteBlocker } from './hooks-config/settings-file.js';
 export {
   agentStopHookCommand,
+  agentToolHookCommand,
   agentConversationHookCommand,
   generateHooksConfig,
   stripCaseEnvKeys,

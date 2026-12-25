@@ -22,7 +22,7 @@ import { buildSnapshot } from '../agents/snapshot.js';
 import { skillIndex } from '../agents/skill-store.js';
 import { workerPrompt, type CliChoice, type DelegationDeps } from '../agents/delegation.js';
 import type { TaskOrigin } from '../agents/task-store.js';
-import type { LimitVerdict } from '../agents/limit-rules.js';
+
 import { createPickCli, chainOf, providerOf, sourceOf } from '../agents/auto-router.js';
 import { updateWorktree } from '../agents/verify-gate.js';
 import { repositoryOfCase } from '../agents/final-gate.js';
@@ -48,7 +48,14 @@ import {
 } from '../agents/usage-monitor.js';
 import { readClaudeOAuthCredentials, refreshClaudeOAuthViaCli } from '../claude-credentials.js';
 import { isAntigravityAvailable } from '../utils/antigravity-cli-resolver.js';
-import { classifyLimit, createLimitWatch, diagnoseSilence, stripOwnFailoverNotices } from '../agents/limit-rules.js';
+import {
+  classifyLimit,
+  createLimitWatch,
+  diagnoseSilence,
+  type LimitVerdict,
+  stripOwnFailoverNotices,
+  worthRestart,
+} from '../agents/limit-rules.js';
 import { listDecisions } from '../agents/decision-gate.js';
 import { getDataDir } from '../config/instance.js';
 import { readCustomModelHosts, withWorkingCli } from '../custom-model-hosts.js';
@@ -59,6 +66,7 @@ import { createChoiceChecker, type ChoiceCheck } from './choice-check.js';
 import { detectUsageLimitPause } from '../usage-limit-patterns.js';
 import { getLatestPlanUsage, setLatestPlanUsage } from './plan-usage-latest.js';
 import { agentEffortPayload, agentLaunchPayload } from './routes/agent-routes.js';
+import { sessionError } from '../agents/session-errors.js';
 import { recordFlightEvent } from '../agents/flight-recorder.js';
 import { SseEvent } from './sse-events.js';
 import { internalHeader } from './conclavehub-auth.js';
@@ -540,7 +548,9 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
       ctx.broadcast(SseEvent.AgentTask, { task, change });
       // Event-driven parent wake: when a delegated child task finishes or needs review,
       // post to the parent session's inbox and wake it if idle so parent agents don't poll.
-      if (task.from !== ORG_ROOT && (change === 'done' || change === 'failed' || change === 'review')) {
+      // A step the server handed out itself has no waiting parent: chat-service tells the Lead when it needs a decision.
+      const ownStep = (task.planStepId || task.chooseChecks) && !task.fromSessionId;
+      if (task.from !== ORG_ROOT && !ownStep && (change === 'done' || change === 'failed' || change === 'review')) {
         const summary = task.result?.summary || task.reason || `status ${task.state}`;
         const note =
           `[ConclaveHub · Task ${task.state}] "${task.title}" (${task.id}) assigned to ${task.to}: ${summary.slice(0, 600)}` +
@@ -588,11 +598,15 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
       const session = ctx.sessions.get(id);
       const cli = session?.launchChoice?.cli ?? session?.mode;
       const now = Date.now();
-      return limitWatch(id, detectScreenLimit(text, cli, now), !!session?.isWorking, now);
+      const seen = limitWatch(id, detectScreenLimit(text, cli, now), !!session?.isWorking, now);
+      if (seen || session?.isWorking) return seen;
+      // A one-off (the provider was down) is first tried again on the same model: whySilent.
+      const failed = sessionError(id);
+      return failed && !worthRestart(failed) ? failed : null;
     },
     whySilent(id) {
       const s = ctx.sessions.get(id);
-      if (s) return deps.limitHit?.(id) ?? diagnoseSilence(ctx.screen(id), !!s.paneExit);
+      if (s) return deps.limitHit?.(id) ?? sessionError(id) ?? diagnoseSilence(ctx.screen(id), !!s.paneExit);
       return isMemberSessionId(id) ? null : { kind: 'harness', reason: 'its session was closed', cooldownMs: 60_000 };
     },
     hasRepository: async (caseName) => !!(await repositoryOfCase(caseName)),

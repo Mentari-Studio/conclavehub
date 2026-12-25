@@ -45,6 +45,7 @@ export const CODEX: CliEntry = {
       agentMcpArgs: { type: 'engine', source: 'agentMcpTomlArgs' },
       agentMcpEnv: { type: 'engine', source: 'agentMcpTomlEnvVars' },
       agentStopHook: { type: 'engine', source: 'agentStopHookToml' },
+      agentToolHook: { type: 'engine', source: 'agentToolHookToml' },
       worktreeGitDir: { type: 'engine', source: 'worktreeCommonGitDir' },
       resumeId: { type: 'token', pattern: 'id' },
     },
@@ -122,6 +123,12 @@ export const CODEX: CliEntry = {
             valueFrom: 'agentStopHook',
             quote: 'single',
             when: { param: 'agentStopHook', state: 'set' },
+          },
+          {
+            flag: '--config',
+            valueFrom: 'agentToolHook',
+            quote: 'single',
+            when: { param: 'agentToolHook', state: 'set' },
           },
           // In a Git worktree, `.git` points outside `cwd` into the main repo's `.git/worktrees/<name>`.
           // Grant workspace-write access to the common `.git` dir so `git add`/`git commit` succeed.
