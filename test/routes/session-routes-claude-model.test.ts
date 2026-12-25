@@ -17,6 +17,8 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createMockRouteContext, type MockRouteContext } from '../mocks/index.js';
+import { getCasesDir } from '../../src/config/cases-dir.js';
+import { agentLaunchPayload } from '../../src/web/routes/agent-routes.js';
 import { installRouteErrorHandler } from '../../src/web/route-error-handler.js';
 import { registerSessionRoutes } from '../../src/web/routes/session-routes.js';
 
@@ -158,5 +160,39 @@ describe('POST /api/sessions model', () => {
     const session = parsed.data?.session ?? parsed.session;
     expect(session.model).toBe('claude-fable-5-1');
     expect(session.advisorModel).toBe('opus');
+  });
+});
+
+describe('POST /api/quick-start model (how every agent and worker starts)', () => {
+  const caseName = `qs-model-${process.pid}`;
+  let harness: Harness;
+  beforeEach(async () => {
+    harness = await createHarness();
+  });
+  afterEach(async () => {
+    await harness.app.close();
+    await rm(join(getCasesDir(), caseName), { recursive: true, force: true });
+  });
+  const quickStart = async (payload: Record<string, unknown>) =>
+    JSON.parse(
+      (await harness.app.inject({ method: 'POST', url: '/api/quick-start', payload: { caseName, ...payload } })).body
+    );
+
+  it('launches the worker on the model picked for its task, over the app-wide default', async () => {
+    harness.ctx.getModelConfig.mockResolvedValue({ defaultModel: 'opus' });
+    const res = await quickStart({
+      mode: 'claude',
+      ...agentLaunchPayload('claude', 'claude-haiku-5-5', 'medium'),
+    });
+    expect((res.data ?? res).sessionId).toBeTruthy();
+    const calls = harness.ctx.mux.createSession.mock.calls;
+    expect((calls[calls.length - 1][0] as { model?: string }).model).toBe('claude-haiku-5-5');
+  });
+
+  it('refuses a model it would otherwise drop', async () => {
+    expect(await quickStart({ mode: 'codex', model: 'gpt-5' })).toMatchObject({
+      success: false,
+      errorCode: 'INVALID_INPUT',
+    });
   });
 });

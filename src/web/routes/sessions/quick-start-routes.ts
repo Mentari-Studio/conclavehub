@@ -30,7 +30,7 @@ import { ApiErrorCode, createErrorResponse, getErrorMessage, type SessionMode } 
 import { QuickRunSchema, QuickStartSchema } from '../../schemas.js';
 import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { canUsernameRunPrivilegedCommands, resolveClaudeModeForUsername } from '../../../user-store.js';
-import { isExternalCliMode, Session } from '../../../session.js';
+import { cliTakesSessionModel, isExternalCliMode, Session } from '../../../session.js';
 import { getLifecycleLog } from '../../../session-lifecycle-log.js';
 import { SseEvent } from '../../sse-events.js';
 import { getAgent } from '../../../agents/agent-store.js';
@@ -188,6 +188,7 @@ export function registerQuickStartRoutes(
       sessionName,
       mode = 'claude',
       modelOverride,
+      model: sessionModel,
       openCodeConfig,
       codexConfig,
       geminiConfig,
@@ -224,11 +225,19 @@ export function registerQuickStartRoutes(
       return createErrorResponse(ApiErrorCode.CONFLICT, 'ConclaveHub emergency stop is on: no new agent sessions');
     }
 
+    // Any other CLI takes its model in its own config object: refuse it here rather than drop it silently.
+    if (sessionModel && !cliTakesSessionModel(mode)) {
+      return createErrorResponse(
+        ApiErrorCode.INVALID_INPUT,
+        'model applies to claude sessions only; other CLIs take their model in their own config object, such as codexConfig.model'
+      );
+    }
+
     // By case name too: a remote case's folder is not on this host, so the launch check cannot see it.
     const qsLaunchChoice = {
       cli: mode,
       endpoint: customModel?.endpointId,
-      model: customModel?.modelId ?? openCodeConfig?.model ?? modelOverride,
+      model: customModel?.modelId ?? openCodeConfig?.model ?? (sessionModel || modelOverride),
     };
     const qsSensitive = await sensitiveLaunchRefusal(qsLaunchChoice, { caseName });
     if (qsSensitive) return createErrorResponse(ApiErrorCode.FORBIDDEN, qsSensitive);
@@ -711,7 +720,7 @@ export function registerQuickStartRoutes(
             qsModelSource.param ?? 'model'
           ] as string | undefined)
         : qsModelSource?.source === 'claude-settings-file'
-          ? qsModelConfig?.defaultModel || undefined
+          ? sessionModel || qsModelConfig?.defaultModel || undefined
           : undefined;
     const qsClaudeModeConfig = await ctx.getClaudeModeConfig();
     const qsEffectiveClaudeMode = await resolveClaudeModeForUsername(qsClaudeModeConfig.claudeMode, owner);
