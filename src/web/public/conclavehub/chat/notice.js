@@ -36,6 +36,8 @@ export function readNotice(text) {
     };
   m = /^\*\*Work finished\*\* · ([^\n]+)\n*([\s\S]*)$/.exec(t);
   if (m) return { tone: 'ok', title: 'Work finished', badge: m[1], body: m[2] };
+  m = /^\*\*(Work finished(?:, but not fully proven| with failures))\*\* · ([^\n]+)\n*([\s\S]*)$/.exec(t);
+  if (m) return { tone: 'warn', title: m[1], badge: m[2], body: m[3] };
   return null;
 }
 

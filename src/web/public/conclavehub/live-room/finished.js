@@ -43,6 +43,7 @@ export function FinishedDashboard({ summary, workflow, agents, onAgent, onOpenDi
   const totalCount = wfTasks.length || summary.total || 0;
   const doneCount = wfTasks.length ? wfTasks.filter((t) => t.status === 'done').length : summary.done || 0;
   const headline = workflow?.title || 'Goal completed';
+  const gap = recap.checkRed ? 'Finished, check red' : workflow?.unproven?.length ? 'Finished, not fully proven' : '';
   const subline = wfTasks.length
     ? `All ${doneCount} todos crossed off${workflow?.editedLabel ? ` · ${workflow.editedLabel}` : ''}`
     : `${doneCount}/${totalCount} tasks finished`;
@@ -61,7 +62,7 @@ export function FinishedDashboard({ summary, workflow, agents, onAgent, onOpenDi
   return html`<section class="live-card st-done st-done-dash" aria-label="Finished work summary">
     <div class="dash-banner">
       <${FinishedConfettiSvg} />
-      <span class="dash-ribbon">✓ Goal Shipped</span>
+      <span class=${'dash-ribbon' + (gap ? ' bad' : '')}>${gap || '✓ Goal Shipped'}</span>
       <div class="dash-headline">
         <strong>${headline}</strong>
         <span>${subline}</span>
@@ -474,6 +475,7 @@ export function Recap({ summary, agents, onAgent }) {
       html`<span class=${'live-stat live-tests' + (tests.failed ? ' bad' : '')}>
         <strong>${tests.passed}</strong> passed${tests.failed ? ` · ${tests.failed} failed` : ''}
       </span>`}
+      ${recap.checkRed && html`<span class="live-stat live-tests bad">Accepted with a red check</span>`}
     </div>
     <div class="live-actions">
       <span class="live-team" aria-label="Agents in this work">

@@ -395,7 +395,7 @@ describe('small tasks and closing', () => {
     }
   });
 
-  async function runQuick(chat: ReturnType<typeof chatService>) {
+  async function runQuick(chat: ReturnType<typeof chatService>, over: Partial<DelegationDeps> = {}) {
     const root = await chat.postHuman(ws, { channel: 'general', text: 'Fix the typo in the footer' }, BOSS);
     const wf = await chat.postAgent(ws, LEAD, {
       channel: 'general',
@@ -403,7 +403,7 @@ describe('small tasks and closing', () => {
       text: 'On it',
       leadWorkflow: quick,
     });
-    const deps = workers();
+    const deps = workers(over);
     const { task } = await delegate(
       {
         from: 'lead',
@@ -416,9 +416,12 @@ describe('small tasks and closing', () => {
       },
       deps
     );
-    const running = (await getTask(task.id))!;
-    await reportResult(running.workerSessionId!, { status: 'done', summary: 'Fixed', evidence: ['ok'] }, deps);
     let done = (await getTask(task.id))!;
+    // A failed check sends the step round once more before the lead decides.
+    for (let i = 0; i < 2 && done.state === 'running'; i++) {
+      await reportResult(done.workerSessionId!, { status: 'done', summary: 'Fixed', evidence: ['ok'] }, deps);
+      done = (await getTask(task.id))!;
+    }
     if (done.state === 'review') {
       const { applyTaskEvent } = await import('../src/agents/task-store.js');
       done = await applyTaskEvent(task.id, { type: 'accept', by: 'lead', now: ++clock });
@@ -433,6 +436,14 @@ describe('small tasks and closing', () => {
     const wf = await runQuick(chatService({ verifyFinalGate: async () => ({ ok: true }) }));
     expect(wf.tasks?.[0].status).toBe('done');
     expect(wf.stage).toBe('completed');
+  });
+
+  it('says on the closed card that a red check was accepted', async () => {
+    const red = { ok: false, command: 'npm test', exitCode: 1, outputTail: 'x', durationMs: 5 };
+    const wf = await runQuick(chatService({ verifyFinalGate: async () => ({ ok: true }) }), {
+      verifyResult: async () => red,
+    });
+    expect(wf).toMatchObject({ stage: 'completed', unproven: [expect.stringContaining('was red (npm test)')] });
   });
 
   it('wakes the lead with the reason when the final check fails', async () => {
@@ -719,8 +730,8 @@ describe('a free worker whose tests pass', () => {
         { status: 'done', summary: 's', evidence: ['e'], files: ['/gone/worktree/a.js'] },
         deps
       );
-    const { state, reason, result } = (await getTask(done.id))!;
-    return { state, reason, files: result?.files, merged };
+    const { state, reason, result, check } = (await getTask(done.id))!;
+    return { id: done.id, check, state, reason, files: result?.files, merged };
   }
 
   it('is merged without the lead, unless it touched the tests or nothing at all', async () => {
@@ -741,6 +752,9 @@ describe('a free worker whose tests pass', () => {
     const r = await report(['src/a.js'], false, 2);
     expect(r).toMatchObject({ state: 'review', merged: [] });
     expect(r.reason).toContain('the tests still fail (npm test)');
+    expect(r.check).toEqual({ ok: false, what: 'npm test' });
+    // Accepting it does not wash the red check away.
+    expect((await acceptTask(r.id, 'lead', 'fine', workers())).check?.ok).toBe(false);
   });
 
   it('knows a test file, and what decides which tests run', () => {

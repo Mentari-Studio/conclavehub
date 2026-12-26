@@ -87,6 +87,8 @@ export interface Task {
   /** Sources (endpoint id, else CLI id) tried and benched for this task (auto-router). */
   triedClis?: string[];
   result?: TaskResult;
+  /** How the server's own check of that result went; absent when none ran. Never taken from the worker. */
+  check?: { ok: boolean; what: string };
   /** Deterministic verify-gate failure output fed to the next worker attempt. */
   verifyFeedback?: string;
   /** Who accepted or rejected a result in review (agent id, or 'human'). */
@@ -117,7 +119,14 @@ export type TaskEvent =
       note?: string;
       now: number;
     }
-  | { type: 'result'; result: TaskResult; needsReview?: boolean; reviewWhy?: string; now: number }
+  | {
+      type: 'result';
+      result: TaskResult;
+      check?: Task['check'];
+      needsReview?: boolean;
+      reviewWhy?: string;
+      now: number;
+    }
   | { type: 'accept'; note?: string; by?: string; now: number }
   | { type: 'reject'; reason: string; by?: string; now: number }
   | { type: 'fail'; reason: string; now: number }
@@ -188,10 +197,19 @@ export function reduceTask(t: Task, e: TaskEvent): Task {
           state: 'review',
           reason: e.reviewWhy ?? 'waiting for lead to check result',
           result: e.result,
+          check: e.check,
           verifyFeedback: undefined,
         };
       }
-      return { ...base, state: 'done', reason: undefined, result: e.result, verifyFeedback: undefined, endedAt: e.now };
+      return {
+        ...base,
+        state: 'done',
+        reason: undefined,
+        result: e.result,
+        check: e.check,
+        verifyFeedback: undefined,
+        endedAt: e.now,
+      };
     }
     case 'accept':
       return { ...base, state: 'done', reason: e.note, checkedBy: e.by, endedAt: e.now };

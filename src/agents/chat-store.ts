@@ -121,6 +121,8 @@ export const LeadWorkflowSchema = z
     /** Agents the Lead picked for team planning, plus everyone consulted since; absent = the whole team. */
     involved: z.array(z.string().max(80)).max(50).optional(),
     autoApprove: z.boolean().optional(),
+    /** Set by the server when the work closes: what its checks do not prove (thread-recap.ts). */
+    unproven: z.array(z.string().max(300)).max(10).optional(),
     editedAt: z.number().optional(),
     editedBy: z.string().max(80).optional(),
   })
@@ -158,6 +160,8 @@ export const MessageSchema = z
         to: z.string().max(64),
         toName: z.string().max(60),
         chat: z.boolean().optional(),
+        /** Accepted although the server's own check of the result was red. */
+        checkRed: z.boolean().optional(),
         /** Messages handed to the worker that it has not answered in the thread yet. */
         waiting: z.number().int().min(0).max(999).optional(),
       })

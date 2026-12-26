@@ -405,6 +405,10 @@
   color: var(--ui-text);
   overflow-wrap: anywhere;
 }
+.lw-gaps {
+  padding: 0 10px 8px;
+  overflow-wrap: anywhere;
+}
 .lw-clarify-body .lw-wiz-dots {
   padding: 0 10px;
 }

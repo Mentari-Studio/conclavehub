@@ -123,6 +123,8 @@ describe('notices', () => {
       title: 'Work finished',
       body: '2/2 tasks done',
     });
+    const red = task('b', { to: 'theo', state: 'done', check: { ok: false, what: 'npm test' } });
+    expect(taskNotice(red, [red], name)).toMatchObject({ title: 'Work finished, but its check is red' });
     expect(taskNotice(task('z', { state: 'done', origin: undefined }), [], name)).toBeNull();
   });
 

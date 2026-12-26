@@ -5,7 +5,7 @@ import { agentsRoot, createAgent } from '../src/agents/agent-store.js';
 import { createWorkspace, type Workspace } from '../src/agents/workspace-store.js';
 import { readThread } from '../src/agents/chat-store.js';
 import { applyTaskEvent, createTask, type Task } from '../src/agents/task-store.js';
-import { endedThreadTasks, recapText } from '../src/agents/thread-recap.js';
+import { endedThreadTasks, recapText, unproven } from '../src/agents/thread-recap.js';
 import { createChatService } from '../src/web/chat-service.js';
 import { resetConclaveHubDbForTests } from '../src/agents/conclavehub-db.js';
 
@@ -54,6 +54,20 @@ describe('recap text', () => {
       '',
       'Files: `style.css`, `index.html`',
     ]);
+  });
+
+  it('says what is not proven: a red check that was accepted, and tests nobody else wrote', () => {
+    const red = task({ id: 'a', planStepId: 'step-1', endedAt: 100, check: { ok: false, what: 'npm test' } });
+    const writer = task({ id: 'w', testsFor: 'step-1', state: 'failed' });
+    expect(unproven([red])).toEqual(['"Build the menu" was accepted while its automatic check was red (npm test).']);
+    expect(unproven([red, writer])).toHaveLength(2);
+    expect(recapText([red], (id) => id)).toMatch(/^\*\*Work finished, but not fully proven\*\*[^]*\*\*Not proven:\*\*/);
+    // The writer was asked again and delivered; a later step's check was green over all of it.
+    const again = task({ id: 'w2', testsFor: 'step-1' });
+    const later = task({ id: 'b', planStepId: 'step-2', endedAt: 200, check: { ok: true, what: 'npm test' } });
+    expect(unproven([red, writer, again, later])).toEqual([]);
+    // Nothing was accepted yet, or no check exists: no claim either way.
+    expect(unproven([{ ...red, state: 'review' }, task({})])).toEqual([]);
   });
 
   it('says stopped when the user stopped everything', () => {

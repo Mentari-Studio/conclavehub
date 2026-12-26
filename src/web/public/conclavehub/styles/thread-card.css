@@ -201,6 +201,9 @@
   font-weight: 700;
   white-space: nowrap;
 }
+.dash-ribbon.bad {
+  background: var(--ui-error-text);
+}
 .dash-headline {
   position: relative;
   z-index: 1;

@@ -277,7 +277,7 @@ function TaskRoot({ m, c }) {
   const [brief, setBrief] = useState(false);
   const t = m.task;
   const text = t?.chat ? m.text : m.text.split('\n\n')[0];
-  const [label, tone] = TASK_STATE[t?.state] ?? [];
+  const [label, tone] = t?.checkRed ? ['Done, check red', 'warn'] : (TASK_STATE[t?.state] ?? []);
   const why = t?.reason && ['blocked', 'queued', 'review', 'failed', 'cancelled'].includes(t.state) ? t.reason : '';
   const open = html`<button
     type="button"
@@ -290,7 +290,12 @@ function TaskRoot({ m, c }) {
     html`<div class="task-card bare">${open}</div>`}
     ${t &&
     html`<div class="task-card">
-      ${label && html`<span class=${'badge ' + tone} title=${t.reason || undefined}>${label}</span>`}
+      ${label &&
+      html`<span
+        class=${'badge ' + tone}
+        title=${t.checkRed ? 'Accepted although the automatic check failed' : t.reason || undefined}
+        >${label}</span
+      >`}
       ${t?.chat && html`<span class="task-card-title">${t.title}</span>`}
       ${t?.waiting > 0 &&
       html`<span class="badge warn" title="Messages ${t.toName} has not answered yet"

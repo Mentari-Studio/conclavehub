@@ -53,6 +53,8 @@ export function workflowStatus(workflow) {
     case 'plan':
       return { chip: 'Needs you', tone: 'needs', text: 'Check the plan, then approve it.' };
     case 'completed':
+      if (workflow.unproven?.length)
+        return { chip: 'Done', tone: 'needs', text: 'All steps finished, but not everything is proven:' };
       return { chip: 'Done', tone: 'done', text: 'All steps finished and checked.' };
     case 'verifying':
       return { chip: 'Working', tone: 'run', text: 'Running the final check.' };
@@ -138,6 +140,11 @@ export function LeadWorkflowCard({ workflow, onAction, onOpenDiscussion, onWatch
         <span class=${`lw-chip ${status.tone}`}>${status.chip}</span>
       </div>
       <p class="lw-now" role="status">${status.text}</p>
+      ${stage === 'completed' &&
+      workflow.unproven?.length > 0 &&
+      html`<ul class="lw-receipt-list lw-gaps" aria-label="Not proven">
+        ${workflow.unproven.map((g) => html`<li key=${g}>${g}</li>`)}
+      </ul>`}
       ${running &&
       tasks.length > 1 &&
       html`<div class="lw-progress-track" aria-hidden="true">

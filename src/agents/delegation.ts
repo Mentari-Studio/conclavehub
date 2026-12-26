@@ -762,6 +762,7 @@ async function settleReport(workerSessionId: string, raw: unknown, deps: Delegat
   }
 
   let testsPassed = false;
+  let check: Task['check'];
   let reviewWhy: string | undefined;
   // A reviewer that lists faults of others is right to see red tests: the lead has those fixed first.
   if (result.status === 'done' && !prepares(t) && !result.needs_fix?.length) {
@@ -816,6 +817,7 @@ async function settleReport(workerSessionId: string, raw: unknown, deps: Delegat
           (testsOf(t) ? `\n${WRONG_TESTS}` : '');
       }
       testsPassed = verify.ok;
+      check = { ok: verify.ok, what: verify.command };
       if (result.evidence.length < 50) {
         const how = verify.ok ? `passed (${verify.durationMs}ms)` : `FAILED (exit ${verify.exitCode})`;
         const what = verify.ok && verify.passed?.length ? verify.passed.join(' + ') : verify.command;
@@ -857,6 +859,7 @@ async function settleReport(workerSessionId: string, raw: unknown, deps: Delegat
   let next = await applyTaskEvent(t.id, {
     type: 'result',
     result,
+    check,
     needsReview: needsReview || mergeFirst,
     ...(needsReview && reviewWhy ? { reviewWhy } : {}),
     now: now(deps),

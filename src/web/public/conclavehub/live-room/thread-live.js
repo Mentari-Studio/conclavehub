@@ -81,6 +81,14 @@ export function threadSummaries(tasks, waiting = new Set(), byChannel = false) {
   return out;
 }
 
+/** Pure: accepted with a red server check, and no later step's check was green (same rule as thread-recap.ts). */
+function acceptedRed(tasks) {
+  const done = tasks.filter((t) => t.state === 'done');
+  return done.some(
+    (t) => t.check?.ok === false && !done.some((o) => o.check?.ok && (o.endedAt ?? 0) > (t.endedAt ?? 0))
+  );
+}
+
 /**
  * Pure: what the finished card shows (Live Room phase 2): one row per task in order, the files touched
  * (once each) and the test results the workers reported as evidence, summed.
@@ -115,7 +123,7 @@ export function threadRecap(summary) {
   const page = files.find((f) => /(^|\/)index\.html?$/i.test(f)) ?? files.find((f) => /\.html?$/i.test(f));
   const models = [...new Set(summary.tasks.map((t) => t.model).filter(Boolean))];
   const agents = [...new Set(summary.tasks.flatMap((t) => [t.from, t.to]).filter((id) => id && id !== 'human'))];
-  return { rows, files, tests, page, models, agents };
+  return { rows, files, tests, page, models, agents, checkRed: acceptedRed(summary.tasks) };
 }
 
 /** How long after the last task ends a skill the curator writes still counts for the thread. */
@@ -237,7 +245,11 @@ export function taskNotice(task, tasks, name = (id) => id) {
     };
   return {
     kind: 'done',
-    title: failed ? 'Work finished with failures' : 'Work finished',
+    title: failed
+      ? 'Work finished with failures'
+      : acceptedRed(mine)
+        ? 'Work finished, but its check is red'
+        : 'Work finished',
     body: `${mine.filter((t) => t.state === 'done').length}/${mine.length} tasks done${failed ? ` · ${failed} failed` : ''}`,
   };
 }

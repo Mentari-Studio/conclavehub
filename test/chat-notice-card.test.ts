@@ -40,6 +40,12 @@ describe('notice cards', () => {
       title: "Lena couldn't finish",
       why: 'folder is not a git repository',
     });
+    expect(
+      readNotice('**Work finished, but not fully proven** · 5 min · 1/1 tasks done\n\n**Not proven:**')
+    ).toMatchObject({
+      tone: 'warn',
+      title: 'Work finished, but not fully proven',
+    });
     expect(readNotice('**Work finished** · 5 min · 2/2 tasks done\n\n- **Cody** · Page')).toMatchObject({
       tone: 'ok',
       badge: '5 min · 2/2 tasks done',

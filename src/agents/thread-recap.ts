@@ -27,12 +27,32 @@ const oneLine = (s: string, n: number) => {
   return line.length > n ? `${line.slice(0, n - 1)}…` : line;
 };
 
+/** What a thread's finished work does not prove, one line each: the user must not have to dig for it. */
+export function unproven(tasks: readonly Task[]): string[] {
+  const done = tasks.filter((t) => t.state === 'done');
+  const out: string[] = [];
+  for (const t of done) {
+    const title = `"${oneLine(t.title, 80)}"`;
+    // A later step's green check ran over this work too.
+    const greenLater = done.some((o) => o.check?.ok && (o.endedAt ?? 0) > (t.endedAt ?? 0));
+    if (t.check && !t.check.ok && !greenLater)
+      out.push(`${title} was accepted while its automatic check was red (${oneLine(t.check.what, 80)}).`);
+    else if (t.result?.status === 'partial' || t.result?.status === 'blocked')
+      out.push(`${title} was accepted although its worker reported it as ${t.result.status}.`);
+    const wrote = tasks.filter((w) => t.planStepId && w.testsFor === t.planStepId);
+    if (wrote.some((w) => w.state === 'failed') && !wrote.some((w) => w.state === 'done'))
+      out.push(`${title} has no tests from another agent, only what its own maker tested.`);
+  }
+  return [...new Set(out)].slice(0, 10);
+}
+
 /** The recap text. `name` turns an agent id into its display name. */
 export function recapText(
   tasks: readonly Task[],
   name: (id: string) => string,
   /** A plan's recap lists who did what; the Lead's closing message says what came of it. */
-  plan = false
+  plan = false,
+  gaps: readonly string[] = unproven(tasks)
 ): string {
   const done = tasks.filter((t) => t.state === 'done').length;
   const failed = tasks.filter((t) => t.state === 'failed').length;
@@ -46,7 +66,9 @@ export function recapText(
         ? 'finished with failures'
         : cancelled
           ? 'finished, some stopped'
-          : 'finished';
+          : gaps.length
+            ? 'finished, but not fully proven'
+            : 'finished';
   const counts = [
     `${done}/${tasks.length} tasks done`,
     failed && `${failed} failed`,
@@ -55,6 +77,7 @@ export function recapText(
     .filter(Boolean)
     .join(' · ');
   const lines = [`${RECAP_PREFIX}${head}** · ${duration(end - start)} · ${counts}`, ''];
+  if (gaps.length) lines.push('**Not proven:**', ...gaps.map((g) => `- ${g}`), '');
   for (const t of [...tasks].sort((a, b) => a.createdAt - b.createdAt)) {
     const what =
       t.state === 'done'

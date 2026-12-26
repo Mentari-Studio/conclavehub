@@ -75,7 +75,7 @@ import { deleteDoc, getDoc, listDocs, putDoc } from '../agents/conclavehub-db.js
 import { recordSopViolation } from '../agents/sop-telemetry.js';
 import { THREAD_TOKEN_LIMIT } from '../agents/thread-tokens.js';
 import { sanitizeTextForFreeTier } from '../agents/free-providers.js';
-import { endedThreadTasks, recapText } from '../agents/thread-recap.js';
+import { endedThreadTasks, recapText, unproven } from '../agents/thread-recap.js';
 import { ORG_ROOT } from '../agents/org-store.js';
 import { detectTestCommand, isNewProject, resolveVerifyRecipe } from '../agents/verify-gate.js';
 import { choiceBrief, needsChoice } from '../agents/project-checks.js';
@@ -955,7 +955,7 @@ export function createChatService(deps: ChatDeps) {
     const plan = wf?.workflowMode === 'strict';
     // A plan that passed the final check has no failures left: what failed on the way was done again.
     const shown = wf?.stage === 'completed' ? ended.filter((t) => t.state === 'done') : ended;
-    const text = recapText(shown.length ? shown : ended, (id) => names.get(id) ?? id, plan);
+    const text = recapText(shown.length ? shown : ended, (id) => names.get(id) ?? id, plan, unproven(ended));
     if (!thread.length || thread.some((m) => m.author.kind === 'system' && m.text === text)) return;
     // A plan is finished once it passed the final check, not when its last task ends; a failed step is the Lead's to fix.
     if (wf?.stage === 'goal' && ended.every((t) => t.state === 'done' || (plan && t.state === 'failed'))) return;
@@ -1245,6 +1245,7 @@ export function createChatService(deps: ChatDeps) {
       to: task.to,
       toName: ONE_LINE(toName, 60),
       ...(chat ? { chat: true } : {}),
+      ...(task.state === 'done' && task.check?.ok === false ? { checkRed: true } : {}),
       // A new attempt or an ended task has nobody left to answer.
       ...(prev?.waiting && change !== 'started' && task.state === 'running' ? { waiting: prev.waiting } : {}),
     });
@@ -1462,18 +1463,20 @@ export function createChatService(deps: ChatDeps) {
     if (closing.has(msg.id) || msg.author.kind !== 'agent') return;
     closing.add(msg.id);
     try {
-      await service.editAgentMessage(
+      const closed = await service.editAgentMessage(
         ws,
         { id: msg.author.id, name: msg.author.name },
         { channel: o.channel, messageId: msg.id, completeWorkflow: true }
       );
+      const gaps = closed.leadWorkflow?.unproven ?? [];
       if (wf.workflowMode === 'strict')
         void enqueue(
           ws,
           msg.author.id,
           `[ConclaveHub] "${wf.title}" passed the final check and is closed. Unless you just did, tell the user in one ` +
             `message with post_message (channel "${o.channel}", thread "${o.thread}"), under 150 words, in their language: ` +
-            'what they have now, how to use it, and anything left out or not working. Start no new work: offer it.',
+            'what they have now, how to use it, and anything left out or not working. Start no new work: offer it.' +
+            (gaps.length ? `\nNot proven, say so plainly:\n${gaps.map((g) => `- ${g}`).join('\n')}` : ''),
           updated
         );
     } catch (err) {
@@ -1878,6 +1881,7 @@ export function createChatService(deps: ChatDeps) {
       }
 
       // Layer #6 + Phase D: Mandatory Final Integration & QA Gate before marking workflow completed (no checklist bypass)
+      let gaps: string[] = [];
       if (completing) {
         const existing = await findMessage(ws.id, input.channel, input.messageId);
         const existingTasks = existing?.leadWorkflow?.tasks ?? [];
@@ -1898,6 +1902,7 @@ export function createChatService(deps: ChatDeps) {
         const threadTasks = allTasks.filter(
           (t) => t.origin?.workspace === ws.id && t.origin?.channel === input.channel && t.origin?.thread === threadRef
         );
+        gaps = unproven(threadTasks);
         // Newest first: an attempt that failed or was cancelled no longer counts once a newer one finished its step.
         const redone = (t: Task, i: number) =>
           (t.state === 'failed' || t.state === 'cancelled') &&
@@ -2075,6 +2080,8 @@ export function createChatService(deps: ChatDeps) {
             leadWorkflow: {
               ...effectiveWorkflowInput,
               stage: nextStage,
+              // Only the server says what is not proven.
+              unproven: nextStage === 'completed' && gaps.length ? gaps : undefined,
               ...(prevMode ? { workflowMode: prevMode } : {}),
               ...(requireCitations !== undefined ? { requireCitations } : {}),
               ...(researchNotes?.length ? { researchNotes } : {}),
