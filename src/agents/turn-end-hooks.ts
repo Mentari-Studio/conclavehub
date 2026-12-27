@@ -8,7 +8,12 @@
 import fs from 'node:fs/promises';
 import { join } from 'node:path';
 import { getCli } from '../config/cli-registry/index.js';
-import { agentConversationHookCommand, agentStopHookCommand, agentToolHookCommand } from '../hooks-config.js';
+import {
+  agentConversationHookCommand,
+  agentStopHookCommand,
+  agentToolHookCommand,
+  TOOL_UNANSWERED,
+} from '../hooks-config.js';
 import { writeFileAtomic } from './agent-store.js';
 
 export const AGY_HOOK_NAME = 'conclavehub-turn-end';
@@ -92,16 +97,25 @@ async function ensureAgyHook(workingDir: string): Promise<boolean> {
   };
   // Only a block ConclaveHub wrote itself is brought up to date.
   const written = Object.hasOwn(doc, AGY_HOOK_NAME) ? JSON.stringify(doc[AGY_HOOK_NAME]) : undefined;
-  if (written && written !== JSON.stringify(legacy) && written !== JSON.stringify(talks)) return true;
-  doc[AGY_HOOK_NAME] = {
+  const asks = (command: string, matcher: string) => ({
     ...talks,
     PreToolUse: [
       {
-        matcher: 'run_command|send_command_input|write_to_file|replace_file_content|multi_replace_file_content',
-        hooks: [{ type: 'command', command: agentToolHookCommand(), timeout: 10 }],
+        matcher,
+        hooks: [{ type: 'command', command, timeout: 10 }],
       },
     ],
-  };
+  });
+  const before = asks(
+    agentToolHookCommand('pre_tool', `echo '{}'`),
+    'run_command|send_command_input|write_to_file|replace_file_content|multi_replace_file_content'
+  );
+  if (written && ![legacy, talks, before].some((old) => written === JSON.stringify(old))) return true;
+  doc[AGY_HOOK_NAME] = asks(
+    agentToolHookCommand('pre_tool', TOOL_UNANSWERED.agy),
+    // Wide on purpose, tools get new names; the server decides which of them change a file.
+    'run_command|send_command_input|.*(write|edit|create|delete|remove|move|rename|replace|append|insert|patch).*'
+  );
   await fs.mkdir(join(workingDir, '.agents'), { recursive: true });
   await writeFileAtomic(file, JSON.stringify(doc, null, 2) + '\n');
   return true;

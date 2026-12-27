@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { renderLaunch } from '../src/config/cli-registry/argv.js';
 import { getCli } from '../src/config/cli-registry/index.js';
-import { agentConversationHookCommand, agentStopHookCommand } from '../src/hooks-config.js';
+import { agentConversationHookCommand, agentToolHookCommand, agentStopHookCommand } from '../src/hooks-config.js';
 import { writeMcpConfig } from '../src/agents/snapshot.js';
 import {
   ensureTurnEndHook,
@@ -64,6 +64,22 @@ describe('agent turn-end hooks', () => {
     expect(JSON.parse(await fs.readFile(join(dir, '.agents', 'hooks.json'), 'utf-8'))[AGY_HOOK_NAME]).toHaveProperty(
       'PreInvocation'
     );
+
+    // The one written before a lead stayed locked without an answer is brought up to date; a changed one is the user's.
+    const file = join(dir, '.agents', 'hooks.json');
+    const now = await fs.readFile(file, 'utf-8');
+    expect(now).toContain('/leads/');
+    const old = JSON.parse(now);
+    old[AGY_HOOK_NAME].PreToolUse[0].hooks[0].command = agentToolHookCommand('pre_tool', "echo '{}'");
+    old[AGY_HOOK_NAME].PreToolUse[0].matcher =
+      'run_command|send_command_input|write_to_file|replace_file_content|multi_replace_file_content';
+    await fs.writeFile(file, JSON.stringify(old));
+    await ensureTurnEndHook('antigravity', dir);
+    expect(await fs.readFile(file, 'utf-8')).toBe(now);
+    old[AGY_HOOK_NAME].PreToolUse[0].hooks[0].timeout = 3;
+    await fs.writeFile(file, JSON.stringify(old));
+    await ensureTurnEndHook('antigravity', dir);
+    expect(await fs.readFile(file, 'utf-8')).toBe(JSON.stringify(old));
 
     const bad = await tmp();
     await fs.mkdir(join(bad, '.agents'));

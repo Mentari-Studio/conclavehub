@@ -60,6 +60,7 @@ export const ANTIGRAVITY: CliEntry = {
     allowedKeys: [],
   },
   capabilities: {
+    toolLock: true,
     agentStopHook: 'agy-hooks-json',
     agentHome: {
       real: '.gemini',

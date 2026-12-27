@@ -191,6 +191,7 @@ export const CLAUDE: CliEntry = {
     allowedKeys: ['CLAUDE_CONFIG_DIR'],
   },
   capabilities: {
+    toolLock: true,
     external: false,
     // Claude indents its transcript body two columns and puts its own ●/✻/❯ markers
     // in them, so a copy can drop two and paste flush. Claude and codex are the only

@@ -397,6 +397,7 @@ const capabilitiesSchema = z
       })
       .strict()
       .optional(),
+    toolLock: z.boolean().optional(),
     agentStopHook: z.enum(['launch', 'agy-hooks-json', 'opencode-plugin', 'cursor-hooks-json']).optional(),
     agentHome: z
       .object({

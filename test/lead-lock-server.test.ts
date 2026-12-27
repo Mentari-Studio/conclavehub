@@ -3,16 +3,19 @@ import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { createAgent } from '../src/agents/agent-store.js';
+import { type Task } from '../src/agents/task-store.js';
+import { createConclaveHubRuntime } from '../src/web/delegation-deps.js';
+import { createAgent, updateAgent } from '../src/agents/agent-store.js';
 import { appendMessage, type LeadWorkflow } from '../src/agents/chat-store.js';
 import { putDoc } from '../src/agents/conclavehub-db.js';
 import { sessionError } from '../src/agents/session-errors.js';
-import { createWorkspace } from '../src/agents/workspace-store.js';
+import { createWorkspace, updateWorkspace } from '../src/agents/workspace-store.js';
 import { getHookSecret } from '../src/config/hook-secret.js';
 import { getDataDir } from '../src/config/instance.js';
-import { agentToolHookCommand } from '../src/hooks-config.js';
+import { agentToolHookCommand, TOOL_UNANSWERED } from '../src/hooks-config.js';
 import { TmuxManager } from '../src/tmux-manager.js';
 import { WebServer } from '../src/web/server.js';
+import { lockedIn } from '../src/web/chat/lead-lock.js';
 import { turnOrigins } from '../src/web/chat/turn-origin.js';
 
 vi.spyOn(TmuxManager, 'isTmuxAvailable').mockReturnValue(true);
@@ -51,12 +54,16 @@ afterAll(async () => {
   await server.stop();
 });
 
-async function hook(event: 'pre_tool' | 'agent_error', payload: unknown): Promise<unknown> {
-  const run = promisify(execFile)('sh', ['-c', agentToolHookCommand(event)], {
+async function hook(
+  event: 'pre_tool' | 'agent_error',
+  payload: unknown,
+  { sid = SID, port = server.boundPort, command = agentToolHookCommand(event) } = {}
+): Promise<unknown> {
+  const run = promisify(execFile)('sh', ['-c', command], {
     env: {
       ...process.env,
-      CONCLAVEHUB_SESSION_ID: SID,
-      CONCLAVEHUB_API_URL: `http://127.0.0.1:${server.boundPort}`,
+      CONCLAVEHUB_SESSION_ID: sid,
+      CONCLAVEHUB_API_URL: `http://127.0.0.1:${port}`,
       CONCLAVEHUB_HOOK_SECRET_FILE: join(getDataDir(), 'hook-secret'),
     },
   });
@@ -73,6 +80,34 @@ it("refuses a command in each CLI's own words, at the top level", async () => {
     reason: expect.stringContaining('Locked while the plan "Shop" runs'),
   });
   expect(await hook('pre_tool', { tool_name: 'Read' })).toEqual({});
+});
+
+it('stays shut for the lead when the server is away, and open for everybody else', async () => {
+  const port = 9; // nothing listens there
+  const bash = { tool_name: 'Bash', tool_input: { command: 'ls' } };
+  const agy = agentToolHookCommand('pre_tool', TOOL_UNANSWERED.agy);
+  await lockedIn(SID); // as every message to it does
+  expect(await hook('pre_tool', bash, { port })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
+  expect(await hook('pre_tool', bash, { port, command: agy })).toMatchObject({ decision: 'deny' });
+  expect(await hook('pre_tool', bash, { port, sid: 'a-worker' })).toEqual({});
+  expect(await hook('agent_error', {}, { port })).toEqual({});
+  // Allowed to code from now on: the mark goes with the next question.
+  await updateWorkspace('ws-lock', { leadMayCode: true });
+  expect(await hook('pre_tool', bash)).toEqual({});
+  expect(await hook('pre_tool', bash, { port })).toEqual({});
+  await updateWorkspace('ws-lock', { leadMayCode: false });
+});
+
+it('gives a lead only a CLI it can be locked in; a task for the same agent may run anywhere', async () => {
+  const { pickCli } = createConclaveHubRuntime(server.app, server as never).deps;
+  const agent = await updateAgent('lead', { cliChain: [{ cli: 'copilot' }] });
+  const task = (id: string) => ({ id, title: 'T', brief: '', caseName: 'lock-case', to: 'lead' }) as Task;
+  expect(await pickCli(task('chat-ws-lock-lead'), agent)).toMatchObject({
+    hold: expect.stringContaining("a lead's lock does not work in copilot"),
+  });
+  expect(JSON.stringify(await pickCli(task('t-1'), agent))).not.toContain('lock does not work');
+  const codex = { ...agent, cliChain: [{ cli: 'codex' as const }] };
+  expect(JSON.stringify(await pickCli(task('chat-ws-lock-lead'), codex))).not.toContain('lock does not work');
 });
 
 it('takes a reported error', async () => {

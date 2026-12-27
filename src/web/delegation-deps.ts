@@ -5,6 +5,7 @@
  * make still applies. A background start (the watcher) has no request to borrow credentials from, so it
  * presents the server's own login (env), as `conclavehub agent` does.
  */
+import { isLocked } from './chat/lead-lock.js';
 import { hasConversation } from '../agents/claude-conversation.js';
 import fs from 'node:fs/promises';
 import type { FastifyInstance } from 'fastify';
@@ -322,10 +323,13 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
       const noFreeCloud = ws?.noFreeCloudTiers ? ws : undefined;
       const noTools = new Set<string>();
       for (const id of enabledCliIds()) if (await cliLacksTools(id)) noTools.add(id);
-      if (!free && !marked && !noFreeCloud && !noTools.size) return undefined;
+      // Its session in the chat; a task it gets itself (writing the tests) is work like anybody's.
+      const leads = isLocked(ws, agent.id) && task.id.startsWith('chat-');
+      if (!free && !marked && !noFreeCloud && !noTools.size && !leads) return undefined;
       const endpoints = await readCustomModelHosts(getDataDir());
       return (c) => {
         if (noTools.has(c.cli)) return `ConclaveHub's tools are not added to ${c.cli} (add them on Usage)`;
+        if (leads && !getCli(c.cli)?.capabilities.toolLock) return `a lead's lock does not work in ${c.cli}`;
         if (marked && !isAllowedChoice(c, marked, endpoints)) return 'sensitive data: not allowed here';
         if (noFreeCloud && isFreeCloudChoice(c, endpoints)) return 'no free cloud tiers here';
         return free && !isFreeChoice(c, endpoints, free.freeSources) ? 'free mode: not a $0 option' : undefined;

@@ -230,7 +230,17 @@ describe('the lead while its plan runs', () => {
     expect(await leadLock('L1', 'Bash', 'git diff main | head -40')).toBeUndefined();
     expect(await leadLock('L1', 'Bash', 'npm test')).toContain('only looks at things');
     expect(await leadLock('L1', 'Bash')).toContain('only looks at things');
-    expect(await leadLock('L1', 'Edit')).toContain('changes no file');
+    for (const tool of [
+      'Edit',
+      'write_file',
+      'write_to_file',
+      'multi_replace_file_content',
+      'apply_patch',
+      'delete_file',
+    ])
+      expect(await leadLock('L1', tool), tool).toContain('changes no file');
+    for (const tool of ['skill_write_file', 'edit_message', 'worktree_create', 'view_file', 'TodoWrite'])
+      expect(await leadLock('L1', tool), tool).toBeUndefined();
     // Also before anybody wrote to it since the last restart.
     turnOrigins.delete('L1');
     await recordAgentSession('L1', { agentId: 'lead', startedAt: 1, mode: 'claude' });

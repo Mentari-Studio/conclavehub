@@ -72,7 +72,7 @@ import { onAgentHookEvent, reviewSessionOf } from '../../agents/review.js';
 import { transcriptFile } from '../server/agent-team-routes.js';
 import { clearSessionError, noteSessionError, noteTurnEnd } from '../../agents/session-errors.js';
 import { noteHook } from '../../agents/session-pulse.js';
-import { commandOf, leadLock } from '../chat/lead-lock.js';
+import { commandOf, leadLockOrWait } from '../chat/lead-lock.js';
 
 export function registerHookEventRoutes(
   app: FastifyInstance,
@@ -96,7 +96,7 @@ export function registerHookEventRoutes(
     if (event === 'stop') noteTurnEnd(sessionId, data);
     if (event === 'pre_tool') {
       const call = data?.toolCall; // Antigravity's shape
-      const reason = await leadLock(sessionId, toolName, commandOf(data)).catch(() => undefined);
+      const reason = await leadLockOrWait(sessionId, toolName, commandOf(data));
       const answer = !reason
         ? {}
         : call

@@ -74,6 +74,7 @@ export const OPENCODE: CliEntry = {
     configContentVar: 'OPENCODE_CONFIG_CONTENT',
   },
   capabilities: {
+    toolLock: true,
     // ConclaveHub: the footer hint (`ctrl+p commands`) is painted only once the composer takes input;
     // a typed first prompt sent during the splash was lost (live, 1.19.5). The text is split by
     // colour codes in the stream, so only `ctrl+p` matches.

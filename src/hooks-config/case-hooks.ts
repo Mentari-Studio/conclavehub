@@ -54,15 +54,38 @@ export function agentStopHookCommand(lastWords = false): string {
   );
 }
 
-/** Sends a hook's payload and prints the server's answer: may this command or edit run? No answer in time means yes. */
-export function agentToolHookCommand(event: HookEventType = 'pre_tool'): string {
+const LEAD_WAITS =
+  'Locked: ConclaveHub does not answer right now, and a lead uses no terminal and no editor without it. Wait a minute, then try again.';
+/** Printed without an answer from the server when the session is a locked lead's (lead-lock.ts marks those). */
+const orLocked = (denied: object) =>
+  `{ [ -e "$(dirname "$CONCLAVEHUB_HOOK_SECRET_FILE")/leads/$CONCLAVEHUB_SESSION_ID" ] && echo '${JSON.stringify(denied)}' || echo '{}'; }`;
+/** `agy`: Antigravity reads the decision in another place than Claude Code, Codex and our OpenCode plugin. */
+export const TOOL_UNANSWERED = {
+  common: orLocked({
+    hookSpecificOutput: {
+      hookEventName: 'PreToolUse',
+      permissionDecision: 'deny',
+      permissionDecisionReason: LEAD_WAITS,
+    },
+  }),
+  agy: orLocked({ decision: 'deny', reason: LEAD_WAITS }),
+};
+
+/**
+ * Sends a hook's payload and prints the server's answer: may this command or edit run? No answer in time means yes, but
+ * for a locked lead.
+ */
+export function agentToolHookCommand(
+  event: HookEventType = 'pre_tool',
+  unanswered = event === 'pre_tool' ? TOOL_UNANSWERED.common : `echo '{}'`
+): string {
   return (
     `[ -n "$CONCLAVEHUB_SESSION_ID" ] && [ -n "$CONCLAVEHUB_API_URL" ] || { echo '{}'; exit 0; }; ` +
     `{ printf '{"event":"${event}","sessionId":"%s","data":' "$CONCLAVEHUB_SESSION_ID"; cat; printf '}'; } | ` +
     `curl -skf --max-time 5 -X POST "$CONCLAVEHUB_API_URL/api/hook-event" ` +
     `-H 'Content-Type: application/json' ` +
     `-H "X-ConclaveHub-Hook-Secret: $(cat "$CONCLAVEHUB_HOOK_SECRET_FILE" 2>/dev/null)" ` +
-    `--data-binary @- 2>/dev/null || echo '{}'`
+    `--data-binary @- 2>/dev/null || ${unanswered}`
   );
 }
 

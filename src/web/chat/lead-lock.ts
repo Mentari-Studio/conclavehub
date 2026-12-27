@@ -3,6 +3,9 @@
  * looks at things, and is closed from a plan's start until the user's next message after it. Asked before every such tool
  * call by the CLI's own hook (POST /api/hook-event, `pre_tool`). A Lead alone, or one the workspace lets code, is free.
  */
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { getDataDir } from '../../config/instance.js';
 import { agentForSession } from '../../agents/agent-store.js';
 import { type ChatMessage, readThread } from '../../agents/chat-store.js';
 import { getDoc } from '../../agents/conclavehub-db.js';
@@ -10,9 +13,13 @@ import { getWorkspace, listWorkspaces, type Workspace } from '../../agents/works
 import { isReadOnlyCommand } from './read-only-command.js';
 import { chatTurnOrigin } from './turn-origin.js';
 
-/** The names Claude, Codex, Antigravity and OpenCode give the tools that change a file, and those that run a command. */
+/**
+ * The tools of Claude, Codex, Antigravity and OpenCode that change a file. By pattern, because they get new names
+ * (Antigravity: write_to_file became write_file). ConclaveHub's own tools, such as skill_write_file, do not match.
+ */
 const EDIT_TOOLS =
-  /^(apply_patch|edit|multiedit|write|notebookedit|patch|write_to_file|replace_file_content|multi_replace_file_content)$/i;
+  /^(edit|multiedit|write|patch|apply_patch|notebookedit|str_replace_editor|text_editor|file_(edit|write)|(multi_)?(write|edit|create|delete|remove|move|rename|replace|append|insert)_(\w+_)?(file|files|notebook|content))$/i;
+/** Those that run a command. */
 const RUN_TOOLS = /^(bash|shell|exec_command|write_stdin|monitor|run_command|send_command_input)$/i;
 
 const endOf = (card: ChatMessage) => card.leadWorkflow?.editedAt ?? card.ts;
@@ -24,6 +31,38 @@ async function ledBy(sessionId: string): Promise<Workspace | undefined> {
   if (!at && !agent) return undefined;
   const all = at ? [await getWorkspace(at.workspace)] : (await listWorkspaces()).filter((w) => w.lead === agent);
   return all.find((w) => w?.lead && getDoc<{ id: string }>('chat-session', `${w.id}:${w.lead}`)?.id === sessionId);
+}
+
+/**
+ * A locked lead's session, as a file next to the hook secret: the hook itself refuses when the server does not answer.
+ * shortcut: an empty file per lead session, never removed; and a CLI in Docker does not see it. Sweep or mount when needed.
+ */
+const markOf = (sessionId: string) => join(getDataDir(), 'leads', sessionId);
+export const isLocked = (ws: Workspace | undefined, agentId?: string) =>
+  !!ws?.lead && ws.agents.length > 1 && !ws.leadMayCode && (agentId ?? ws.lead) === ws.lead;
+export function markLead(sessionId: string, locked: boolean): void {
+  if (!/^[\w-]+$/.test(sessionId)) return;
+  if (!locked) return rmSync(markOf(sessionId), { force: true });
+  mkdirSync(join(getDataDir(), 'leads'), { recursive: true });
+  writeFileSync(markOf(sessionId), '');
+}
+
+/** The workspace this session is the locked lead of; brings its mark up to date. */
+export async function lockedIn(sessionId: string): Promise<Workspace | undefined> {
+  const ws = await ledBy(sessionId);
+  const locked = isLocked(ws);
+  markLead(sessionId, locked);
+  return locked ? ws : undefined;
+}
+
+/** Same as leadLock, and a refusal when it cannot tell for a session that is known as a locked lead's. */
+export async function leadLockOrWait(sessionId: string, tool: string, command?: string): Promise<string | undefined> {
+  return leadLock(sessionId, tool, command).catch((err) => {
+    console.warn('[lead-lock]', err);
+    return existsSync(markOf(sessionId))
+      ? 'Locked: ConclaveHub could not check this. Try again in a minute.'
+      : undefined;
+  });
 }
 
 /** The command in a hook's payload, in the words of each CLI. */
@@ -40,8 +79,8 @@ export function commandOf(data: Record<string, unknown> | null | undefined): str
 export async function leadLock(sessionId: string, tool: string, command?: string): Promise<string | undefined> {
   const edits = EDIT_TOOLS.test(tool);
   if (!edits && !RUN_TOOLS.test(tool)) return undefined;
-  const ws = await ledBy(sessionId);
-  if (!ws || ws.agents.length < 2 || ws.leadMayCode) return undefined;
+  const ws = await lockedIn(sessionId);
+  if (!ws) return undefined;
   if (edits)
     return (
       'Locked: a Lead changes no file, also not in a copy. Say where it is wrong and how to solve it, and give that to ' +

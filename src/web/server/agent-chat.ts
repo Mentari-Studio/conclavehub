@@ -25,6 +25,7 @@ import { agentForSession, getAgent, type AgentProfile } from '../../agents/agent
 import { agentEffortPayload, agentLaunchPayload } from '../routes/agent-routes.js';
 import { recordFlightEvent } from '../../agents/flight-recorder.js';
 import type { WebServer } from '../server.js';
+import { isLocked, lockedIn, markLead } from '../chat/lead-lock.js';
 import { InjectJson } from './agent-team-routes.js';
 
 /** What this file reads and calls on the server. */
@@ -104,6 +105,7 @@ export function createChat(
             : agentLaunchPayload(mode, model, effort)),
         });
         if (typeof data.sessionId !== 'string') throw new Error('quick-start returned no session');
+        markLead(data.sessionId, isLocked(ws, agent.id));
         recordFlightEvent({
           traceId: ws.caseName || ws.id,
           phase: 'launch',
@@ -136,6 +138,8 @@ export function createChat(
       }
     },
     send: async (id, prompt) => {
+      // Keeps the mark of a locked lead right for a session that is older than the mark or than the setting.
+      await lockedIn(id).catch(() => undefined);
       // A session from before the mark may run on a model that is no longer allowed here.
       const s = server.sessions.get(id);
       const refused =

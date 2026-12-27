@@ -159,6 +159,7 @@ export const CODEX: CliEntry = {
     allowedKeys: [],
   },
   capabilities: {
+    toolLock: true,
     agentStopHook: 'launch',
     // Measured on 0.179.0 (`codex debug prompt-input`): 41.8K characters at start with a user's own setup, 29.5K without.
     // `features.apps` is the user's ChatGPT connectors; the skill list also reads `~/.agents/skills`, outside this folder.

@@ -574,6 +574,8 @@ export interface CliCapabilities {
   agentMcpRegister?: { add: string[]; remove: string[]; allow?: { path: string; entry: string } };
   /** ConclaveHub: the settings folder an AGENT session gets instead of the user's own (src/agents/agent-home.ts). */
   agentHome?: AgentHomeSpec;
+  /** Asks the server before it edits a file or runs a command, and obeys a refusal: only such a CLI can be a team's lead. */
+  toolLock?: boolean;
   /**
    * ConclaveHub: how an AGENT session of this CLI reports the end of a turn to POST /api/hook-event
    * (event `stop`), so `wait until=stop` works without reading the screen.
