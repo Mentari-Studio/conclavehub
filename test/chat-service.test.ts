@@ -237,6 +237,35 @@ describe('sessions and queue', () => {
   });
 });
 
+describe('an agent nobody writes to', () => {
+  it('gives its session back after two hours, not while it asks something, and starts again with what is on record', async () => {
+    const prompts: string[] = [];
+    const closed = new Set<string>();
+    let asks = true;
+    let n = 0;
+    const over: Partial<ChatDeps> = {
+      start: async (_ws, _a, prompt) => (prompts.push(prompt), `q-${++n}`),
+      alive: (id) => !closed.has(id),
+      asks: () => asks,
+      stopSession: async (id) => void closed.add(id),
+    };
+    const chat = service(over);
+    const root = await chat.postHuman(ws, { channel: 'general', text: '@coder count the menus' }, boss);
+    await settle();
+    clock += 60 * 60_000;
+    expect(await chat.closeQuiet()).toEqual([]);
+    clock += 61 * 60_000;
+    expect(await chat.closeQuiet()).toEqual([]);
+    asks = false;
+    expect(await chat.closeQuiet()).toEqual(['q-1']);
+    // Also after a restart in between.
+    await service(over).postHuman(ws, { channel: 'general', thread: root.id, text: '@coder and now?' }, boss);
+    await settle();
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toMatch(/fresh conversation[^]*count the menus/);
+  });
+});
+
 describe('the same answer in other words', () => {
   it('is known from real answers, and a correction is not one', () => {
     const file =

@@ -44,9 +44,16 @@ describe('a project folder without git', () => {
       await expect(startRepository(dir)).rejects.toThrow('not a git repository');
       expect(await fs.readdir(dir)).toEqual(['notes.txt']);
       await fs.rm(join(dir, 'notes.txt'));
+      // What ConclaveHub puts in every new project is nobody's work.
       await fs.mkdir(join(dir, '.claude'));
+      await fs.mkdir(join(dir, 'src'));
+      await fs.writeFile(join(dir, 'CLAUDE.md'), 'rules');
+      await fs.writeFile(join(dir, 'src/a.js'), 'mine');
+      await expect(startRepository(dir)).rejects.toThrow('not a git repository');
+      await fs.rm(join(dir, 'src/a.js'));
       await startRepository(dir);
-      expect(execFileSync('git', ['ls-files'], { cwd: dir, encoding: 'utf8' }).trim()).toBe('.gitignore');
+      const kept = execFileSync('git', ['ls-files'], { cwd: dir, encoding: 'utf8' }).trim().split('\n');
+      expect(kept).toEqual(['.gitignore', 'CLAUDE.md']);
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }

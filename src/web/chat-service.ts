@@ -33,6 +33,7 @@ import {
   TASK_CHANNEL,
   type Workspace,
   workspaceForCase,
+  listWorkspaces,
 } from '../agents/workspace-store.js';
 import { type AgentProfile as Agent, AgentStoreError, getAgent, listAgents } from '../agents/agent-store.js';
 import {
@@ -87,6 +88,7 @@ import { repositoryOfCase } from '../agents/final-gate.js';
 import { clearTests, planTestsBrief, testWriter } from '../agents/step-tests.js';
 import { resolveCasePath } from './routes/case-routes.js';
 import { isPeopleDm, onHumanMessage } from '../agents/chat-access.js';
+import { inWords, type Said, speaksIndonesian } from '../agents/thread-words.js';
 import { recallRelevantContext } from '../agents/session-index.js';
 import { redactSecrets } from '../agents/text-safety.js';
 import { type ApprovalItem } from './approval-inbox.js';
@@ -123,6 +125,7 @@ export { chatTurnOrigin, resetTurnOriginCacheForTests } from './chat/turn-origin
 
 /** An agent whose conversation is this long starts its next turn in a fresh one. */
 const FULL_CONTEXT_TOKENS = 120_000;
+const QUIET_MS = 2 * 60 * 60_000;
 
 export interface ChatDeps {
   weeklyQuotaReadings?(): UsageReading[];
@@ -135,6 +138,10 @@ export interface ChatDeps {
   alive(sessionId: string): boolean;
   /** Size of the session's conversation, when its CLI reports it. */
   contextTokens?(sessionId: string): number | undefined;
+  /** When somebody last sent this session anything, also by typing in its terminal. */
+  lastUsedAt?(sessionId: string): number | undefined;
+  /** A question is open in its terminal. */
+  asks?(sessionId: string): boolean;
   working(sessionId: string): boolean;
   broadcast(ws: Workspace, message: ChatMessage): void;
   broadcastTyping?(event: ChatTypingEvent): void;
@@ -148,8 +155,8 @@ export interface ChatDeps {
   limitHit?(sessionId: string): (LimitVerdict & { resetAt?: number }) | null;
   /** Why a session that should have answered did not, from its screen; null = session unknown. */
   whySilent?(sessionId: string): (LimitVerdict & { resetAt?: number }) | null;
-  /** Tests the team's models in the background, so a broken one is known before the meeting. */
-  checkTeam?(ws: Workspace): Promise<void>;
+  /** Tests the team's models in the background, so a broken one is known before the meeting. Returns what the user must mend. */
+  checkTeam?(ws: Workspace): Promise<string[]>;
   /** Returns the CLI/model/endpoint a live chat session is currently running on. */
   sessionMeta?(sessionId: string): { cli: string; model?: string; endpoint?: string } | undefined;
   /** A reason when the session's model is below the remaining-quota floor AND the agent has a better one to move to. */
@@ -333,6 +340,14 @@ export function createChatService(deps: ChatDeps) {
       /* DB unavailable in isolated unit tests */
     }
   }
+
+  const closedQuiet = (key: string): boolean => {
+    try {
+      return persist && getDoc<{ closed?: boolean }>('chat-session', key)?.closed === true;
+    } catch {
+      return false;
+    }
+  };
 
   function waitForIdleSignal(sessionId: string, timeoutMs: number): Promise<void> {
     return new Promise((resolve) => {
@@ -646,7 +661,7 @@ export function createChatService(deps: ChatDeps) {
     const names = new Map(await Promise.all(ws.agents.map(async (id) => [id, await agentName(id)] as const)));
     const asked = await userBrief(ws, o.channel, o.thread).catch(() => '');
     return [
-      '[ConclaveHub] You go on in a fresh conversation; the earlier one had grown too long. All that is on record for ' +
+      '[ConclaveHub] You go on in a fresh conversation; the earlier one is closed. All that is on record for ' +
         `this thread (channel "${o.channel}", thread "${o.thread}") follows. Do not repeat finished work.`,
       ...(asked ? ['', asked] : []),
       ...(wf
@@ -742,6 +757,11 @@ export function createChatService(deps: ChatDeps) {
     }
     const agent = await getAgent(agentId);
     if (!agent) return;
+    // It spoke here before and its session was closed: it gets what is on record.
+    if (closedQuiet(key)) {
+      const more = origin && !discussion && (await readThread(ws.id, origin.channel, origin.thread).catch(() => []));
+      if (more && more.length > 1) prompt = (await onRecord(ws, origin)) + prompt;
+    }
     const safePrompt = (await deps.isFreeTier?.(ws, agentId)) ? sanitizeTextForFreeTier(prompt) : prompt;
     if (discussion && !discussion.active()) throw new Error('Discussion turn is no longer deliverable');
     const started = now();
@@ -1120,7 +1140,13 @@ export function createChatService(deps: ChatDeps) {
     const plan = wf?.workflowMode === 'strict';
     // A plan that passed the final check has no failures left: what failed on the way was done again.
     const shown = wf?.stage === 'completed' ? ended.filter((t) => t.state === 'done') : ended;
-    const text = recapText(shown.length ? shown : ended, (id) => names.get(id) ?? id, plan, unproven(ended));
+    const text = recapText(
+      shown.length ? shown : ended,
+      (id) => names.get(id) ?? id,
+      plan,
+      unproven(ended),
+      speaksIndonesian(thread)
+    );
     if (!thread.length || thread.some((m) => m.author.kind === 'system' && m.text === text)) return;
     // A plan is finished once it passed the final check, not when its last task ends; a failed step is the Lead's to fix.
     if (wf?.stage === 'goal' && ended.every((t) => t.state === 'done' || (plan && t.state === 'failed'))) return;
@@ -1486,25 +1512,32 @@ export function createChatService(deps: ChatDeps) {
     if (TERMINAL.has(task.state) || task.state === 'review') await flushDeferred(ws, task);
     if (TERMINAL.has(task.state)) markRelayed(task.id, undefined);
     if (task.state === 'done' && task.planStepId && task.origin) await crossOffStep(ws, task.origin, task.planStepId);
-    if (task.testsFor === 'plan' && task.origin && TERMINAL.has(task.state)) return testsWritten(ws, task);
+    if (task.testsFor === 'plan' && task.origin && (TERMINAL.has(task.state) || change === 'review'))
+      await testsWritten(ws, task);
+    if (task.testsFor === 'plan' && TERMINAL.has(task.state)) return;
     if (task.origin && TERMINAL.has(task.state)) await postRecap(ws, task.origin);
     await askLead(ws, task, change);
   }
 
   /** A step the server handed out has no Lead session waiting for it: the Lead is told when it needs a decision. */
   async function askLead(ws: Workspace, task: Task, change: string): Promise<void> {
+    if (task.testsFor === 'plan' && change === 'review') return askLeadAboutTests(ws, task);
     if (!task.planStepId || !task.origin) return;
     if (change === 'review' && needsUser(task)) {
       const said = task.result?.status === 'done' ? '' : ONE_LINE(task.result?.summary ?? '', 400);
-      const question =
+      const theirs = said ? `${await agentName(task.to)}: ${said}\n` : '';
+      const en =
         `"${task.title}" was sent back ${task.revisions} time${task.revisions === 1 ? '' : 's'} with what to change and still fails: ${task.reason ?? ''}\n` +
-        (said ? `${await agentName(task.to)}: ${said}\n` : '') +
-        'What should happen? Answer here: explain it differently, take it out, or accept it as it is on the Task board.';
+        `${theirs}What should happen? Answer here: explain it differently, take it out, or accept it as it is on the Task board.`;
+      const id =
+        `"${task.title}" sudah dikembalikan ${task.revisions} kali dengan petunjuk perbaikan dan masih gagal: ${task.reason ?? ''}\n` +
+        `${theirs}Mau diapakan? Jawab di sini: jelaskan dengan cara lain, dibuang saja, atau terima apa adanya di Task board.`;
       // After a restart it is still there.
       const { workspace, channel, thread } = task.origin;
       const msgs = await readThread(workspace, channel, thread).catch(() => []);
-      if (!msgs.some((m) => m.author.kind === 'system' && m.text === ONE_LINE(question, MAX_MESSAGE_CHARS)))
-        await tellThread(ws, task.origin, question);
+      const before = [en, id].map((q) => ONE_LINE(q, MAX_MESSAGE_CHARS));
+      if (!msgs.some((m) => m.author.kind === 'system' && before.includes(m.text)))
+        await tellThread(ws, task.origin, { en, id });
       return;
     }
     if (task.fromSessionId || !ws.agents.includes(task.from)) return;
@@ -1523,8 +1556,30 @@ export function createChatService(deps: ChatDeps) {
     void queued(ws, task.from, `${what}\n\n${next}`, task.origin).catch((e) => console.warn('[chat] ask lead:', e));
   }
 
+  /** The tests of a checklist are written and red. Whether they ask for the right thing only a reader can say. */
+  async function askLeadAboutTests(ws: Workspace, task: Task): Promise<void> {
+    if (!task.origin || !ws.agents.includes(task.from)) return;
+    const groups = (task.result?.test_files ?? [])
+      .map((g) => `${g.step} (${g.files.join(', ')})\n${g.expects.map((x) => `  - ${x}`).join('\n')}`)
+      .join('\n');
+    const red = (task.result?.evidence ?? []).filter((e) => e.startsWith('[red]')).join('\n');
+    const at = `refs/conclavehub/tests/${task.id}-plan`;
+    const text =
+      `[ConclaveHub] ${await agentName(task.to)} wrote the tests of your checklist (task ${task.id}). Read them before ` +
+      `the user approves; nobody can change them easily once the work runs.\n\nWhat they expect:\n${ONE_LINE(groups, 6000)}\n\n` +
+      `How they fail now:\n${ONE_LINE(red, 5000)}\n\n` +
+      `Read the files with: git show ${at}:<file>\nLook for: numbers that do not add up with the example data the test ` +
+      'itself or the project already has; a test that is red for another reason than the missing work; something the ' +
+      'checklist never promised; a point of the checklist without a test.\n' +
+      `All right: accept_task. Something wrong: one reject_task with every fault, each in one short sentence (file, what is ` +
+      'wrong, what it must be). You get to send them back once. Write nothing to the user about this.';
+    void queued(ws, task.from, text, task.origin).catch((e) => console.warn('[chat] ask lead:', e));
+  }
+
   /** A system line in a thread, for what the user must know or decide. */
-  async function tellThread(ws: Workspace, o: { channel: string; thread: string }, text: string): Promise<void> {
+  async function tellThread(ws: Workspace, o: { channel: string; thread: string }, said: Said): Promise<void> {
+    const msgs = await readThread(ws.id, o.channel, o.thread).catch(() => [] as ChatMessage[]);
+    const text = inWords(said, speaksIndonesian(msgs));
     const note = await appendMessage(ws, {
       channel: o.channel,
       thread: o.thread,
@@ -1627,8 +1682,14 @@ export function createChatService(deps: ChatDeps) {
         await tellThread(
           ws,
           { channel: msg.channel, thread },
-          `${(err as Error).message} So no tests are written first, and the agents work straight in your files. To get ` +
-            'both, run "git init" there, commit your files once, then ask for a change to the checklist here.'
+          {
+            en:
+              `${(err as Error).message} So no tests are written first, and the agents work straight in your files. To get ` +
+              'both, run "git init" there, commit your files once, then ask for a change to the checklist here.',
+            id:
+              `Tes tidak ditulis dulu, dan agent bekerja langsung di file kamu, karena folder proyek ini belum siap: ${(err as Error).message} ` +
+              'Supaya bisa, jalankan "git init" di sana, commit file kamu sekali, lalu minta perubahan checklist di sini.',
+          }
         );
       }
     if (deps.delegateStep && to && canTest && Object.keys(testSteps).length) {
@@ -1686,13 +1747,14 @@ export function createChatService(deps: ChatDeps) {
     const msgs = await readThread(ws.id, o.channel, o.thread).catch(() => [] as ChatMessage[]);
     const msg = msgs.find((m) => !m.deleted && m.leadWorkflow?.testing?.task === task.id);
     if (msg?.leadWorkflow?.stage !== 'plan') return;
-    const ok = task.state === 'done';
+    const checking = task.state === 'review';
+    const ok = checking || task.state === 'done';
     const updated = await updateMessage(ws.id, o.channel, msg.id, (m) => {
       const wf = m.leadWorkflow;
       if (wf?.testing?.task !== task.id) return m;
       const testing = {
         ...wf.testing,
-        status: ok ? ('ready' as const) : ('failed' as const),
+        status: checking ? ('checking' as const) : ok ? ('ready' as const) : ('failed' as const),
         ...(ok
           ? {
               // A correction leaves out what it did not touch: that reads as before.
@@ -1707,7 +1769,7 @@ export function createChatService(deps: ChatDeps) {
       return { ...m, leadWorkflow: { ...wf, testing } };
     });
     deps.broadcast(ws, updated);
-    if (ok && updated.leadWorkflow?.autoApprove)
+    if (ok && !checking && updated.leadWorkflow?.autoApprove)
       await service.respondLeadWorkflow(ws, byServer, { channel: o.channel, messageId: msg.id, action: 'approve' });
   }
 
@@ -1815,13 +1877,19 @@ export function createChatService(deps: ChatDeps) {
       void enqueue(
         ws,
         msg.author.id,
-        `[ConclaveHub] "${wf.title}" passed the final check and is closed. Unless you just did, tell the user in one ` +
+        `[ConclaveHub] "${wf.title}" passed the final check and is closed. If you already told the user it is finished, write ` +
+          'nothing more and end your turn: a second message only confuses. Otherwise tell them in one ' +
           `message with post_message (channel "${o.channel}", thread "${o.thread}"), under 150 words, in their language: ` +
           'what they have now, how to use it, and anything left out or not working. Start no new work: offer it.' +
           (gaps.length ? `\nNot proven, say so plainly:\n${gaps.map((g) => `- ${g}`).join('\n')}` : ''),
         updated
       );
     } catch (err) {
+      const lead = await agentName(msg.author.id);
+      await tellThread(ws, o, {
+        en: `All steps are done, but the check of the whole is not green yet. ${lead} looks for the cause and has it repaired; you need to do nothing.`,
+        id: `Semua langkah sudah selesai, tapi pemeriksaan akhirnya belum lulus. ${lead} sedang mencari sebabnya dan menyuruh memperbaikinya; kamu tidak perlu melakukan apa-apa.`,
+      });
       void enqueue(
         ws,
         msg.author.id,
@@ -2139,7 +2207,15 @@ export function createChatService(deps: ChatDeps) {
       if (repeated && !post.leadWorkflow) return repeated;
       let msg = await appendMessage(ws, { ...post, author });
       if (post.leadWorkflow?.stage === 'goal') await rememberDirty(ws, msg.id);
-      if (post.leadWorkflow) void deps.checkTeam?.(ws).catch((e) => console.warn('[chat] model check:', e));
+      if (post.leadWorkflow) {
+        const at = { channel: msg.channel, thread: msg.thread ?? msg.id };
+        void deps
+          .checkTeam?.(ws)
+          .then(async (mend) => {
+            for (const text of mend) await tellThread(ws, at, text);
+          })
+          .catch((e) => console.warn('[chat] model check:', e));
+      }
       setTypingState(
         ws,
         { id: agent.id, name: agent.name, kind: 'agent' },
@@ -2626,6 +2702,32 @@ export function createChatService(deps: ChatDeps) {
     },
 
     /**
+     * An agent nobody wrote to for two hours, with no work under way, gives its session back: each holds some 200 MB.
+     * The next message starts a new one with what is on record. Returns the sessions closed.
+     */
+    async closeQuiet(): Promise<string[]> {
+      const closed: string[] = [];
+      if (!deps.stopSession) return closed;
+      const tasks = (await listTasks()).filter((t) => !TERMINAL.has(t.state));
+      for (const ws of await listWorkspaces()) {
+        if (tasks.some((t) => t.origin?.workspace === ws.id || (ws.caseName && t.caseName === ws.caseName))) continue;
+        if ([...discussions.values()].some((d) => d.workspace === ws.id)) continue;
+        for (const agentId of ws.agents) {
+          const key = `${ws.id}:${agentId}`;
+          const s = getSession(key);
+          if (!s || !deps.alive(s.id) || deps.working(s.id) || deps.asks?.(s.id) || queues.has(key)) continue;
+          if (now() - Math.max(s.startedAt, deps.lastUsedAt?.(s.id) ?? 0) < QUIET_MS) continue;
+          await deps.stopSession(s.id).catch(() => {});
+          if (deps.alive(s.id)) continue;
+          sessions.delete(key);
+          store(() => putDoc('chat-session', key, { id: s.id, closed: true }, now()));
+          closed.push(s.id);
+        }
+      }
+      return closed;
+    },
+
+    /**
      * After a restart: the Lead is reminded of results still waiting for it, and a planning meeting that was cut off
      * goes on with the speaker whose turn it was, else its plan never comes. Returns the meetings started.
      */
@@ -2767,7 +2869,8 @@ export function createChatService(deps: ChatDeps) {
           };
         }
         if (input.action === 'approve') {
-          if (wf.testing && wf.testing.status !== 'ready')
+          // The lead is still reading them: the user may decide without waiting for that.
+          if (wf.testing && wf.testing.status !== 'ready' && wf.testing.status !== 'checking')
             throw new AgentStoreError(
               'Its tests are not ready yet: you approve the checklist and its tests together',
               'conflict'
@@ -2805,9 +2908,11 @@ export function createChatService(deps: ChatDeps) {
       deps.broadcast(ws, updated);
       if (input.action === 'approve') await rememberDirty(ws, updated.id);
       // The answers change, so the checklist and its tests will: nobody goes on writing the old ones.
-      const writing = input.action === 'revise' && updated.leadWorkflow?.testing;
-      if (writing && writing.status === 'writing' && writing.task)
-        await deps.cancelTask?.(writing.task).catch(() => {});
+      const testing = updated.leadWorkflow?.testing;
+      const over =
+        (input.action === 'revise' && testing?.status === 'writing') ||
+        ((input.action === 'revise' || input.action === 'approve') && testing?.status === 'checking');
+      if (over && testing?.task) await deps.cancelTask?.(testing.task).catch(() => {});
 
       // Wake the Lead agent with structured instructions for the next stage
       let result = updated;
@@ -2918,7 +3023,7 @@ export function createChatService(deps: ChatDeps) {
 
     /** Notify the workspace Lead when a delegated worker CLI pauses on an interactive prompt. */
     /** Tells the user something in the thread a task came from. */
-    async tellTask(task: Task, text: string): Promise<void> {
+    async tellTask(task: Task, text: Said): Promise<void> {
       const ws = task.origin && (await getWorkspace(task.origin.workspace));
       if (ws) await tellThread(ws, task.origin!, text);
     },
@@ -2969,7 +3074,9 @@ export function createChatService(deps: ChatDeps) {
         channel: origin.channel,
         thread: origin.thread,
         author: { kind: 'system', id: 'conclavehub', name: 'ConclaveHub' },
-        text: `Worker **@${task.to}** is paused on a terminal-only CLI prompt — open the session terminal to answer.`,
+        text:
+          `Worker **@${task.to}** is paused on a terminal-only CLI prompt — open the session terminal to answer.` +
+          (item.context ? `\n\`\`\`\n${item.context.trim().slice(-1200)}\n\`\`\`` : ''),
       })
         .then((note) => deps.broadcast(ws, note))
         .catch(() => {});

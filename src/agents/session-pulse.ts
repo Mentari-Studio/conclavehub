@@ -75,6 +75,28 @@ async function filesChangedAt(dir: string): Promise<number> {
   }
 }
 
+const DIALOG_KEYS =
+  /\besc(?:ape)?\b.{0,8}\b(?:cancel|close|exit|dismiss|go back)\b|\b(?:enter|return)\b.{0,6}\b(?:confirm|select|save|submit|choose)\b/i;
+
+/**
+ * The menu or question open at the foot of a resting screen, told by its key hints; null when text can be typed.
+ * Enter would pick something in it: a reminder once changed the user's default model this way.
+ */
+export function openDialog(screen: string | null | undefined): string | null {
+  const lines = (screen ?? '').split('\n').filter((l) => /[\p{L}\p{N}]/u.test(l));
+  return DIALOG_KEYS.test(lines.slice(-2).join('\n')) ? lines.slice(-14).join('\n') : null;
+}
+
+/** The CLI tries a failed request again and again: no sign of work. Read at the foot, where it reports its state. */
+const isRetrying = (screen: string) =>
+  /\bretrying\b/i.test(
+    screen
+      .split('\n')
+      .filter((l) => /[\p{L}\p{N}]/u.test(l))
+      .slice(-6)
+      .join('\n')
+  );
+
 const seen = new Map<string, { frame: string; tokens: string; at: number }>();
 
 export interface Signs {
@@ -100,7 +122,7 @@ export async function readPulse(id: string, signs: Signs, now = Date.now()): Pro
   if (signs.asks) return { state: 'answer', still: 0 };
   const still = now - at;
   if (signs.working && hook?.command && still < COMMAND_MS) return { state: 'command', still: 0 };
-  if (signs.working && still < THINKING_MS) return { state: 'working', still: 0 };
+  if (signs.working && still < (isRetrying(screen) ? SILENT_MS : THINKING_MS)) return { state: 'working', still: 0 };
   if (still < SILENT_MS || !signs.dir) return { state: 'quiet', still };
   const files = await filesChangedAt(signs.dir);
   return { state: 'quiet', still: now - Math.max(at, Math.min(files, now)) };

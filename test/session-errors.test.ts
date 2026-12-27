@@ -1,10 +1,12 @@
 /** A failed provider call is judged by its status, and one nobody has seen before still moves the work on. */
 import { beforeEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs/promises';
+import { inWords } from '../src/agents/thread-words.js';
 import { agentsRoot, createAgent } from '../src/agents/agent-store.js';
 import { resetConclaveHubDbForTests } from '../src/agents/conclavehub-db.js';
-import { delegate, tick, type DelegationDeps } from '../src/agents/delegation.js';
+import { delegate, taskActivity, tick, type DelegationDeps } from '../src/agents/delegation.js';
 import { classifyLimit, classifyReported, diagnoseSilence, worthRestart } from '../src/agents/limit-rules.js';
+import { openDialog, readPulse, SILENT_MS } from '../src/agents/session-pulse.js';
 import { clearSessionError, noteSessionError, noteTurnEnd, sessionError } from '../src/agents/session-errors.js';
 import { getTask } from '../src/agents/task-store.js';
 
@@ -145,5 +147,53 @@ describe('a worker that sits there without a word', () => {
     clock += 2_000;
     await tick(deps);
     expect(await getTask(task.id)).toMatchObject({ state: 'running', model: 'm2' });
+  });
+
+  it('waits for the user at a dialog nobody knows: nothing is typed into it', async () => {
+    await createAgent({ id: 'w', name: 'W', role: 'Builder' });
+    let clock = 1_700_000_000_000;
+    let screen = 'Select model\n ❯ 5. Haiku\n Enter to confirm · Esc to cancel';
+    const said: string[] = [];
+    const told: string[] = [];
+    const deps: DelegationDeps = {
+      startWorker: async () => ({ sessionId: 'menu-1' }),
+      sessionAlive: () => true,
+      sessionCostUsd: () => 0,
+      stopSession: async () => {},
+      pulse: async () => ({ state: 'quiet', still: 121_000 }),
+      dialog: () => openDialog(screen),
+      say: async (_id, text) => void said.push(text),
+      tell: async (_t, text) => void told.push(inWords(text, false)),
+      whySilent: () => diagnoseSilence(screen, false),
+      pickCli: async () => ({ cli: 'opencode', model: 'm1' }),
+      notify: () => {},
+      now: () => clock,
+    };
+    const { task } = await delegate({ from: 'human', to: 'w', title: 'T', brief: 'B' }, deps);
+    for (let i = 0; i < 3; i++) {
+      await tick(deps);
+      clock += 121_000;
+    }
+    expect(said).toEqual([]);
+    expect(told).toEqual([expect.stringContaining('Select model')]);
+    expect(await taskActivity((await getTask(task.id))!, deps)).toBe('waiting_answer');
+    // Answered: from here the ordinary rules hold.
+    screen = '❯ \n ⏵⏵ bypass permissions on · esc to interrupt';
+    await tick(deps);
+    expect(said).toHaveLength(1);
+    expect(await getTask(task.id)).toMatchObject({ state: 'running', model: 'm1' });
+  });
+
+  it('does not take endless retries for work', async () => {
+    const at = 1_700_000_000_000;
+    const signs = (screen: string) => ({ screen, working: true, asks: false });
+    const retry = (n: number) => signs(`✻ API error · retrying… · attempt ${n}/10\n❯ \n esc to interrupt`);
+    await readPulse('r', retry(1), at);
+    expect(await readPulse('r', retry(1), at + SILENT_MS - 1)).toMatchObject({ state: 'working' });
+    expect(await readPulse('r', retry(4), at + SILENT_MS)).toEqual({ state: 'quiet', still: SILENT_MS });
+    // Thinking may take longer.
+    await readPulse('t', signs('✻ Tempering… (1s)'), at);
+    expect(await readPulse('t', signs('✻ Tempering… (3m 2s)'), at + 3 * 60_000)).toMatchObject({ state: 'working' });
+    expect(diagnoseSilence(retry(2).screen, false)).toMatchObject({ kind: 'provider' });
   });
 });

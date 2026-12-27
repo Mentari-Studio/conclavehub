@@ -213,7 +213,7 @@ export async function changedInWorktree(task: Task): Promise<string[] | null> {
   }
 }
 
-const gitAsServer = async (cwd: string, ...args: string[]): Promise<string> =>
+export const gitAsServer = async (cwd: string, ...args: string[]): Promise<string> =>
   (
     await execFileAsync(
       'git',
@@ -238,21 +238,28 @@ export async function firstCommit(casePath: string): Promise<void> {
   if (has) return;
   const files = (await gitAsServer(casePath, 'status', '--porcelain'))
     .split('\n')
-    .filter((l) => l && !/ \.claude\/$/.test(l));
+    .filter((l) => l && !/ (\.claude\/|CLAUDE\.md)$/.test(l));
   if (files.length)
     throw new ProjectNotReady(
       'This project has files but no git commit yet, so workers would not see them. Commit them once, then try again.'
     );
   await writeFile(join(casePath, '.gitignore'), FIRST_GITIGNORE);
   await gitAsServer(casePath, 'add', '.gitignore');
+  await gitAsServer(casePath, 'add', 'CLAUDE.md').catch(() => undefined);
   await gitAsServer(casePath, 'commit', '--no-verify', '-m', 'chore: initialize workspace');
 }
+
+/** Every new project gets these from ConclaveHub itself, and an empty src folder. */
+const OURS = new Set(['.claude', '.git', 'CLAUDE.md']);
 
 /** An empty project folder becomes a git repository; one with files is the user's to put under git. */
 export async function startRepository(casePath: string): Promise<void> {
   if (!gitSpawnAllowed()) return;
-  if ((await readdir(casePath)).some((f) => f !== '.claude' && f !== '.git'))
-    throw new ProjectNotReady('This project folder has files but is not a git repository.');
+  const others = (await readdir(casePath, { withFileTypes: true })).filter((f) => !OURS.has(f.name));
+  const empty = await Promise.all(
+    others.map(async (f) => f.isDirectory() && !(await readdir(join(casePath, f.name))).length)
+  );
+  if (empty.includes(false)) throw new ProjectNotReady('This project folder has files but is not a git repository.');
   await gitAsServer(casePath, 'init', '-b', 'main');
   await firstCommit(casePath);
 }

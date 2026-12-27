@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import fs from 'node:fs/promises';
 import { agentsRoot, createAgent, getAgent } from '../src/agents/agent-store.js';
 import {
+  belowFloor,
   benchSource,
   createUsageMonitor,
   parseClaudeOAuthUsage,
@@ -9,6 +10,7 @@ import {
   parseUsageScreen,
   parseUsageScreenWindows,
   readingsFromPlanUsage,
+  readQuota,
   writeQuota,
   type UsageReading,
 } from '../src/agents/usage-monitor.js';
@@ -169,6 +171,9 @@ describe('auto-router', () => {
     const task = { id: 't-1', triedClis: [] } as unknown as Task;
     expect(await pick(task, agent)).toEqual({ cli: 'copilot', skipped: expect.stringMatching(/^claude has 5% left/) });
     await benchSource('copilot', 5000, 'limit');
+    // Work that runs there goes on: only the quota moves it.
+    expect(belowFloor('copilot', readings, await readQuota())).toBeUndefined();
+    expect(belowFloor('claude', readings, await readQuota())).toMatch(/^claude has 5% left/);
     expect(await pick(task, agent)).toMatchObject({ endpoint: 'openrouter' });
     const held = await pick({ triedClis: ['openrouter'] } as unknown as Task, agent);
     expect(held).toMatchObject({ hold: expect.stringMatching(/claude has 5% left.*copilot benched/) });
@@ -195,6 +200,28 @@ describe('auto-router', () => {
     const [t] = await listTasks();
     expect(t).toMatchObject({ state: 'running', cli: 'copilot', triedClis: ['claude'] });
   });
+
+  it('gives an overloaded provider one more try before the next CLI', async () => {
+    await createAgent({ id: 'coder', name: 'Coder', cliChain: [{ cli: 'claude' }, { cli: 'copilot' }] });
+    const busy = { kind: 'provider' as const, reason: 'overloaded', backoff: true };
+    const started: string[] = [];
+    const deps: DelegationDeps = {
+      startWorker: async (_t, _a, c) => (started.push(c.cli), { sessionId: `s-${started.length}` }),
+      sessionAlive: () => true,
+      sessionCostUsd: () => 0,
+      stopSession: async () => {},
+      pickCli: createPickCli(() => new Map()),
+      notify: () => {},
+      limitHit: (id) => (id === `s-${started.length}` && started.at(-1) === 'claude' ? busy : null),
+      whySilent: () => busy,
+      bench: (s, u, r) => benchSource(s, u, r),
+    };
+    await delegate({ from: 'human', to: 'coder', title: 't', brief: 'b' }, deps);
+    await tick(deps);
+    expect(started).toEqual(['claude', 'claude']);
+    await tick(deps);
+    expect(started).toEqual(['claude', 'claude', 'copilot']);
+  });
 });
 
 describe('limit rules (9router-style)', () => {
@@ -211,8 +238,14 @@ describe('limit rules (9router-style)', () => {
   });
 
   it('says why an agent is silent: quota, login, start-up question, provider, or a CLI that stopped', async () => {
-    const { diagnoseSilence } = await import('../src/agents/limit-rules.js');
+    const { classifyLimit, diagnoseSilence } = await import('../src/agents/limit-rules.js');
     expect(diagnoseSilence("You've hit your usage limit", false)).toMatchObject({ backoff: true });
+    expect(classifyLimit('Context limit reached · /compact or /clear to continue')).toMatchObject({
+      kind: 'context',
+      requestScoped: true,
+    });
+    expect(classifyLimit('429 tests passed, see app.ts:429')).toBeNull();
+    expect(classifyLimit('API Error: 429 {"type":"error"}')).toMatchObject({ backoff: true });
     // The Lead writes about our own refusal of its call: no provider said that.
     expect(diagnoseSilence('accept_task: HTTP 409: the task is still in review', false).kind).toBe('unknown');
     expect(diagnoseSilence('Error: User not found.', false).reason).toMatch(/refused the login/);

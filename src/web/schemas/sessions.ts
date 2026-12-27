@@ -296,6 +296,12 @@ export const QuickStartSchema = z.object({
     .optional(),
   /** ConclaveHub: a delegated task's first prompt (with `agentId` only). */
   agentFirstPrompt: z.string().min(1).max(60_000).optional(),
+  /** ConclaveHub: a worker whose CLI broke down goes on with this conversation (with `agentId` only). */
+  resumeSessionId: z
+    .string()
+    .regex(/^[a-f0-9-]+$/, 'Invalid session id')
+    .max(64)
+    .optional(),
   /** ConclaveHub member mode: a host job (snapshot built by the host). Accepted only while this computer is a member. */
   memberAgent: z
     .object({

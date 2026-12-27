@@ -3,9 +3,16 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import { join } from 'node:path';
-import { agentsRoot, createAgent } from '../src/agents/agent-store.js';
+import { agentsRoot, createAgent, updateAgent } from '../src/agents/agent-store.js';
 import { putDoc, resetConclaveHubDbForTests } from '../src/agents/conclavehub-db.js';
-import { delegate, rejectTask, reportResult, type DelegationDeps, workerPrompt } from '../src/agents/delegation.js';
+import {
+  cancelTask,
+  delegate,
+  rejectTask,
+  reportResult,
+  type DelegationDeps,
+  workerPrompt,
+} from '../src/agents/delegation.js';
 import { LOSE_ANSWER, startsFrom, testsOf } from '../src/agents/step-tests.js';
 import { getTask, type Task } from '../src/agents/task-store.js';
 import { updateWorktree } from '../src/agents/verify-gate.js';
@@ -166,6 +173,41 @@ it('has a fault in a finished step shown by a test before anybody repairs it', a
   expect(await fs.readFile(join(dir, 'test/text.test.js'), 'utf8')).toBe(more);
 });
 
+it('keeps what the writer of the tests corrects in the files the Lead names, also for later work', async () => {
+  await updateAgent('rev', { role: 'Reviewer' });
+  const { maker } = await started();
+  await put(maker.worktreePath!, { 'sum.js': 'module.exports = (a, b) => a + b;\n' });
+  await report(maker);
+
+  const right = TEST.replace('(1, 2), 3', '(2, 2), 4');
+  const correct = async (to: string, title: string, scope: string, text: string) => {
+    const step = { from: 'human', to, title, brief: title, scope, caseName: CASE, origin, planStepId: 'step-1' };
+    const { task } = await delegate({ ...step, worktree: true }, deps);
+    for (const id of (await live(task)).dependsOn ?? []) await cancelTask(id, 'human', deps);
+    const t = await live(task);
+    if (t.state !== 'running') return t;
+    await put(t.worktreePath!, { 'test/sum.test.js': text });
+    await report(t);
+    return live(t);
+  };
+  const file = () => fs.readFile(join(dir, 'test/sum.test.js'), 'utf8');
+  // Not named in the scope: put back.
+  await correct('rev', 'Look around', 'sum.js', right);
+  expect(await file()).toBe(TEST);
+  expect(await correct('rev', 'Correct the count', 'test/sum.test.js only', right)).toMatchObject({ state: 'done' });
+  expect(await file()).toBe(right);
+  // The corrected text is the locked one now.
+  await correct('rev', 'Look again', 'sum.js', TEST);
+  expect(await file()).toBe(right);
+  // Red until the code follows: taken all the same, as it holds nothing but tests.
+  const ahead = right.concat("t('has a name', () => assert.equal(require('../sum.js').label, 'sum'));\n");
+  expect(await correct('rev', 'Ask for a name', 'test/sum.test.js only', ahead)).toMatchObject({ state: 'done' });
+  expect(await file()).toBe(ahead);
+  // The maker gets nowhere with the same scope.
+  await correct('dev', 'Loosen it', 'test/sum.test.js', "require('node:test')('ok', () => {});\n").catch(() => {});
+  expect(await file()).toBe(ahead);
+});
+
 it('lets the Lead unlock a wrong test, and nobody else', async () => {
   const { maker } = await started();
   await reportResult(maker.workerSessionId!, { status: 'blocked', summary: 'sum(1, 2) should be 4' }, deps);
@@ -301,4 +343,26 @@ it('takes the tests of a whole checklist; those of a number without code wait fo
     { step: '1.2', files: ['test/sum.test.js'], expects: ['adds, with a reason'] },
     { step: 'final', files: ['test/end.test.js', 'test/doc.test.js'], expects: [] },
   ]);
+});
+
+it('lets the lead read the tests of a checklist once, and send them back with what is wrong', async () => {
+  await createAgent({ id: 'boss', name: 'boss', role: 'Lead' });
+  await createWorkspace({ id: 'ws', name: 'W', caseName: CASE, agents: ['boss', 'rev', 'dev'], lead: 'boss' });
+  const input = { to: 'rev', caseName: CASE, origin, worktree: true, title: 'T', brief: 'tests' };
+  const { task } = await delegate({ ...input, from: 'boss', testsFor: 'plan', testSteps: { '1': 'step-1' } }, deps);
+  await put((await live(task)).worktreePath!, { 'test/sum.test.js': TEST });
+  const groups = [{ step: '1', files: ['test/sum.test.js'], expects: ['adds'] }];
+  await report(task, { test_files: groups });
+  const read = await live(task);
+  expect(read).toMatchObject({ state: 'review', result: { test_files: groups } });
+  expect(read.result!.evidence.join()).toMatch(/\[red\] 1: [^]*sum/);
+
+  await rejectTask(task.id, 'boss', 'sum.test.js: 1 + 2 with the example data is 4', deps);
+  const again = await live(task);
+  expect(again).toMatchObject({ state: 'running', revisions: 1 });
+  expect(workerPrompt(again, 'boss')).toContain('SENT BACK');
+  // It goes on from what was written, and is not read a second time.
+  await put(again.worktreePath!, { 'test/sum.test.js': TEST.replace('3)', '4)') });
+  await report(task, { test_files: groups });
+  expect((await live(task)).state).toBe('done');
 });

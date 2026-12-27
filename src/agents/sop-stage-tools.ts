@@ -19,7 +19,8 @@ export const STAGE_ALLOWED_TOOLS: Record<SopStage, readonly string[]> = {
     'web_fetch',
     'post_message',
   ],
-  plan: ['lead_propose_plan', 'post_message'],
+  // The tests of the checklist are the lead's to read before the user approves both.
+  plan: ['lead_propose_plan', 'task_result', 'accept_task', 'reject_task', 'post_message'],
   goal: [
     'delegate_task',
     'task_status',

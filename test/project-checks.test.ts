@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import { join } from 'node:path';
-import { agentsRoot, createAgent } from '../src/agents/agent-store.js';
+import { agentsRoot, createAgent, recordAgentSession } from '../src/agents/agent-store.js';
 import { appendMessage, type LeadWorkflow, updateMessage } from '../src/agents/chat-store.js';
 import { putDoc, resetConclaveHubDbForTests } from '../src/agents/conclavehub-db.js';
 import { delegate, reportResult, type DelegationDeps } from '../src/agents/delegation.js';
@@ -215,7 +215,7 @@ describe('the lead while its plan runs', () => {
     putDoc('chat-session', `${ws.id}:lead`, { id: 'L1', startedAt: 1 }, 1);
     for (const id of ['L1', 'W1']) turnOrigins.set(id, origin);
     for (const tool of ['Bash', 'Edit', 'apply_patch', 'run_command', 'bash'])
-      expect(await leadLock('L1', tool), tool).toContain('Locked while the plan "Shop" runs');
+      expect(await leadLock('L1', tool, 'ls'), tool).toMatch(/^Locked/);
     expect(await leadLock('L1', 'mcp__conclavehub__task_result')).toBeUndefined();
     expect(await leadLock('W1', 'Bash')).toBeUndefined();
     expect(await leadLock('nobody', 'Bash')).toBeUndefined();
@@ -223,11 +223,18 @@ describe('the lead while its plan runs', () => {
     expect(await leadLock('L1', 'Bash')).toBeUndefined();
   });
 
-  it('gets its terminal back once every step is done', async () => {
+  it('may look around in its terminal once every step is done, and changes nothing', async () => {
     const { ws, origin } = await team('done');
     putDoc('chat-session', `${ws.id}:lead`, { id: 'L1', startedAt: 1 }, 1);
     turnOrigins.set('L1', origin);
-    expect(await leadLock('L1', 'Bash')).toBeUndefined();
+    expect(await leadLock('L1', 'Bash', 'git diff main | head -40')).toBeUndefined();
+    expect(await leadLock('L1', 'Bash', 'npm test')).toContain('only looks at things');
+    expect(await leadLock('L1', 'Bash')).toContain('only looks at things');
+    expect(await leadLock('L1', 'Edit')).toContain('changes no file');
+    // Also before anybody wrote to it since the last restart.
+    turnOrigins.delete('L1');
+    await recordAgentSession('L1', { agentId: 'lead', startedAt: 1, mode: 'claude' });
+    expect(await leadLock('L1', 'Write')).toContain('changes no file');
   });
 
   it('does not check the finished work again after the plan closed, until the user writes', async () => {
@@ -242,7 +249,7 @@ describe('the lead while its plan runs', () => {
     await new Promise((r) => setTimeout(r, 5));
     const boss = { kind: 'human' as const, id: 'boss', name: 'Boss' };
     await appendMessage(ws, { channel: 'general', thread: origin.thread, author: boss, text: 'It does not start' });
-    expect(await leadLock('L1', 'Bash')).toBeUndefined();
+    expect(await leadLock('L1', 'Bash', 'cat server.js')).toBeUndefined();
   });
 
   it('goes on in a fresh conversation, with what is on record, when the old one is long', async () => {

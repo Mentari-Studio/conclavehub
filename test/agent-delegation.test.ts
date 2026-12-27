@@ -231,7 +231,8 @@ describe('delegation', () => {
     }
     let all = await listTasks();
     expect(all.filter((t) => t.state === 'running')).toHaveLength(4);
-    expect(all.filter((t) => t.state === 'queued')).toHaveLength(2);
+    const waits = all.filter((t) => t.state === 'queued').map((t) => t.reason);
+    expect(waits).toEqual(Array(2).fill(expect.stringContaining('waiting for a free place: 4 tasks run already')));
     f.alive.delete('w-1');
     f.advance(61_000);
     const changed = await tick(f.deps);

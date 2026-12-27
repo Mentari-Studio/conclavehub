@@ -7,6 +7,7 @@
  * typed in as its first prompt once its composer is ready.
  */
 
+import { openDialog } from './session-pulse.js';
 import { getCli } from '../config/cli-registry/index.js';
 import { getErrorMessage } from '../types.js';
 import { isTrustDialogScreen } from '../session-trust-dialog.js';
@@ -133,10 +134,11 @@ export function deliverSnapshotIfNeeded(
       }
     }
     await wait(READY_SETTLE_MS);
+    const covered = (screen?: string | null) => isTrustDialogScreen(screen ?? '') || !!openDialog(screen);
     // A trust dialog can sit over a painted composer (copilot draws its footer under it). Typing
     // into it loses the prompt and its Enter answers the dialog, so wait for the session's
     // auto-accept (or the user) to clear it.
-    for (let i = 0; i < READY_MAX_POLLS && isTrustDialogScreen(getTarget()?.paneScreenText?.() ?? ''); i++) {
+    for (let i = 0; i < READY_MAX_POLLS && covered(getTarget()?.paneScreenText?.()); i++) {
       await wait(READY_POLL_MS);
     }
     const t = getTarget();

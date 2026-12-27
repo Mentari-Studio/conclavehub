@@ -8,6 +8,7 @@
  * ACKs, so the client model below sends every frame at once and redelivers whatever
  * is still unACKed afterwards, in seq order, the way `_redeliverSweep` does.
  */
+import { internalHeader } from '../src/web/conclavehub-auth.js';
 import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
@@ -397,6 +398,31 @@ describe('input during a guarded submit lease', () => {
       h.finishEnter(true);
       await expect(submit).resolves.toBe(true);
       expect(h.pty).toEqual(['\r', '\x03']);
+    } finally {
+      await route.app.close();
+      await h.stop();
+    }
+  });
+
+  it('types nothing of its own into an open menu, whichever part of the server asks; a person still can', async () => {
+    const h = harness();
+    const route = await createRouteTestHarness(registerSessionRoutes);
+    try {
+      (route.ctx.sessions as unknown as Map<string, Session>).set(h.session.id, h.session);
+      h.session.paneScreenText = () => ' Select model\n > 1. Opus\n   2. Haiku\n Enter to confirm · Esc to cancel';
+      const post = (headers: Record<string, string>) =>
+        route.app.inject({
+          method: 'POST',
+          url: `/api/sessions/${h.session.id}/input`,
+          headers,
+          payload: { input: 'go on\r', useMux: false },
+        });
+      const own = await post(internalHeader());
+      expect(own.statusCode).toBe(409);
+      expect(own.json().error).toContain('A question is open');
+      expect(h.pty).toEqual([]);
+      expect((await post({})).statusCode).toBe(200);
+      expect(h.pty.join('')).toContain('go on');
     } finally {
       await route.app.close();
       await h.stop();

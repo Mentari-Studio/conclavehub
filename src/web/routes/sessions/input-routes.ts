@@ -29,6 +29,8 @@ import {
   SessionWaitOutputQuerySchema,
   SessionWaitQuerySchema,
 } from '../../schemas.js';
+import { INTERNAL_HEADER, isInternalToken } from '../../conclavehub-auth.js';
+import { openDialog } from '../../../agents/session-pulse.js';
 import { checkCollabWriteAccess } from '../../session-collab.js';
 import { MAX_INPUT_LENGTH } from '../../../config/terminal-limits.js';
 import { sanitizeTextForFreeTier } from '../../../agents/free-providers.js';
@@ -257,6 +259,21 @@ export function registerSessionInputRoutes(
       if (await isFreeCloudSession(session)) {
         inputStr = sanitizeTextForFreeTier(inputStr);
       }
+    }
+
+    // What the server types by itself never goes into an open menu: its Enter would pick something there. People and
+    // agents who type on purpose may answer it.
+    if (
+      isInternalToken(req.headers[INTERNAL_HEADER]) &&
+      inputStr.endsWith('\r') &&
+      !session.isWorking &&
+      openDialog(session.paneScreenText())
+    ) {
+      reply.code(409);
+      return createErrorResponse(
+        ApiErrorCode.SESSION_BUSY,
+        'A question is open in its terminal. Answer it there, then send the message again'
+      );
     }
 
     // Send-and-wait (agent orchestration). This has to be ONE endpoint rather than a

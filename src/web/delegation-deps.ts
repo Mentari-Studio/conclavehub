@@ -5,6 +5,7 @@
  * make still applies. A background start (the watcher) has no request to borrow credentials from, so it
  * presents the server's own login (env), as `conclavehub agent` does.
  */
+import { hasConversation } from '../agents/claude-conversation.js';
 import fs from 'node:fs/promises';
 import type { FastifyInstance } from 'fastify';
 import { getAgent, listAgents, probeDir, recordAgentSession } from '../agents/agent-store.js';
@@ -70,7 +71,7 @@ import { detectUsageLimitPause } from '../usage-limit-patterns.js';
 import { getLatestPlanUsage, setLatestPlanUsage } from './plan-usage-latest.js';
 import { agentEffortPayload, agentLaunchPayload } from './routes/agent-routes.js';
 import { sessionError } from '../agents/session-errors.js';
-import { forgetPulse, type Pulse, readPulse } from '../agents/session-pulse.js';
+import { forgetPulse, openDialog, type Pulse, readPulse } from '../agents/session-pulse.js';
 import { recordFlightEvent } from '../agents/flight-recorder.js';
 import { SseEvent } from './sse-events.js';
 import { internalHeader } from './conclavehub-auth.js';
@@ -83,6 +84,7 @@ interface Ctx {
       screenBlocked?: boolean;
       totalCost: number;
       outputTokens?: number;
+      claudeSessionId?: string | null;
       isWorking?: boolean;
       mode?: string;
       launchChoice?: { cli: string; endpoint?: string; model?: string };
@@ -143,7 +145,7 @@ export interface ConclaveHubRuntime {
   deps: DelegationDeps;
   monitor: UsageMonitor;
   checkChoice(c: CliChoice): Promise<ChoiceCheck>;
-  checkTeam(ws: Workspace): Promise<void>;
+  checkTeam(ws: Workspace): Promise<string[]>;
   /** Whether a session moves, and what it does; undefined = no such session here. */
   pulseOf(sessionId: string, dir?: string): Promise<Pulse | undefined>;
 }
@@ -336,7 +338,12 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
     async (task, agent) => {
       const ws = (await listWorkspaces()).find((w) => w.caseName === task.caseName);
       const isLead =
-        !!task.oneAgent || ws?.lead === agent.id || agent.roleId === 'lead' || !!agent.permissions?.assistant;
+        // Everything after it is judged by the tests, so they come from the strongest models.
+        !!task.testsFor ||
+        !!task.oneAgent ||
+        ws?.lead === agent.id ||
+        agent.roleId === 'lead' ||
+        !!agent.permissions?.assistant;
       const allowFreeFallback = !ws?.sensitive && !ws?.noFreeCloudTiers;
       const endpoints = allowFreeFallback ? await readCustomModelHosts(getDataDir()).catch(() => []) : [];
       const discovered = allowFreeFallback ? await discoverAvailableFreeChoices(endpoints).catch(() => []) : [];
@@ -365,7 +372,12 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
       const sender = task.from === ORG_ROOT ? 'the user' : ((await getAgent(task.from))?.name ?? task.from);
       const endpoints = await readCustomModelHosts(getDataDir()).catch(() => []);
       const freeCloud = isFreeCloudChoice(choice, endpoints);
-      const rawPrompt = workerPrompt(task, sender);
+      const resume = task.resume && (await hasConversation(task.resume)) ? task.resume : undefined;
+      const rawPrompt = resume
+        ? `[ConclaveHub] Your terminal stopped and was started again; you did nothing wrong. This is the same conversation, ` +
+          `and your files are as you left them. Go on with task ${task.id} from where you were, without a new plan in ` +
+          `the thread, and call report_result when it is finished.${task.verifyFeedback ? `\n\n${task.verifyFeedback}` : ''}`
+        : workerPrompt(task, sender);
       let firstPrompt = freeCloud ? sanitizeTextForFreeTier(rawPrompt) : rawPrompt;
       if (agent.host && agent.host !== 'local') {
         // P3 §6: the host never connects to a member; the job waits for the member's long-poll.
@@ -462,6 +474,7 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
           ...(task.worktree ? { worktree: task.id } : {}),
           sessionName: `${agent.name}: ${task.title}`.slice(0, 128),
           agentFirstPrompt: firstPrompt,
+          ...(resume ? { resumeSessionId: resume } : {}),
           ...(choice.endpoint
             ? {
                 ...endpointEffort,
@@ -531,6 +544,7 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
       const j = isMemberSessionId(id) ? jobForSession(id) : undefined;
       return j?.state === 'refused' ? `member refused: ${j.reason ?? 'no reason'}` : undefined;
     },
+    conversation: (id) => ctx.sessions.get(id)?.claudeSessionId ?? undefined,
     outputTokens: (id) => ctx.outputTokens?.(id) ?? (ctx.sessions.get(id)?.outputTokens || undefined),
     sessionCostUsd: (id) => ctx.sessions.get(id)?.totalCost,
     stopSession,
@@ -653,6 +667,7 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
       return isMemberSessionId(id) ? null : { kind: 'harness', reason: 'its session was closed', cooldownMs: 60_000 };
     },
     hasRepository: async (caseName) => !!(await repositoryOfCase(caseName)),
+    dialog: (id) => (ctx.sessions.get(id)?.isWorking ? null : openDialog(ctx.screen(id))),
     pulse: (task) => pulseOf(task.workerSessionId!, task.worktreePath),
     say: async (id, text) => {
       await call('POST', `/api/sessions/${encodeURIComponent(id)}/input`, { input: `${text}\r`, useMux: true });
@@ -714,9 +729,9 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
   });
 
   /** Before the team is needed: the first models of each member, minus those already known to be out. */
-  async function checkTeam(ws: Workspace): Promise<void> {
+  async function checkTeam(ws: Workspace): Promise<string[]> {
     // These workspaces limit which clouds may run at all: leave the choice to the router.
-    if (ws.sensitive || ws.noFreeCloudTiers || ws.freeMode) return;
+    if (ws.sensitive || ws.noFreeCloudTiers || ws.freeMode) return [];
     const quota = await readQuota();
     const agents = (await listAgents()).filter((a) => ws.agents.includes(a.id) && a.id !== ws.lead);
     const now = Date.now();
@@ -728,7 +743,7 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
         chainOf(a, quota.defaultCliChain, { defaultWorkerCliChain: quota.defaultWorkerCliChain }).slice(0, 3)
       )
       .filter((c) => !out(sourceOf(c)) && !out(`${sourceOf(c)}#${c.model}`));
-    await checker.checkAll([...new Map(choices.map((c) => [`${c.cli}|${c.endpoint}|${c.model}`, c])).values()]);
+    return checker.checkAll([...new Map(choices.map((c) => [`${c.cli}|${c.endpoint}|${c.model}`, c])).values()]);
   }
 
   return { deps, monitor, checkChoice: checker.check, checkTeam, pulseOf };

@@ -36,6 +36,11 @@ describe('choice check', () => {
     expect(r).toMatchObject({ state: 'failed', reason: expect.stringContaining('login refused') });
     expect(d.bench).toHaveBeenCalledWith('nvidia#nemotron', expect.any(Number), expect.any(String));
     expect(d.stop).toHaveBeenCalled();
+    // Waiting does not mend a login: the user is told, once.
+    expect(await checker.checkAll([choice])).toEqual([
+      expect.stringMatching(/^nvidia · nemotron needs a new login or key: /),
+    ]);
+    expect(await checker.checkAll([choice])).toEqual([]);
   });
 
   it('no answer without a known cause fails but rests nothing', async () => {

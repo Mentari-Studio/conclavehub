@@ -117,6 +117,8 @@ export interface Task {
   rounds?: number;
   /** Models whose CLI was started once more after a technical failure; the next one moves on. */
   restarted?: string[];
+  /** Its CLI broke down: the next session goes on with this conversation of it. */
+  resume?: string;
   /** Times its result failed: half done, red tests, or a clash with the main branch. A CLI that died is not its fault. */
   sentBack?: number;
   /** Times it went on for another reason than red tests: half done, or a clash with the main branch. */
@@ -179,6 +181,8 @@ export type TaskEvent =
       revision?: boolean;
       waiting?: Task['waiting'];
       restarted?: string;
+      /** The CLI's conversation to go on with. */
+      resume?: string;
       expectedWorkerSessionId?: string;
       now: number;
     }
@@ -295,6 +299,7 @@ export function reduceTask(t: Task, e: TaskEvent): Task {
         handedOn: e.revision ? 0 : (t.handedOn ?? 0) + (e.handedOn ? 1 : 0),
         revisions: (t.revisions ?? 0) + (e.revision ? 1 : 0),
         restarted: e.restarted ? [...(t.restarted ?? []), e.restarted] : t.restarted,
+        resume: e.resume,
         // After bad work only the model that did it is passed over; a model that broke down stays out.
         triedClis: e.revision
           ? []

@@ -1,7 +1,8 @@
 /**
  * @fileoverview Builds the chat service and its timers.
  */
-import type { ConclaveHubRuntime } from '../delegation-deps.js';
+import { internalAuthHeaders, type ConclaveHubRuntime } from '../delegation-deps.js';
+import { emptyLeftovers } from '../../agents/worktree-leftovers.js';
 import type { ThreadTokenTracker } from '../thread-token-tracker.js';
 import { peopleDmSpace, workspaceOfSpace } from '../../agents/chat-access.js';
 import { getDataDir } from '../../config/instance.js';
@@ -27,7 +28,10 @@ import type { WebServer } from '../server.js';
 import { InjectJson } from './agent-team-routes.js';
 
 /** What this file reads and calls on the server. */
-type Host = Pick<WebServer, 'broadcast' | 'cleanup' | 'cleanupSession' | 'respawnControllers' | 'sessions' | 'sse'>;
+type Host = Pick<
+  WebServer,
+  'app' | 'broadcast' | 'cleanup' | 'cleanupSession' | 'respawnControllers' | 'sessions' | 'sse'
+>;
 
 /** The router works on tasks: a chat session asks for its model as one. */
 const chatTask = (ws: Workspace, agent: AgentProfile): Task => ({
@@ -167,6 +171,8 @@ export function createChat(
     checkTeam: rt.checkTeam,
     sessionMeta: (id) => server.sessions.get(id)?.launchChoice,
     contextTokens: (id) => server.sessions.get(id)?.contextTokens,
+    lastUsedAt: (id) => server.sessions.get(id)?.lastRealPromptAt,
+    asks: (id) => !!server.sessions.get(id)?.screenBlocked || !!rt.deps.dialog?.(id),
     modelLow: async (c, ws, agentId) => {
       const low = await rt.deps.modelLow?.(c);
       const agent = low ? await getAgent(agentId) : undefined;
@@ -199,6 +205,24 @@ export function createChat(
 
 /** Quota failover, orphan file clean-up and the optional idle session reaper. */
 export function startChatTimers(server: Host, chat: ChatService): void {
+  server.cleanup.setInterval(
+    () =>
+      void (async () => {
+        const closed = await chat.closeQuiet();
+        if (closed.length) console.log(`[chat] closed ${closed.length} session(s) nobody wrote to for two hours`);
+        const open = (path: string) => [...server.sessions.values()].some((s) => s.workingDir.startsWith(path));
+        for (const t of await emptyLeftovers(open)) {
+          await server.app.inject({
+            method: 'DELETE',
+            url: `/api/cases/${encodeURIComponent(t.caseName!)}/worktrees/${encodeURIComponent(t.id)}?deleteBranch=true`,
+            headers: internalAuthHeaders(),
+          });
+          console.log(`[agents] removed the empty worktree of ${t.id}`);
+        }
+      })().catch((e) => console.warn('[chat] clean-up:', e)),
+    10 * 60_000,
+    { description: 'Quiet chat sessions and empty worktrees' }
+  );
   server.cleanup.setInterval(() => void chat.sendWaiting().catch(() => {}), 30_000, {
     description: 'chat messages waiting for a model',
   });

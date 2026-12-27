@@ -40,6 +40,10 @@ describe('notice cards', () => {
       title: "Lena couldn't finish",
       why: 'folder is not a git repository',
     });
+    expect(readNotice('**Pekerjaan selesai** · 5 min · 1/1 tugas selesai\n\n- a')).toMatchObject({
+      tone: 'ok',
+      title: 'Pekerjaan selesai',
+    });
     expect(
       readNotice('**Work finished, but not fully proven** · 5 min · 1/1 tasks done\n\n**Not proven:**')
     ).toMatchObject({

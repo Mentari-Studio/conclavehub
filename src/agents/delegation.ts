@@ -7,6 +7,7 @@
  * hands the task of a worker that broke down or went silent to the next model, stops one over its budget and asks the
  * user, and starts queued tasks when a slot frees. Time alone stops nothing. IO is injected (`DelegationDeps`).
  */
+import { type Said } from './thread-words.js';
 import { join } from 'node:path';
 import { AgentStoreError, getAgent, type AgentProfile } from './agent-store.js';
 import { type ChatMessage, readThread } from './chat-store.js';
@@ -92,6 +93,8 @@ export interface DelegationDeps {
   limitHit?(sessionId: string): (LimitVerdict & { resetAt?: number }) | null;
   /** Why a session that should have answered did not (limit-rules.ts `diagnoseSilence`); null = session unknown. */
   whySilent?(sessionId: string): (LimitVerdict & { resetAt?: number }) | null;
+  /** The menu or question open in the session's terminal, which typing would answer; null = none. */
+  dialog?(sessionId: string): string | null;
   /** Whether the project folder is a git repository, which a task's own worktree needs. */
   hasRepository?(caseName: string): Promise<boolean>;
   /** Whether a running task's session moves (session-pulse.ts); undefined when it cannot be read (a member's machine). */
@@ -99,7 +102,9 @@ export interface DelegationDeps {
   /** Types a line into a worker's session. */
   say?(sessionId: string, text: string): Promise<void>;
   /** Tells the user something in the thread the task came from. */
-  tell?(task: Task, text: string): Promise<void>;
+  tell?(task: Task, text: Said): Promise<void>;
+  /** The CLI's own conversation in this session, so a restart can go on with it. */
+  conversation?(sessionId: string): string | undefined;
   /** Output tokens of a session so far, when its CLI reports them. */
   outputTokens?(sessionId: string): number | undefined;
   /** Why a worker session ended, when its host said (a member's refusal). */
@@ -474,7 +479,12 @@ async function pumpOnce(deps: DelegationDeps): Promise<void> {
   for (const t of busy) deps.claimHarness?.(t);
   let running = busy.length;
   for (const t of all.filter((x) => x.state === 'queued').reverse()) {
-    if (running >= org.limits.maxConcurrentWorkers) break;
+    if (running >= org.limits.maxConcurrentWorkers) {
+      const reason = `waiting for a free place: ${running} tasks run already, the most that may run at once`;
+      if (!t.reason && !t.waiting)
+        deps.notify(await applyTaskEvent(t.id, { type: 'hold', reason, now: now(deps) }), 'held');
+      continue;
+    }
     const agent = await getAgent(t.to);
     if (!agent) {
       deps.notify(await applyTaskEvent(t.id, { type: 'fail', reason: 'agent deleted', now: now(deps) }), 'failed');
@@ -510,7 +520,11 @@ async function pumpOnce(deps: DelegationDeps): Promise<void> {
           0,
           500
         );
-      if (!t.rounds) await deps.tell?.(t, `No model is left for "${t.title}" right now. It goes on by itself.`);
+      if (!t.rounds)
+        await deps.tell?.(t, {
+          en: `No model is left for "${t.title}" right now. It goes on by itself.`,
+          id: `Belum ada model yang bisa dipakai untuk "${t.title}". Nanti lanjut sendiri.`,
+        });
       await hold({ reason, waiting: 'quota', newRound: true, restUntil });
       continue;
     }
@@ -562,6 +576,8 @@ const modelKey = (c: { cli?: string; endpoint?: string; model?: string }) =>
 const FLAG_MS = 30_000;
 /** Sessions that were reminded, and when. Once each: the second silence hands the task on. */
 const reminded = new Map<string, number>();
+/** Sessions whose open dialog was shown to the user. */
+const shown = new Set<string>();
 /**
  * What the watcher makes of a session that does not move: `silent` after two minutes (it is reminded once), `stuck`
  * two minutes after that, or at once when its CLI reported an error.
@@ -576,8 +592,20 @@ async function silence(
   // Its result is being checked: the CLI has nothing to do meanwhile.
   if (pulse.state !== 'quiet' || reporting.has(sid)) return undefined;
   const flag = pulse.still >= FLAG_MS ? deps.whySilent?.(sid)?.kind : undefined;
-  if (flag && flag !== 'unknown') return 'stuck';
+  const dialog = deps.dialog?.(sid);
+  if (flag && flag !== 'unknown' && !(dialog && flag === 'harness')) return 'stuck';
   if (pulse.still < SILENT_MS) return undefined;
+  // Nobody types into a dialog we do not know: the user sees it, and the task waits for them.
+  if (dialog) {
+    if (!shown.has(sid))
+      await deps.tell?.(t, {
+        en: `"${t.title}" waits at a question in its terminal. Open the terminal to answer it:\n\`\`\`\n${dialog}\n\`\`\``,
+        id: `"${t.title}" menunggu jawaban di terminalnya. Buka terminalnya untuk menjawab:\n\`\`\`\n${dialog}\n\`\`\``,
+      });
+    shown.add(sid);
+    return undefined;
+  }
+  shown.delete(sid);
   const at = reminded.get(sid);
   if (at !== undefined) return t0 - at >= SILENT_MS ? 'stuck' : 'silent';
   reminded.set(sid, t0);
@@ -598,7 +626,8 @@ export async function taskActivity(t: Task, deps: DelegationDeps): Promise<Activ
   if (t.state !== 'running') return 'free';
   const pulse = await deps.pulse?.(t);
   const t0 = now(deps);
-  if (pulse?.state === 'answer') return 'waiting_answer';
+  if (pulse?.state === 'answer' || (pulse?.state === 'quiet' && deps.dialog?.(t.workerSessionId!)))
+    return 'waiting_answer';
   const late = !!t.deadlineAt && t0 > t.deadlineAt;
   if (pulse?.state === 'command') return late ? 'slow' : 'running_command';
   if (pulse?.state === 'quiet' && pulse.still >= SILENT_MS && !reporting.has(t.workerSessionId!)) {
@@ -612,14 +641,24 @@ export async function taskActivity(t: Task, deps: DelegationDeps): Promise<Activ
 function sessionOver(t: Task, done = false): void {
   if (!t.workerSessionId) return;
   reminded.delete(t.workerSessionId);
+  shown.delete(t.workerSessionId);
   closeMeter(t.workerSessionId, modelKey(t), done);
 }
 
 /** Waiting does not mend a login or an empty balance: the user hears of it at once. */
 async function tellAccount(t: Task, why: LimitVerdict | null | undefined, deps: DelegationDeps): Promise<void> {
-  if (why?.kind !== 'login' && why?.kind !== 'billing') return;
+  const text = accountNote(t, why);
+  if (text) await deps.tell?.(t, text);
+}
+
+/** Waiting mends neither a login nor a balance: what the user is told. Undefined for every other failure. */
+export function accountNote(
+  c: Pick<Task, 'cli' | 'endpoint' | 'model'>,
+  why: Pick<LimitVerdict, 'kind' | 'reason'> | null | undefined
+): string | undefined {
+  if (why?.kind !== 'login' && why?.kind !== 'billing') return undefined;
   const what = why.kind === 'login' ? 'needs a new login or key' : 'needs a top-up';
-  await deps.tell?.(t, `${[t.endpoint ?? t.cli, t.model].filter(Boolean).join(' · ')} ${what}: ${why.reason}.`);
+  return `${[c.endpoint ?? c.cli, c.model].filter(Boolean).join(' · ')} ${what}: ${why.reason.replace(/\.$/, '')}.`;
 }
 
 /** The next entry of the chain takes over from a worker that gave nothing back, with the cause on the task. */
@@ -642,7 +681,7 @@ async function rerouteSilent(t: Task, what: string, deps: DelegationDeps): Promi
           500
         )
       : `worker on ${source} ${what}`,
-    ...(again ? { restarted: key } : { benchCli: key }),
+    ...(again ? { restarted: key, resume: deps.conversation?.(sid) } : { benchCli: key }),
     verifyFeedback: t.verifyFeedback,
     now: now(deps),
   });
@@ -719,6 +758,12 @@ export async function tick(deps: DelegationDeps): Promise<string[]> {
     }
     if (!reason && t.state === 'running' && deps.limitHit) {
       const hit = deps.limitHit(t.workerSessionId!);
+      // The provider is overloaded or away: maybe a one-off, so the same model gets one more try.
+      if (hit && worthRestart(hit)) {
+        await rerouteSilent(t, 'did not report', deps);
+        changed.push(t.id);
+        continue;
+      }
       if (hit) {
         // Another CLI of the chain takes the task over; the agent (memory, skills) stays the same.
         const source = t.endpoint ?? t.cli ?? '';
@@ -779,10 +824,10 @@ async function stopOverBudget(t: Task, deps: DelegationDeps): Promise<void> {
   await deps.stopSession(t.workerSessionId!).catch(() => {});
   deps.releaseHarness?.(t);
   deps.notify(next, 'held');
-  await deps.tell?.(
-    t,
-    `"${t.title}" stopped: it used up its budget of $${t.budgetUsd}. To go on, open it on the Task board and add the same amount again, or cancel it.`
-  );
+  await deps.tell?.(t, {
+    en: `"${t.title}" stopped: it used up its budget of $${t.budgetUsd}. To go on, open it on the Task board and add the same amount again, or cancel it.`,
+    id: `"${t.title}" berhenti: anggarannya $${t.budgetUsd} sudah habis. Buka di Task board untuk menambah jumlah yang sama, atau batalkan.`,
+  });
 }
 
 /** Moves a running task whose model is below the quota floor to the router's next pick, when `accept` takes that pick. */
@@ -854,7 +899,8 @@ const ANSWER_READ_MS = 45_000;
 const refusedTests = new Map<string, number>();
 const WRONG_TESTS =
   'Its tests were written before the code and its maker cannot change them. If one asks for something ' +
-  'the plan does not promise, reject_task with tests_wrong: true and say which one: the maker may then correct it';
+  'the plan does not promise, reject_task with tests_wrong: true and say which one: the maker may then correct it. A wrong test of a finished step goes to whoever wrote the tests: ' +
+  'delegate_task with the test files in scope';
 /** Sent back as often as the settings allow, and the user wants to decide then (else the lead goes on). */
 export function needsUser(t: Task): boolean {
   if (!t.revisions) return false;
@@ -911,7 +957,8 @@ async function settleReport(workerSessionId: string, raw: unknown, deps: Delegat
     result.status = 'done';
     const started = now(deps);
     try {
-      if (t.testsFor === 'plan') await lockPlanTests(t, (result.test_files ??= []), result.skipped_drills);
+      if (t.testsFor === 'plan')
+        result.evidence.push(...(await lockPlanTests(t, (result.test_files ??= []), result.skipped_drills)));
       else await lockTests(t, result.skipped_drills);
     } catch (err) {
       const key = `${t.id}:${t.attempts}`;
@@ -933,6 +980,9 @@ async function settleReport(workerSessionId: string, raw: unknown, deps: Delegat
   let check: Task['check'];
   /** Set = task revision: the lead writes what is wrong and how to solve it. */
   let reviewWhy: string | undefined;
+  // Red is not enough: a test can be red for a wrong reason. The lead reads them once, before the user does.
+  if (t.testsFor === 'plan' && result.status === 'done' && t.from !== t.to && t.from !== ORG_ROOT && !t.revisions)
+    reviewWhy = 'the lead reads the tests';
   if (step && result.needs_fix?.length)
     // It lists faults of finished steps: red tests are right then, and another model would only find them again.
     reviewWhy = `it found faults in finished work: ${result.needs_fix.map((f, i) => `(${i + 1}) ${f}`).join(' ')}`;
@@ -1196,9 +1246,9 @@ export async function rejectTask(
         '(its plan_step_id), then call reject_task again: this one waits for those fixes by itself. If the faults need no fix, call accept_task.',
       'conflict'
     );
-  if (testsWrong && t.state === 'review') unlockTests(t);
+  if (testsWrong && t.state === 'review' && !prepares(t)) unlockTests(t);
   // A plan step goes back to its worker with what is wrong and the solution; the plan never stops on it.
-  if (t.state === 'review' && t.planStepId) {
+  if (t.state === 'review' && (t.planStepId || t.testsFor === 'plan')) {
     const again = await applyTaskEvent(id, {
       type: 'requeue',
       revision: true,

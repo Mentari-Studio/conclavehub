@@ -88,6 +88,7 @@ export const LIMIT_RULES: LimitRule[] = [
   { text: 'context window', kind: 'context', requestScoped: true },
   { text: 'prompt is too long', kind: 'context', requestScoped: true },
   { text: 'maximum context', kind: 'context', requestScoped: true },
+  { text: 'context limit', kind: 'context', requestScoped: true },
   // The source.
   { text: 'invalid api key', kind: 'login', cooldownMs: 30 * MIN },
   { text: 'no credentials', kind: 'login', cooldownMs: 30 * MIN },
@@ -114,7 +115,8 @@ export const LIMIT_RULES: LimitRule[] = [
   { text: 'at capacity', kind: 'provider', backoff: true },
 ];
 
-const HTTP_429_RE = /(?:http|status|error|code)[:\s(]*429\b|\b429\b/i;
+/** Never a bare number: "429 tests passed" and "app.ts:429" are ordinary work. */
+const HTTP_429_RE = /(?:http|status|error|code)\b[:=\s("]*429\b|\b429\b[\s:({"-]*(?:too many|rate|quota|resource|\{)/i;
 
 const UNIT_MS: Record<string, number> = { d: 24 * 60 * MIN, h: 60 * MIN, m: MIN, s: 1000 };
 const DURATION = String.raw`\d+ ?(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?![a-z])`;
@@ -263,7 +265,7 @@ const SILENCE_RULES: [RegExp, string, FailureKind][] = [
     'harness',
   ],
   [
-    /econnrefused|econnreset|etimedout|enotfound|fetch failed|network error|connection error|timed out|\b50[0234]\b|bad gateway|service unavailable/i,
+    /econnrefused|econnreset|etimedout|enotfound|fetch failed|network error|connection error|timed out|\b50[0234]\b|bad gateway|service unavailable|api error\b.{0,20}\bretrying|retrying in \d/i,
     'the provider did not respond',
     'provider',
   ],

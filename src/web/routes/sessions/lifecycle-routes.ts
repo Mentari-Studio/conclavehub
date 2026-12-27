@@ -1,6 +1,7 @@
 /**
  * @fileoverview Log out, and list, order, create, rename, recolor and delete sessions.
  */
+import { hasConversation } from '../../../agents/claude-conversation.js';
 import {
   _clampExternalCliBypassForOwner,
   CLAUDE_WORKTREE_PATH,
@@ -13,7 +14,7 @@ import {
   wakeableHost,
 } from './shared.js';
 import { FastifyInstance, type FastifyRequest } from 'fastify';
-import { basename, dirname, join, resolve as resolvePath } from 'node:path';
+import { basename, dirname, resolve as resolvePath } from 'node:path';
 import {
   canAccessOwned,
   CASES_DIR,
@@ -60,13 +61,11 @@ import {
 } from '../../../hooks-config.js';
 import { resolveCliLaunchError } from '../../../utils/cli-launcher.js';
 import { legacyConfigForMode } from '../../../session-cli-registry-bridge.js';
-import { homedir, tmpdir } from 'node:os';
 import { applyLaunchDefaults } from '../../launch-defaults.js';
 import { clampEnvOverridesForOwner } from '../../../session-env-clamp.js';
 import { getLifecycleLog } from '../../../session-lifecycle-log.js';
 import { SseEvent } from '../../sse-events.js';
 import { agentInbox } from '../../agent-inbox.js';
-import fs from 'node:fs/promises';
 
 const SAFE_CASE_NAME = /^[a-zA-Z0-9_-]+$/;
 
@@ -380,30 +379,9 @@ export function registerSessionLifecycleRoutes(
     // in Claude's projects directory. If not, skip resume to avoid confusing
     // "No conversation found" errors from Claude CLI.
     let validatedResumeId = body.resumeSessionId;
-    if (validatedResumeId) {
-      const projectsDir = join(process.env.HOME || homedir() || tmpdir(), '.claude', 'projects');
-      let found = false;
-      try {
-        const projectDirs = await fs.readdir(projectsDir);
-        for (const projDir of projectDirs) {
-          const sessionFile = join(projectsDir, projDir, `${validatedResumeId}.jsonl`);
-          try {
-            const stat = await fs.stat(sessionFile);
-            if (stat.size > 4000) {
-              found = true;
-              break;
-            }
-          } catch {
-            // File doesn't exist in this project dir
-          }
-        }
-      } catch {
-        // Projects dir doesn't exist
-      }
-      if (!found) {
-        console.log(`[Session] Resume session ${validatedResumeId} not found on disk, starting fresh`);
-        validatedResumeId = undefined;
-      }
+    if (validatedResumeId && !(await hasConversation(validatedResumeId))) {
+      console.log(`[Session] Resume session ${validatedResumeId} not found on disk, starting fresh`);
+      validatedResumeId = undefined;
     }
 
     const globalNice = await ctx.getGlobalNiceConfig();

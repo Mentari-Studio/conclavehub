@@ -66,6 +66,12 @@ describe('recap text', () => {
     const again = task({ id: 'w2', testsFor: 'step-1' });
     const later = task({ id: 'b', planStepId: 'step-2', endedAt: 200, check: { ok: true, what: 'npm test' } });
     expect(unproven([red, writer, again, later])).toEqual([]);
+    const half = task({ id: 'h', endedAt: 100, result: { status: 'partial', summary: '', files: [], evidence: [] } });
+    expect(unproven([half])).toHaveLength(1);
+    expect(unproven([half, later])).toEqual([]);
+    expect(recapText([later], (id) => id, true, [], true)).toMatch(
+      /^\*\*Pekerjaan selesai\*\* · .* · 1\/1 tugas selesai/
+    );
     // Nothing was accepted yet, or no check exists: no claim either way.
     expect(unproven([{ ...red, state: 'review' }, task({})])).toEqual([]);
   });

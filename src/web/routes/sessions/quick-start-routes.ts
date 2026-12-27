@@ -209,6 +209,7 @@ export function registerQuickStartRoutes(
       worktree,
       agentId,
       agentFirstPrompt,
+      resumeSessionId,
       memberAgent,
     } = parseBody(QuickStartSchema, req.body);
     // ConclaveHub: refuse an unknown agent before anything is created.
@@ -932,7 +933,7 @@ export function registerQuickStartRoutes(
       advisorModel,
       remote,
       docker,
-      resumeSessionId: dockerResumeId,
+      resumeSessionId: dockerResumeId ?? (qsAgent ? resumeSessionId : undefined),
       tmuxHistoryLimit: qsTerminalHistoryConfig.tmuxHistoryLimit,
       parentSessionId: qsParentSessionId,
     };

@@ -11,7 +11,7 @@ import { AgentStoreError, getAgent } from './agent-store.js';
 import { getDoc, putDoc } from './conclavehub-db.js';
 import { isQaRole } from './final-gate.js';
 import { judge, NOT_SET_UP, TEST_CODE, verifyStep } from './project-checks.js';
-import type { Task, TaskOrigin, TaskResult } from './task-store.js';
+import { listTasks, type Task, type TaskOrigin, type TaskResult } from './task-store.js';
 import {
   changedInWorktree,
   resolveVerifyRecipe,
@@ -87,6 +87,8 @@ interface StepTests {
   commit: string;
   files: string[];
   at: number;
+  /** Files their writer corrected later on the Lead's order, and the commit that holds the corrected text. */
+  corrected?: Record<string, string>;
 }
 type Locks = Record<string, StepTests>;
 const locksOf = (task: Pick<Task, 'origin'>): Locks => {
@@ -360,7 +362,7 @@ async function readWritten(task: Task, skipped: string[]): Promise<Written> {
 }
 
 /** Refuses tests that pass already, or are red for another reason than the missing work. */
-async function mustBeRed(caseName: string, dir: string, which: string): Promise<void> {
+async function mustBeRed(caseName: string, dir: string, which: string): Promise<string> {
   // shortcut: a suite that was red before counts as red here; compare with the main checkout if that ever happens.
   const res = await runTests(caseName, dir);
   if (res?.ok)
@@ -373,6 +375,7 @@ async function mustBeRed(caseName: string, dir: string, which: string): Promise<
   )
     refuse(`${which} could not run. Set the test tool up as part of this task.\n${res.outputTail}\n`);
   if (res && BROKEN.test(res.outputTail)) refuse(`${which}: a test file is not valid code:\n${res.outputTail}\n`);
+  return res?.outputTail.slice(-900) ?? '';
 }
 
 /** Commits what the writer left; returns the commit. */
@@ -421,7 +424,7 @@ export async function lockPlanTests(
   task: Task,
   groups: NonNullable<TaskResult['test_files']> = [],
   skipped: string[] = []
-): Promise<void> {
+): Promise<string[]> {
   // Set while the tests are being split up. Still there = ConclaveHub stopped in between: start from the branch again.
   const taking = `refs/conclavehub/taking-${task.id}`;
   if (task.worktreePath && !(await git(task.worktreePath, 'branch', '--show-current').catch(() => 'unknown'))) {
@@ -487,6 +490,7 @@ export async function lockPlanTests(
     return git(dir, 'rev-parse', 'HEAD');
   };
   const at = Date.now();
+  const how: string[] = [];
   const locks: Locks = { [WHOLE_PLAN]: { commit: whole, files, at } };
   if (branch) await git(dir, 'symbolic-ref', taking, `refs/heads/${branch}`);
   try {
@@ -501,7 +505,8 @@ export async function lockPlanTests(
       const mine = [...owner].filter(([, step]) => step === no).map(([f]) => f);
       await git(dir, 'checkout', '-q', '--detach', setup);
       const commit = await take(mine, no === FINAL ? 'Tests of the finished work' : `Tests of ${no}`);
-      await mustBeRed(task.caseName!, dir, `The tests of ${no}`);
+      const red = await mustBeRed(task.caseName!, dir, `The tests of ${no}`);
+      if (red) how.push(`[red] ${no}: ${red}`.slice(0, 1000));
       locks[no === FINAL ? FINAL : steps[no]] = { commit, files: [...mine, ...files.filter(isShared)], at };
     }
   } catch (err) {
@@ -513,6 +518,7 @@ export async function lockPlanTests(
   await dropBranch(dir, branch);
   await git(dir, 'symbolic-ref', '--delete', taking).catch(() => {});
   putDoc('step-tests', task.origin!.thread, locks, Date.now());
+  return how;
 }
 
 /** Puts the tests that waited for the end of the project on the main branch. Throws when git cannot. */
@@ -543,9 +549,40 @@ async function lockedFiles(task: Task): Promise<Map<string, string>> {
       ));
     if (!here) continue;
     // A package list belongs to the maker too.
-    for (const f of l.files) if (TEST_CODE.test(f)) out.set(f, l.commit);
+    for (const f of l.files) if (TEST_CODE.test(f)) out.set(f, l.corrected?.[f] ?? l.commit);
   }
   return out;
+}
+
+/**
+ * The Lead gave wrong tests back to whoever wrote them, naming the files in the scope: from now on their new text is
+ * the locked one. The maker of a step never gets here.
+ */
+async function takeCorrections(task: Task, dir: string, locked: Map<string, string>): Promise<string[]> {
+  const named = [...locked.keys()].filter((f) => task.scope?.includes(f));
+  if (!named.length) return [];
+  const thread = task.origin?.thread;
+  const wrote = (t: Task) => !!t.testsFor && t.to === task.to && t.origin?.thread === thread && t.state === 'done';
+  if (!(await listTasks()).some(wrote)) return [];
+  const files: string[] = [];
+  for (const f of named)
+    if (
+      await access(join(dir, f)).then(
+        () => true,
+        () => false
+      )
+    )
+      files.push(f);
+  if (!files.length) return [];
+  // Holds the worktree as it is, committed or not, and touches nothing in it.
+  const commit = (await git(dir, 'stash', 'create')) || (await git(dir, 'rev-parse', 'HEAD'));
+  await git(dir, 'update-ref', `refs/conclavehub/tests/${task.id}-corrected`, commit);
+  const locks = locksOf(task);
+  for (const l of Object.values(locks))
+    for (const f of files) if (l.files.includes(f)) l.corrected = { ...l.corrected, [f]: commit };
+  putDoc('step-tests', thread!, locks, Date.now());
+  for (const f of files) locked.set(f, commit);
+  return files;
 }
 
 async function restore(dir: string, locked: Map<string, string>): Promise<string[]> {
@@ -566,10 +603,14 @@ export async function checkStep(task: Task): Promise<VerifyRunResult | null> {
   const dir = task.worktreePath;
   if (!dir || !task.caseName || !task.planStepId || !Object.keys(locksOf(task)).length) return verifyStep(task);
   const locked = await lockedFiles(task);
+  const corrected = await takeCorrections(task, dir, locked);
   const touched = await restore(dir, locked);
   const res = await verifyStep(task);
   if (!res) return res;
   if (!res.ok) {
+    // Corrected tests may wait for code that waits for them, like the tests written before any code.
+    if (corrected.length && (await changedInWorktree(task))?.every((f) => corrected.includes(f)))
+      return { ...res, ok: true, exitCode: 0 };
     if (touched.length)
       res.outputTail = `[TESTS_LOCKED] Your changes to ${touched.slice(0, 5).join(', ')} were undone: change the code, not the tests.\n${res.outputTail}`;
     return res;

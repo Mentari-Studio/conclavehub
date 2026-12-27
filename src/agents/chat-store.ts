@@ -123,7 +123,8 @@ export const LeadWorkflowSchema = z
     /** The tests of the whole checklist, written before the user approves it. Absent = nothing here can be tested. */
     testing: z
       .object({
-        status: z.enum(['writing', 'ready', 'failed']),
+        /** checking = the lead reads what was written before the user does. */
+        status: z.enum(['writing', 'checking', 'ready', 'failed']),
         /** The task that writes them, and who does. */
         task: z.string().max(60).optional(),
         by: z.string().max(80).optional(),

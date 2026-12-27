@@ -74,6 +74,8 @@ export function workflowStatus(workflow) {
             tone: 'run',
             text: `${workflow.testing.by ?? 'The reviewer'} is writing the tests.`,
           };
+        case 'checking':
+          return { chip: 'Working', tone: 'run', text: 'The lead is reading the tests before you do.' };
         case 'failed':
           return { chip: 'Needs you', tone: 'needs', text: 'The tests could not be written.' };
         case 'ready':

@@ -5,13 +5,15 @@
  */
 import { benchKey, diagnoseSilence, FAILURE_LABEL, type LimitVerdict } from '../agents/limit-rules.js';
 import { providerOf, sourceOf } from '../agents/auto-router.js';
-import type { CliChoice } from '../agents/delegation.js';
+import { accountNote, type CliChoice } from '../agents/delegation.js';
 
 export interface ChoiceCheck {
   state: 'ok' | 'in-use' | 'failed';
   /** The CLI it ran in (free models always run in OpenCode). */
   cli: string;
   reason: string;
+  /** Its login or balance needs the user: what to tell them. */
+  account?: string;
 }
 
 interface CheckerDeps {
@@ -37,6 +39,7 @@ const RESTS = new Set(['usage', 'billing', 'login', 'provider', 'model']);
 export function createChoiceChecker(d: CheckerDeps) {
   const running = new Map<string, Promise<ChoiceCheck>>();
   const passedAt = new Map<string, number>();
+  const told = new Set<string>();
   const keyOf = (c: CliChoice) => `${c.cli}|${c.endpoint ?? ''}|${c.model ?? ''}`;
 
   async function ask(c: CliChoice): Promise<LimitVerdict | null> {
@@ -84,7 +87,13 @@ export function createChoiceChecker(d: CheckerDeps) {
       const until = why.backoff ? undefined : Date.now() + (why.cooldownMs ?? 15 * 60_000);
       await d.bench(benchKey(source, c.model, why.modelScoped), until, why.reason);
     }
-    return { state: 'failed', cli: c.cli, reason: `${FAILURE_LABEL[why.kind ?? 'unknown']}: ${why.reason}` };
+    const account = accountNote(c, why);
+    return {
+      state: 'failed',
+      cli: c.cli,
+      reason: `${FAILURE_LABEL[why.kind ?? 'unknown']}: ${why.reason}`,
+      ...(account ? { account } : {}),
+    };
   }
 
   async function check(raw: CliChoice): Promise<ChoiceCheck> {
@@ -97,12 +106,20 @@ export function createChoiceChecker(d: CheckerDeps) {
 
   return {
     check,
-    /** One after the other, so a check never crowds out the agents; what passed in the last 6 hours is not asked again. */
-    async checkAll(choices: CliChoice[]): Promise<void> {
+    /**
+     * One after the other, so a check never crowds out the agents; what passed in the last 6 hours is not asked again.
+     * Returns what the user must mend, each only once.
+     */
+    async checkAll(choices: CliChoice[]): Promise<string[]> {
+      const mend: string[] = [];
       for (const raw of choices) {
         const c = await d.resolve(raw);
-        if (Date.now() - (passedAt.get(keyOf(c)) ?? 0) > RECHECK_MS) await check(c);
+        if (Date.now() - (passedAt.get(keyOf(c)) ?? 0) <= RECHECK_MS) continue;
+        const { account } = await check(c);
+        if (account && !told.has(account)) mend.push(account);
+        if (account) told.add(account);
       }
+      return mend;
     },
   };
 }

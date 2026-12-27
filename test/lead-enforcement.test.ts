@@ -1,4 +1,5 @@
 /** Lead rules the server keeps by itself: who plans, when a round repeats, small tasks, closing, escalation, tool lists. */
+import { inWords } from '../src/agents/thread-words.js';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
@@ -858,9 +859,15 @@ describe('a worker whose tests pass', () => {
 
 describe('an approved plan', () => {
   type Given = Parameters<NonNullable<ChatDeps['delegateStep']>>[1];
-  async function propose(steps: Parameters<typeof full>[0], over: Partial<LeadWorkflow> = {}, refuse?: string) {
+  async function propose(
+    steps: Parameters<typeof full>[0],
+    over: Partial<LeadWorkflow> = {},
+    refuse?: string,
+    more: Partial<ChatDeps> = {}
+  ) {
     const given: Given[] = [];
     const chat = chatService({
+      ...more,
       delegateStep: async (_ws, s) => {
         if (s.planStepId && s.planStepId === refuse) throw new Error('no slot');
         given.push(s);
@@ -941,6 +948,51 @@ describe('an approved plan', () => {
       }
       expect((await p.now()).stage).toBe('goal');
       expect(p.given.slice(1).map((g) => g.planStepId)).toEqual(['step-1', 'step-2']);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('has its tests read by the lead before the user; the user may decide without waiting', async () => {
+    const dir = join(getCasesDir(), 'enf-case');
+    await fs.mkdir(dir, { recursive: true });
+    execFileSync('git', ['init', '-q', dir]);
+    try {
+      const cancelled: string[] = [];
+      const p = await propose([{ title: 'API', worker: 'coder', tests: 'adds up' }], {}, undefined, {
+        cancelTask: async (id) => void cancelled.push(id),
+      });
+      const task = (over: object) =>
+        ({
+          id: 't-given0001',
+          caseName: 'enf-case',
+          title: 'Tests',
+          brief: '',
+          from: 'lead',
+          to: 'data',
+          testsFor: 'plan',
+          origin: { workspace: ws.id, channel: 'general', thread: p.thread },
+          result: {
+            status: 'done',
+            summary: 'ok',
+            files: [],
+            evidence: ['[red] 1: Cannot find module sum.js'],
+            test_files: [{ step: '1', files: ['test/sum.test.js'], expects: ['1 + 2 = 3'] }],
+          },
+          ...over,
+        }) as unknown as Task;
+      await p.chat.taskChanged(task({ state: 'review' }), 'review');
+      await settle();
+      expect((await p.now()).testing).toMatchObject({ status: 'checking', tests: [{ expects: ['1 + 2 = 3'] }] });
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0].prompt).toMatch(/1 \+ 2 = 3[^]*Cannot find module sum\.js[^]*accept_task/);
+      // Sent back: what comes next names only the corrected number.
+      await p.chat.taskChanged(task({ state: 'done' }), 'done');
+      expect((await p.now()).testing).toMatchObject({ status: 'ready' });
+      await p.chat.taskChanged(task({ state: 'review' }), 'review');
+      await p.approve();
+      expect((await p.now()).stage).toBe('goal');
+      expect(cancelled).toEqual(['t-given0001']);
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
@@ -1176,6 +1228,7 @@ describe('a worker that stalls', () => {
 
   it('starts the same model once more after a lost connection, then the next one takes over', async () => {
     const { deps, benched, clock } = quiet('fetch failed: ECONNREFUSED');
+    deps.conversation = (sid) => `talk-of-${sid}`;
     const { task } = await delegate({ from: 'human', to: 'coder', title: 'T', brief: 'B' }, deps);
     const id = (await getTask(task.id))!.workerSessionId!;
     clock.at += 29_000; // its CLI may still be drawing
@@ -1184,10 +1237,13 @@ describe('a worker that stalls', () => {
     clock.at += 2_000;
     await tick(deps);
     expect(await getTask(task.id)).toMatchObject({ state: 'running', model: 'm1', restarted: ['opencode#m1'] });
+    // The same model goes on with its own conversation; another one could not read it.
+    expect((await getTask(task.id))!.resume).toBe(`talk-of-${id}`);
     expect(benched).toEqual([]);
     clock.at += 31_000;
     await tick(deps);
     expect(await getTask(task.id)).toMatchObject({ state: 'running', model: 'm2', triedClis: ['opencode#m1'] });
+    expect((await getTask(task.id))!.resume).toBeUndefined();
     expect(benched).toEqual(['opencode#m1']);
   });
 
@@ -1258,7 +1314,7 @@ describe('a worker that stalls', () => {
         ? { hold: 'every CLI in the chain was tried', exhausted: true }
         : { cli: 'opencode', model: 'm' };
     const told: string[] = [];
-    deps.tell = async (_t, text) => void told.push(text);
+    deps.tell = async (_t, text) => void told.push(inWords(text, false));
     const { task } = await delegate({ from: 'human', to: 'coder', title: 'T', brief: 'B' }, deps);
     for (const round of [1, 2, 3]) {
       await deps.stopSession((await getTask(task.id))!.workerSessionId!);

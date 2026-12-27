@@ -43,9 +43,9 @@ function report(sessionId) {
   p.stdin.end(JSON.stringify({ sessionId }));
 }
 export const ConclaveHubTurnEnd = async () => ({
-  "tool.execute.before": async ({ tool }) => {
+  "tool.execute.before": async ({ tool }, { args } = {}) => {
     if (!process.env.CONCLAVEHUB_SESSION_ID || !/^(bash|edit|write|patch|apply_patch|multiedit)$/.test(tool)) return;
-    const r = spawnSync("sh", ["-c", TOOL], { input: JSON.stringify({ tool_name: tool }), encoding: "utf8", timeout: 6000 });
+    const r = spawnSync("sh", ["-c", TOOL], { input: JSON.stringify({ tool_name: tool, tool_input: { command: args?.command } }), encoding: "utf8", timeout: 6000 });
     let why;
     try { why = JSON.parse(r.stdout).hookSpecificOutput?.permissionDecisionReason; } catch {}
     if (why) throw new Error(why);

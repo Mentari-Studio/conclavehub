@@ -5,9 +5,6 @@
  */
 import { TERMINAL, type Task, type TaskOrigin } from './task-store.js';
 
-/** Marks a recap message (first line), so one is never posted twice for the same end. */
-export const RECAP_PREFIX = '**Work ';
-
 const sameOrigin = (a: TaskOrigin | undefined, b: TaskOrigin) =>
   !!a && a.workspace === b.workspace && a.channel === b.channel && a.thread === b.thread;
 
@@ -37,7 +34,7 @@ export function unproven(tasks: readonly Task[]): string[] {
     const greenLater = done.some((o) => o.check?.ok && (o.endedAt ?? 0) > (t.endedAt ?? 0));
     if (t.check && !t.check.ok && !greenLater)
       out.push(`${title} was accepted while its automatic check was red (${oneLine(t.check.what, 80)}).`);
-    else if (t.result?.status === 'partial' || t.result?.status === 'blocked')
+    else if (!greenLater && (t.result?.status === 'partial' || t.result?.status === 'blocked'))
       out.push(`${title} was accepted although its worker reported it as ${t.result.status}.`);
     const wrote = tasks.filter((w) => t.planStepId && w.testsFor === t.planStepId);
     if (wrote.some((w) => w.state === 'failed') && !wrote.some((w) => w.state === 'done'))
@@ -52,8 +49,10 @@ export function recapText(
   name: (id: string) => string,
   /** A plan's recap lists who did what; the Lead's closing message says what came of it. */
   plan = false,
-  gaps: readonly string[] = unproven(tasks)
+  gaps: readonly string[] = unproven(tasks),
+  indonesian = false
 ): string {
+  const say = (en: string, id: string) => (indonesian ? id : en);
   const done = tasks.filter((t) => t.state === 'done').length;
   const failed = tasks.filter((t) => t.state === 'failed').length;
   const cancelled = tasks.filter((t) => t.state === 'cancelled').length;
@@ -61,23 +60,23 @@ export function recapText(
   const end = Math.max(...tasks.map((t) => t.endedAt ?? t.updatedAt));
   const head =
     cancelled === tasks.length
-      ? 'stopped'
+      ? say('Work stopped', 'Pekerjaan dihentikan')
       : failed
-        ? 'finished with failures'
+        ? say('Work finished with failures', 'Pekerjaan selesai, ada yang gagal')
         : cancelled
-          ? 'finished, some stopped'
+          ? say('Work finished, some stopped', 'Pekerjaan selesai, sebagian dihentikan')
           : gaps.length
-            ? 'finished, but not fully proven'
-            : 'finished';
+            ? say('Work finished, but not fully proven', 'Pekerjaan selesai, tapi belum semua terbukti')
+            : say('Work finished', 'Pekerjaan selesai');
   const counts = [
-    `${done}/${tasks.length} tasks done`,
-    failed && `${failed} failed`,
-    cancelled && `${cancelled} stopped`,
+    `${done}/${tasks.length} ${say('tasks done', 'tugas selesai')}`,
+    failed && `${failed} ${say('failed', 'gagal')}`,
+    cancelled && `${cancelled} ${say('stopped', 'dihentikan')}`,
   ]
     .filter(Boolean)
     .join(' · ');
-  const lines = [`${RECAP_PREFIX}${head}** · ${duration(end - start)} · ${counts}`, ''];
-  if (gaps.length) lines.push('**Not proven:**', ...gaps.map((g) => `- ${g}`), '');
+  const lines = [`**${head}** · ${duration(end - start)} · ${counts}`, ''];
+  if (gaps.length) lines.push(`**${say('Not proven', 'Belum terbukti')}:**`, ...gaps.map((g) => `- ${g}`), '');
   for (const t of [...tasks].sort((a, b) => a.createdAt - b.createdAt)) {
     const what =
       t.state === 'done'

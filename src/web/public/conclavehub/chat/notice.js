@@ -36,9 +36,12 @@ export function readNotice(text) {
       title: `${m[1]} ${m[2]}`,
       next: m[3].replace(/^.*— /, '').replace(/^./, (c) => c.toUpperCase()),
     };
-  m = /^\*\*Work finished\*\* · ([^\n]+)\n*([\s\S]*)$/.exec(t);
-  if (m) return { tone: 'ok', title: 'Work finished', badge: m[1], body: m[2] };
-  m = /^\*\*(Work finished(?:, but not fully proven| with failures))\*\* · ([^\n]+)\n*([\s\S]*)$/.exec(t);
+  m = /^\*\*(Work finished|Pekerjaan selesai)\*\* · ([^\n]+)\n*([\s\S]*)$/.exec(t);
+  if (m) return { tone: 'ok', title: m[1], badge: m[2], body: m[3] };
+  m =
+    /^\*\*(Work finished(?:, but not fully proven| with failures)|Pekerjaan selesai, (?:tapi belum semua terbukti|ada yang gagal))\*\* · ([^\n]+)\n*([\s\S]*)$/.exec(
+      t
+    );
   if (m) return { tone: 'warn', title: m[1], badge: m[2], body: m[3] };
   return null;
 }
