@@ -3,6 +3,7 @@
  * rendered natively inside ConclaveHub Channel and Thread message streams.
  */
 import { html, useEffect, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
+
 function formatAnswer(ans) {
   const parts = [...(ans?.selected || [])];
   if (ans?.other?.trim()) parts.push(ans.other.trim());
@@ -20,6 +21,21 @@ function formatEditedAgo(editedAt, editedBy, fallback = '') {
         : `edited ${Math.floor(diffMin / 60)}h ago`;
   return editedBy ? `${when} by ${editedBy}` : when;
 }
+
+/** What the tests of one number (or of the finished work) expect, for people who do not program. */
+function TestList({ tests, label = 'Tests' }) {
+  if (!tests?.expects?.length) return null;
+  return html`<details class="lw-tests">
+    <summary>${label} (${tests.expects.length})</summary>
+    <ul>
+      ${tests.expects.map((x) => html`<li key=${x}>${x}</li>`)}
+    </ul>
+    <p class="lw-sub">${tests.files.join(', ')}</p>
+  </details>`;
+}
+
+const waitsText = (s) =>
+  !s.waitsFor ? '' : s.waitsFor.length ? `Waits for ${s.waitsFor.join(', ')}` : 'Runs on its own';
 
 const AGENTS = (n) => `${n} agent${n === 1 ? '' : 's'}`;
 
@@ -51,7 +67,20 @@ export function workflowStatus(workflow) {
       };
     }
     case 'plan':
-      return { chip: 'Needs you', tone: 'needs', text: 'Check the plan, then approve it.' };
+      switch (workflow.testing?.status) {
+        case 'writing':
+          return {
+            chip: 'Working',
+            tone: 'run',
+            text: `${workflow.testing.by ?? 'The reviewer'} is writing the tests.`,
+          };
+        case 'failed':
+          return { chip: 'Needs you', tone: 'needs', text: 'The tests could not be written.' };
+        case 'ready':
+          return { chip: 'Needs you', tone: 'needs', text: 'Check the checklist and its tests, then approve both.' };
+        default:
+          return { chip: 'Needs you', tone: 'needs', text: 'Check the checklist, then approve it.' };
+      }
     case 'completed':
       if (workflow.unproven?.length)
         return { chip: 'Done', tone: 'needs', text: 'All steps finished, but not everything is proven:' };
@@ -74,6 +103,7 @@ export function LeadWorkflowCard({ workflow, onAction, onOpenDiscussion, onWatch
   const totalQ = questions.length;
   const [stepIdx, setStepIdx] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [fix, setFix] = useState(null); // null = not correcting a test
   const [localAnswers, setLocalAnswers] = useState(() => workflow.answers || {});
   const safeIdx = Math.min(Math.max(0, stepIdx), Math.max(0, totalQ - 1));
   const curQ = questions[safeIdx];
@@ -119,6 +149,8 @@ export function LeadWorkflowCard({ workflow, onAction, onOpenDiscussion, onWatch
   const otherActive = Boolean(curAns.other?.trim());
   const running = stage === 'goal' || stage === 'verifying' || stage === 'completed';
   const drafting = stage === 'researching' || stage === 'thinking';
+  const testing = workflow.testing;
+  const testsOf = (no) => testing?.tests?.find((t) => t.step === no);
   const editedText = formatEditedAgo(workflow.editedAt, workflow.editedBy);
 
   const runAction = async (action, payload = {}) => {
@@ -249,24 +281,87 @@ export function LeadWorkflowCard({ workflow, onAction, onOpenDiscussion, onWatch
             (s, idx) =>
               html`<li class="lw-plan-step" key=${idx}>
                 <div>
-                  <strong>${s.title}</strong>
+                  ${s.point && html`<div class="lw-point">${s.point}</div>`}
+                  <strong>${s.no ? `${s.no} ` : ''}${s.title}</strong>
                   ${s.detail && html`<div class="lw-sub">${s.detail}</div>`}
-                  ${s.tests && html`<div class="lw-sub">Tests: ${s.tests}</div>`}
+                  ${s.tests && html`<div class="lw-sub">Must hold: ${s.tests}</div>`}
+                  ${(s.waitsFor || s.checks?.length > 0) &&
+                  html`<div class="lw-sub">
+                    ${[waitsText(s), s.checks?.length && `Checked with ${s.checks.join(', ')}`]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </div>`}
+                  <${TestList} tests=${testsOf(s.no ?? String(idx + 1))} />
                 </div>
                 ${s.worker && html`<span class="lw-worker-tag">${s.worker}</span>`}
               </li>`
           )}
         </ol>
+        <${TestList} tests=${testsOf('final')} label="At the end of the project" />
+        ${testing?.status === 'failed' && html`<p class="lw-sub lw-plan-sub">${testing.why}</p>`}
         ${workflow.plan.verify &&
         html`<p class="lw-sub lw-plan-sub">Every result is checked with <code>${workflow.plan.verify}</code></p>`}
+        ${fix !== null &&
+        html`<form
+          class="lw-fix"
+          onSubmit=${async (e) => {
+            e.preventDefault();
+            if (!fix.trim()) return;
+            await runAction('write_tests', { note: fix.trim() });
+            setFix(null);
+          }}
+        >
+          <label for=${`${wfKey}-fix`}>Which test is wrong, and what should it expect?</label>
+          <textarea
+            id=${`${wfKey}-fix`}
+            rows="3"
+            value=${fix}
+            placeholder="1.2: a refund of the full amount must be allowed too"
+            onInput=${(e) => setFix(e.currentTarget.value)}
+          ></textarea>
+          <div class="lw-foot-actions">
+            <button type="button" class="btn small ghost lw-btn" onClick=${() => setFix(null)}>Cancel</button>
+            <button class="btn small primary lw-btn" disabled=${busy || !fix.trim()}>
+              ${busy ? 'Sending…' : 'Have it corrected'}
+            </button>
+          </div>
+        </form>`}
+        <label class="lw-auto-approve">
+          <input
+            type="checkbox"
+            checked=${Boolean(workflow.autoApprove)}
+            disabled=${busy}
+            onChange=${(e) => runAction('toggle_auto_approve', { autoApprove: e.currentTarget.checked })}
+          />
+          <span>Start without asking me</span>
+        </label>
         <div class="lw-foot lw-foot-inline">
           ${totalQ > 0 &&
           html`<button type="button" class="btn small lw-btn" disabled=${busy} onClick=${() => runAction('revise')}>
             Change answers
           </button>`}
-          <button type="button" class="btn small primary lw-btn" disabled=${busy} onClick=${() => runAction('approve')}>
-            ${busy ? 'Approving…' : 'Approve plan'}
-          </button>
+          ${testing?.status === 'ready' &&
+          fix === null &&
+          html`<button type="button" class="btn small lw-btn" disabled=${busy} onClick=${() => setFix('')}>
+            Correct a test
+          </button>`}
+          ${testing?.status === 'failed'
+            ? html`<button
+                type="button"
+                class="btn small primary lw-btn"
+                disabled=${busy}
+                onClick=${() => runAction('write_tests')}
+              >
+                Write the tests again
+              </button>`
+            : html`<button
+                type="button"
+                class="btn small primary lw-btn"
+                disabled=${busy || testing?.status === 'writing'}
+                onClick=${() => runAction('approve')}
+              >
+                ${busy ? 'Approving…' : testing ? 'Approve checklist and tests' : 'Approve checklist'}
+              </button>`}
         </div>
       </div>`}
       ${drafting &&

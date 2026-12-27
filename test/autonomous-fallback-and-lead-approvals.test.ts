@@ -9,10 +9,13 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import Fastify from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { classifyLimit } from '../src/agents/limit-rules.js';
 import { detectScreenLimit } from '../src/web/delegation-deps.js';
 import { answerDecision, createDecision, escalateDecision, listDecisions } from '../src/agents/decision-gate.js';
+import { registerAgentOrgRoutes } from '../src/web/routes/agent-org-routes.js';
+import type { DelegationDeps } from '../src/agents/delegation.js';
 import { agentLaunchPayload } from '../src/web/routes/agent-routes.js';
 import { createChatService } from '../src/web/chat-service.js';
 import { createAgent } from '../src/agents/agent-store.js';
@@ -36,9 +39,12 @@ describe('Autonomous fallback & Lead-first approvals', () => {
   });
 
   it('classifies Codex curly-apostrophe usage limit messages reliably', () => {
-    const verdict = classifyLimit('■ You’ve hit your usage limit. Upgrade to Pro or try again at 5:02 PM.');
+    const verdict = classifyLimit(
+      '■ You’ve hit your usage limit. Upgrade to Pro or try again at 5:02 PM.',
+      new Date(2026, 11, 27, 16, 2).getTime()
+    );
     expect(verdict).not.toBeNull();
-    expect(verdict?.backoff).toBe(true);
+    expect(verdict?.cooldownMs).toBe(60 * 60_000);
     expect(verdict?.reason.toLowerCase()).toContain('usage limit');
   });
 
@@ -58,6 +64,37 @@ describe('Autonomous fallback & Lead-first approvals', () => {
     expect(strict).toEqual({ codexConfig: { model: 'gpt-6.2-sol' } });
     const agyStrict = agentLaunchPayload('antigravity', 'gemini-4-neon-high');
     expect(agyStrict).toEqual({ antigravityConfig: { model: 'gemini-4-neon-high' } });
+  });
+
+  it("brings the user's answer to an agent that had stopped waiting for it", async () => {
+    const app = Fastify();
+    const woken: unknown[][] = [];
+    registerAgentOrgRoutes(app, {} as DelegationDeps, undefined, undefined, async (...args) => void woken.push(args));
+    const ask = () =>
+      createDecision({
+        sessionId: 's-lead',
+        agentId: 'lead',
+        agentName: 'Lead',
+        workspaceId: 'shop',
+        channel: 'general',
+        thread: 'm-1',
+        question: 'May the test change?',
+        approver: 'human',
+      });
+    const answer = async (id: string) => {
+      const res = await app.inject({ method: 'POST', url: `/api/decisions/${id}/answer`, payload: { answer: 'Yes' } });
+      expect(res.statusCode).toBe(200);
+      await new Promise((r) => setTimeout(r, 50));
+    };
+    const waiting = await ask();
+    await app.inject({ method: 'GET', url: `/api/agents/self/ask-user/${waiting.id}` });
+    await answer(waiting.id);
+    expect(woken).toEqual([]); // its own call returns the answer
+
+    await answer((await ask()).id);
+    const at = { workspace: 'shop', channel: 'general', thread: 'm-1' };
+    expect(woken).toEqual([['shop', 'lead', expect.stringMatching(/May the test change\?": Yes/), at]]);
+    await app.close();
   });
 
   it('routes technical worker decisions to Workspace Lead first and supports escalation to human', async () => {
@@ -138,7 +175,7 @@ describe('Autonomous fallback & Lead-first approvals', () => {
       { kind: 'human', id: 'admin', name: 'Admin' }
     );
     // Allow queued deliveries to start both sessions
-    await new Promise((r) => setTimeout(r, 30));
+    await new Promise((r) => setTimeout(r, 150));
 
     expect(chat.sessionOf(ws.id, 'mira')).toBe('sess-mira-1');
     expect(chat.sessionOf(ws.id, 'lena')).toBe('sess-lena-2');
@@ -242,7 +279,7 @@ describe('Autonomous fallback & Lead-first approvals', () => {
       { channel: 'general', text: '@Mira @Lena start' },
       { kind: 'human', id: 'admin', name: 'Admin' }
     );
-    await new Promise((r) => setTimeout(r, 30));
+    await new Promise((r) => setTimeout(r, 150));
 
     expect(chat.sessionOf(ws.id, 'mira')).toBe('sess-mira-1');
     expect(chat.sessionOf(ws.id, 'lena')).toBe('sess-lena-2');
@@ -269,7 +306,7 @@ describe('Autonomous fallback & Lead-first approvals', () => {
       { channel: 'general', text: '@Lena next step' },
       { kind: 'human', id: 'admin', name: 'Admin' }
     );
-    await new Promise((r) => setTimeout(r, 30));
+    await new Promise((r) => setTimeout(r, 150));
     expect(chat.sessionOf(ws.id, 'lena')).toBe('sess-lena-4');
 
     low = true;
@@ -279,7 +316,7 @@ describe('Autonomous fallback & Lead-first approvals', () => {
       { channel: 'general', text: '@Lena after low' },
       { kind: 'human', id: 'admin', name: 'Admin' }
     );
-    await new Promise((r) => setTimeout(r, 30));
+    await new Promise((r) => setTimeout(r, 150));
     expect(stopped).toContain('sess-lena-4');
     expect(chat.sessionOf(ws.id, 'lena')).toBe('sess-lena-5');
 
@@ -395,7 +432,7 @@ describe('Autonomous fallback & Lead-first approvals', () => {
     // Lead is idle (e.g. after server restart) -> automatically nudged for pending review task.
     working = false;
     expect(await chat.resumeStalledWorkflows()).toBe(1);
-    await new Promise((r) => setTimeout(r, 40));
+    await new Promise((r) => setTimeout(r, 150));
     expect(wakes.some((w) => w.agentId === 'kirana' && w.prompt.includes(reviewTask.id))).toBe(true);
 
     // Work nobody touched for a day stays asleep.

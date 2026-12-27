@@ -93,10 +93,21 @@ class WorkPagesTest {
 
     @Test
     fun liveRoomTilesFillTheRoom() {
-        assertEquals(1, tileColumns(1, 1200f, 600f, 10f, 220f))
-        assertEquals(3, tileColumns(8, 1200f, 640f, 10f, 220f))
-        assertEquals(2, tileColumns(8, 380f, 500f, 10f, 150f))
-        assertEquals(1, tileColumns(3, 100f, 500f, 10f, 150f))
+        // The numbers of the web's galleryLayout, gridPageSize and focusSideFit (test/live-room-logic.test.ts).
+        assertEquals(1, galleryLayout(1, 1200f, 600f, 10f).cols)
+        assertEquals(4, galleryLayout(10, 1100f, 520f, 10f).cols)
+        assertEquals(10, gridPageSize(10, 1100f, 520f, 10f, false))
+        assertEquals(4, gridPageSize(10, 1100f, 340f, 10f, false))
+        assertEquals(4, gridPageSize(6, 380f, 560f, 10f, true))
+        assertEquals(1, gridPageSize(1, 100f, 50f, 10f, true))
+        assertEquals(FocusFit(1, 3, 769f), focusSideFit(9, 1100f, 560f, 8f, 2).let { it.copy(camera = kotlin.math.floor(it.camera)) })
+        assertEquals(RoomMood.Offline, roomMood(false, false, false, null, true, true))
+        assertEquals(RoomMood.Needs, roomMood(true, true, true, null, false, false))
+        assertEquals("Opus 5.5", modelLabel("claude-opus-5-5"))
+        assertEquals("gpt-5", modelLabel("gpt-5"))
+        assertEquals(listOf("34s", "1:34", "1:02:05"), listOf(34_000L, 94_000L, 3_725_000L).map(::stepClock))
+        assertEquals(listOf("Terminal", "Browsing", "Speaking", "My tool"), listOf("Bash", "mcp__x__web_search", "mcp__x__say", "my_tool").map { toolLabel(it) })
+        assertEquals(listOf("Halo tim.", "Tes lulus!", "code block"), speechLines("a", "Halo **tim**. Tes lulus!\n```\nx. y.\n```").map { it.text })
     }
 
     @Test

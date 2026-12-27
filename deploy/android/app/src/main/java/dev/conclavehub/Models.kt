@@ -39,6 +39,7 @@ data class Message(
     val replyAuthors: List<String>,
     val repliesLastTs: Long,
     val replyPeople: List<ChatAuthor> = emptyList(),
+    val discussionSummary: Boolean = false,
 )
 
 internal fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else (0 until length()).map { getString(it) }
@@ -105,6 +106,7 @@ object Parse {
         replyPeople = o.optJSONObject("replies")?.optJSONArray("authors").objects {
             ChatAuthor(it.optString("id"), it.optString("name"), it.optString("kind"))
         },
+        discussionSummary = o.optBoolean("discussionSummary"),
     )
 
     /** `{ messages: [...] }` of the messages route. */

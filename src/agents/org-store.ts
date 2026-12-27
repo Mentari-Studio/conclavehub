@@ -36,6 +36,7 @@ export const OrgSchema = z
       .object({
         maxDepth: z.number().int().min(1).max(5).default(2),
         maxConcurrentWorkers: z.number().int().min(1).max(20).default(4),
+        /** Unused since time stops no task; kept so that stored files still load. */
         defaultDeadlineMinutes: z.number().int().min(1).max(1440).default(60),
       })
       .strict()

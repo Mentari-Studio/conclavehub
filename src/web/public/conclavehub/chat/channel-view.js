@@ -103,7 +103,7 @@ export function channelView({
                   ? 'Work agents hand to each other shows up here, one thread per task.'
                   : ch?.readOnly
                     ? 'Only you post here. Agents can read it but never answer or write.'
-                    : `Write here to talk to the team. ${ws.lead ? 'Messages without a mention go to the lead; ' : ''}@mention an agent to ask them directly.`}
+                    : `Write here to talk to the team. ${ws.lead ? '@Lead gives work to the team; ' : ''}@mention an agent to ask them directly. A message that names nobody wakes no agent.`}
           </p>
           ${!dm &&
           !ch?.archived &&
@@ -129,7 +129,12 @@ export function channelView({
               'Run a quick status check with the team',
             ].map(
               (prompt) =>
-                html`<button key=${prompt} type="button" class="starter-chip" onClick=${() => send({ text: prompt })}>
+                html`<button
+                  key=${prompt}
+                  type="button"
+                  class="starter-chip"
+                  onClick=${() => send({ text: ws.lead ? `@Lead ${prompt}` : prompt })}
+                >
                   ${prompt}
                 </button>`
             )}
@@ -164,11 +169,12 @@ export function channelView({
             ? `Announce in #${chName(channel)} (agents read, never reply)`
             : !amAdmin && (guest || !ws.membersWakeAgents)
               ? `Message #${chName(channel)} (agents answer only admins here)`
-              : `Message #${chName(channel)}`}
+              : `Message #${chName(channel)}${ws.lead ? ', @Lead to give work' : ''}`}
         wsId=${id}
         agents=${peer ? NO_AGENTS : agents}
         key=${'c-' + channel}
         draftKey=${draftPrefix(id) + channel}
+        lead=${!dm && !peer && !!ws.lead}
         crew=${!dm && !peer && !ch?.readOnly && !!ws.lead && ws.agents.length > 1}
         onEditLast=${() => {
           const last = [...msgs.messages]

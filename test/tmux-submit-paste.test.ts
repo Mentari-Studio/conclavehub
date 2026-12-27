@@ -83,6 +83,14 @@ describe('buildPasteTextCommands', () => {
     expect(argvOf(set).at(-1)).toBe(expected);
   });
 
+  it('hands over a text longer than one tmux command may be, in pieces that add up to it', () => {
+    const text = 'a;ä👍\n'.repeat(6000);
+    const cmds = buildPasteTextCommands(FAKE_TMUX, 't', text).set.split(/ && (?=\S*.*?set-buffer -a )/);
+    const pieces = cmds.map((c) => argvOf(c).at(-1)!);
+    expect(pieces.every((p) => Buffer.byteLength(p) < 15_000)).toBe(true);
+    expect(pieces.map((p) => p.replace(/\\;$/, ';')).join('')).toBe(text);
+  });
+
   it('leaves a ";" inside the text alone', () => {
     const { set } = buildPasteTextCommands(FAKE_TMUX, 't', 'a; b');
     expect(argvOf(set).at(-1)).toBe('a; b');

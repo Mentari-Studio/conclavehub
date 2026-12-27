@@ -57,7 +57,8 @@ describe('chat rendering helpers', () => {
     const m = (kind: string, id: string, text = '') => ({ author: { kind, id }, text });
     const opts = { me: 'dev', agents, lead: 'mira', working: () => true };
     expect(pendingRepliers([m('human', 'dev', 'hi @bo')], opts)).toEqual(['bo']);
-    expect(pendingRepliers([m('human', 'dev', 'hi all')], opts)).toEqual(['mira']);
+    expect(pendingRepliers([m('human', 'dev', 'hi all')], opts)).toEqual([]);
+    expect(pendingRepliers([m('human', 'dev', 'hi @Lead')], opts)).toEqual(['mira']);
     expect(pendingRepliers([m('human', 'dev', 'hi'), m('agent', 'mira', 'yo')], opts)).toEqual([]);
     expect(pendingRepliers([m('human', 'dev', 'hi')], { ...opts, working: () => false })).toEqual([]);
     expect(pendingRepliers([m('agent', 'mira', 'yo')], opts)).toEqual([]);

@@ -3,10 +3,10 @@
  * the page (SSE `chat:message`), and for a HUMAN message hands it to the agents it is for:
  *
  * - a DM goes to that agent;
- * - `@mentions` go to the agents named;
+ * - `@mentions` go to the agents named; `@lead` (and its other names) to the workspace lead;
  * - a reply in a thread goes to the agents that already spoke in it (so a conversation continues
  *   without repeating the mention); in `#agent-chat` it also reaches the task's worker;
- * - anything else in a channel goes to the workspace lead, when there is one.
+ * - anything else wakes nobody: it may be people talking to each other.
  *
  * Agent posts are never delivered to anyone, with two bounded exceptions in a task's #agent-chat thread: the
  * worker's first post of each attempt (its plan) reaches the sender, and the sender's or lead's posts reach the
@@ -53,7 +53,8 @@ import {
 } from '../agents/chat-store.js';
 import { benchKey, FAILURE_LABEL, type LimitVerdict, worthRestart } from '../agents/limit-rules.js';
 import { type DelegateInput } from '../agents/delegation.js';
-import { dirtyMain, type FinalGateResult, runFinalIntegrationGate } from '../agents/final-gate.js';
+import { answerDecision, type DecisionItem, listDecisions, stillAsking } from '../agents/decision-gate.js';
+import { dirtyMain, type FinalGateResult, projectSince, runFinalIntegrationGate } from '../agents/final-gate.js';
 import {
   addParticipants,
   type Discussion,
@@ -77,10 +78,13 @@ import { THREAD_TOKEN_LIMIT } from '../agents/thread-tokens.js';
 import { sanitizeTextForFreeTier } from '../agents/free-providers.js';
 import { endedThreadTasks, recapText, unproven } from '../agents/thread-recap.js';
 import { ORG_ROOT } from '../agents/org-store.js';
-import { detectTestCommand, isNewProject, resolveVerifyRecipe } from '../agents/verify-gate.js';
-import { choiceBrief, needsChoice } from '../agents/project-checks.js';
-import { isQaRole } from '../agents/final-gate.js';
-import { testsBrief, testWriters } from '../agents/step-tests.js';
+import { detectTestCommand, isNewProject, resolveVerifyRecipe, startRepository } from '../agents/verify-gate.js';
+import { saveChoice, toolList } from '../agents/project-checks.js';
+import { inOrder, numberOf, planFaults, waitsOf } from '../agents/plan-check.js';
+import { needsUser, waitsForUser } from '../agents/delegation.js';
+import { type Activity, SILENT_MS, type Pulse } from '../agents/session-pulse.js';
+import { repositoryOfCase } from '../agents/final-gate.js';
+import { clearTests, planTestsBrief, testWriter } from '../agents/step-tests.js';
 import { resolveCasePath } from './routes/case-routes.js';
 import { isPeopleDm, onHumanMessage } from '../agents/chat-access.js';
 import { recallRelevantContext } from '../agents/session-index.js';
@@ -89,12 +93,14 @@ import { type ApprovalItem } from './approval-inbox.js';
 import {
   answerLines,
   type ChatTypingEvent,
+  correctedExpects,
   deliveryPrompt,
   evaluateLeadWatchdog,
   FAIL_WORDS,
   formatWorkerPromptForLead,
   ONE_LINE,
   resultReply,
+  saysTheSame,
   TASK_ID,
   type TypingActor,
 } from './chat/messages.js';
@@ -132,6 +138,8 @@ export interface ChatDeps {
   working(sessionId: string): boolean;
   broadcast(ws: Workspace, message: ChatMessage): void;
   broadcastTyping?(event: ChatTypingEvent): void;
+  /** The user answered an agent's question by a reply in its thread. */
+  questionAnswered?(item: DecisionItem): void;
   /** True while the person has the app open (Pro: mention emails go only to people who are away). */
   online?(username: string): boolean;
   /** True when this agent/session runs on a free cloud tier (scrub secrets and sensitive attachments). */
@@ -166,6 +174,12 @@ export interface ChatDeps {
   maxWaitMs?: number;
   /** How long a discussion speaker has to post once its turn is delivered (default 5 min). */
   discussionTurnMs?: number;
+  /** Whether a session moves; without it a speaker has a fixed time. */
+  pulse?(sessionId: string): Promise<Pulse | undefined>;
+  /** What the agent of an open task does right now. */
+  taskActivity?(task: Task): Promise<Activity>;
+  /** Stops a task of the server's own. */
+  cancelTask?(id: string): Promise<unknown>;
   /** Persist `(ws, agent) -> sessionId` in conclavehub.db across restarts (default true). */
   persistSessions?: boolean;
   /** Checks whether a forwarded worker approval item is still pending (for Lead timeout fallback). */
@@ -183,6 +197,12 @@ export const ACCEPTANCE_CHECK =
   '3. Try to get around it as someone who would gain from that: skip it, do it in another order, see something too early, call it directly.\n' +
   'Put one line per wish in `evidence`: "<wish>: holds | broken | not checked, because ...". A wish that is broken goes in ' +
   '`needs_fix` when it is not yours to fix, even when every test passes.';
+
+/** `start` found no model with quota: the message waits instead of failing. */
+export class NoModelNow extends Error {
+  /** What to send later, when more than the message itself is needed. */
+  prompt?: string;
+}
 
 export function createChatService(deps: ChatDeps) {
   const now = deps.now ?? Date.now;
@@ -221,6 +241,11 @@ export function createChatService(deps: ChatDeps) {
    */
   type Deferred = { taskId: string; prompt: string; msg: ChatMessage };
   const deferred = new Map<string, Deferred[]>();
+  /** What no model could take when it was sent, oldest first. Stored ('chat-waiting' doc), so a restart keeps it. */
+  type Waiting = { ws: string; agentId: string; prompt: string; origin: TaskOrigin };
+  let waiting: Waiting[] | undefined;
+  /** `workspace:agent:thread` -> the agent answered there from its task session and now hears the message again. */
+  const heardAgain = new Map<string, ChatMessage[]>();
 
   function store(write: () => void): void {
     if (!persist) return;
@@ -235,7 +260,7 @@ export function createChatService(deps: ChatDeps) {
     if (read) store(() => recordGoalWeeklyQuota(ws.id, message.channel, message.id, stage, read(), now()));
   }
   function readStored<T>(
-    kind: 'chat-deferred' | 'task-plan-relay' | 'workflow-dirty-baseline',
+    kind: 'chat-deferred' | 'chat-waiting' | 'task-plan-relay' | 'workflow-dirty-baseline',
     id: string
   ): T | undefined {
     if (!persist) return undefined;
@@ -259,6 +284,13 @@ export function createChatService(deps: ChatDeps) {
     else deferred.delete(key);
     store(() => (items.length ? putDoc('chat-deferred', key, { items }, now()) : deleteDoc('chat-deferred', key)));
   }
+  function waitingNow(): Waiting[] {
+    return (waiting ??= readStored<{ items: Waiting[] }>('chat-waiting', 'all')?.items ?? []);
+  }
+  function setWaiting(items: Waiting[]): void {
+    waiting = items;
+    store(() => (items.length ? putDoc('chat-waiting', 'all', { items }, now()) : deleteDoc('chat-waiting', 'all')));
+  }
   function relayedAttempt(taskId: string): number | undefined {
     return relayed.get(taskId) ?? readStored<{ attempt: number }>('task-plan-relay', taskId)?.attempt;
   }
@@ -271,16 +303,18 @@ export function createChatService(deps: ChatDeps) {
     relayed.set(taskId, attempt);
     store(() => putDoc('task-plan-relay', taskId, { attempt }, now()));
   }
+  /** `head`: the project's commit when the agent last got a message. */
+  type ChatSession = { id: string; startedAt: number; sawWork: boolean; head?: string };
   type DiscussDelivery = { id: string; active(): boolean };
 
-  function getSession(key: string): { id: string; startedAt: number; sawWork: boolean } | undefined {
+  function getSession(key: string): ChatSession | undefined {
     const cached = sessions.get(key);
     if (cached) return cached;
     if (!persist) return undefined;
     try {
-      const saved = getDoc<{ id: string; startedAt: number }>('chat-session', key);
+      const saved = getDoc<ChatSession>('chat-session', key);
       if (saved?.id && deps.alive(saved.id)) {
-        const entry = { id: saved.id, startedAt: saved.startedAt || now(), sawWork: true };
+        const entry = { id: saved.id, startedAt: saved.startedAt || now(), sawWork: true, head: saved.head };
         sessions.set(key, entry);
         return entry;
       }
@@ -290,11 +324,11 @@ export function createChatService(deps: ChatDeps) {
     return undefined;
   }
 
-  function setSession(key: string, entry: { id: string; startedAt: number; sawWork: boolean }): void {
+  function setSession(key: string, entry: ChatSession): void {
     sessions.set(key, entry);
     if (!persist) return;
     try {
-      putDoc('chat-session', key, { id: entry.id, startedAt: entry.startedAt }, entry.startedAt);
+      putDoc('chat-session', key, { id: entry.id, startedAt: entry.startedAt, head: entry.head }, entry.startedAt);
     } catch {
       /* DB unavailable in isolated unit tests */
     }
@@ -323,6 +357,8 @@ export function createChatService(deps: ChatDeps) {
   const watchdogNudges = new Map<string, number>();
   const undeliveredNudges = new Set<string>();
   const maxWatchdogNudges = deps.maxWatchdogNudges ?? 2;
+  /** Watchdog key -> when another model took over from a silent Lead. */
+  const takenOver = new Map<string, number>();
 
   async function checkLeadWatchdog(
     ws: Workspace,
@@ -335,18 +371,32 @@ export function createChatService(deps: ChatDeps) {
     const threadTasks = allTasks.filter(
       (t) => t.origin?.workspace === ws.id && t.origin?.channel === channel && t.origin?.thread === thread
     );
+    // What waits for the user is no silence of the Lead.
+    const waiting = threadTasks.filter((t) => waitsForUser(t, msgs));
     const decision = evaluateLeadWatchdog({
       workflowMsgId: wfMsg?.id ?? thread,
       workflow: wfMsg?.leadWorkflow,
-      threadTasks,
+      threadTasks: threadTasks.filter((t) => !waiting.includes(t)),
       threadMsgs: msgs,
       leadId: ws.lead,
       wsAgentsCount: ws.agents.length,
     });
     // A reminder still waiting behind the Lead's other work is not one it ignored.
     if (!decision || undeliveredNudges.has(decision.key)) return { action: 'none' };
+    if (waiting.length && decision.kind !== 'review_stall') return { action: 'none' };
 
     const leadId = wfMsg?.author.kind === 'agent' ? wfMsg.author.id : ws.lead;
+    if (waitsForModel(ws.id, leadId, thread)) return { action: 'none' };
+    // It asked the user: that can take hours, and is no silence.
+    const asked = await listDecisions({ status: 'pending', workspaceId: ws.id }).catch(() => []);
+    if (asked.some((d) => d.agentId === leadId && d.thread === thread)) return { action: 'none' };
+    // Some models ask in a plain post instead.
+    const last = [...msgs].reverse().find((m) => !m.deleted);
+    if (decision.kind !== 'intake_stall' && last?.author.id === leadId && /\?[\s*_`)"']*$/.test(last?.text ?? ''))
+      return { action: 'none' };
+    // The model that took over has just started: it looks idle until it reads its first message.
+    const since = now() - (takenOver.get(decision.key) ?? -Infinity);
+    if (since < SILENT_MS && !getSession(`${ws.id}:${leadId}`)?.sawWork) return { action: 'none' };
     const stage = wfMsg?.leadWorkflow?.stage ?? 'intake';
     const count = watchdogNudges.get(decision.key) ?? 0;
     // The reply may have been the answer: remind once, and never call the user over it.
@@ -376,6 +426,8 @@ export function createChatService(deps: ChatDeps) {
         const origin = { workspace: ws.id, channel, thread };
         if (await dropSilent(ws, leadId, decision.key, origin).catch(() => false)) {
           undeliveredNudges.add(decision.key);
+          takenOver.set(decision.key, now());
+          watchdogNudges.delete(decision.key); // it gets its own reminders
           const prompt =
             `[ConclaveHub] You take this over from an earlier session that stopped (${why.kind === 'usage' ? 'quota cap' : FAILURE_LABEL[why.kind ?? 'unknown']}). ` +
             `Read the thread and the open tasks first; do not repeat finished work.\n\n${decision.prompt}`;
@@ -439,7 +491,7 @@ export function createChatService(deps: ChatDeps) {
       channel: origin.channel,
       ...(origin.thread ? { thread: origin.thread } : {}),
       author: { kind: 'system', id: 'conclavehub', name: 'ConclaveHub' },
-      text: `${await agentName(agentId)} did not answer on ${[source, meta?.model].filter(Boolean).join(' · ') || 'its model'}: ${FAILURE_LABEL[why.kind ?? 'unknown']}, ${why.reason}. ${again ? 'Starting it once more.' : `${why.kind === 'login' ? 'Its key or login needs fixing. ' : ''}Trying the next model on the priority list.`}`,
+      text: `${await agentName(agentId)} did not answer on ${[source, meta?.model].filter(Boolean).join(' · ') || 'its model'}: ${FAILURE_LABEL[why.kind ?? 'unknown']}, ${why.reason}. ${again ? 'Starting it once more.' : `${why.kind === 'login' ? 'Its key or login needs fixing. ' : why.kind === 'billing' ? 'Its credit needs a top-up. ' : ''}Trying the next model on the priority list.`}`,
     });
     deps.broadcast(ws, notice);
     return true;
@@ -475,6 +527,11 @@ export function createChatService(deps: ChatDeps) {
     return runTurn(ws, d.phase === 'summary' ? endDiscussion(d, 'no_summary') : nextTurn(d, now()));
   }
 
+  /** Seen at work, also when nobody was waiting for it: a turn that ended early must not hold the next message back. */
+  function notifyWorking(sessionId: string): void {
+    for (const entry of sessions.values()) if (entry.id === sessionId) entry.sawWork = true;
+  }
+
   function notifyIdle(sessionId: string): void {
     const set = idleWaiters.get(sessionId);
     if (set) {
@@ -495,7 +552,8 @@ export function createChatService(deps: ChatDeps) {
           const dKey = `disc:${origin.discussionTurn}`;
           const dCount = watchdogNudges.get(dKey) ?? 0;
           if (undeliveredNudges.has(dKey)) break;
-          if (dCount >= maxWatchdogNudges) {
+          // Reminded once; the second time the next model speaks.
+          if (dCount >= 1) {
             undeliveredNudges.add(dKey);
             void getWorkspace(wsId)
               .then((ws) => (ws ? replaceSpeaker(ws, d) : undefined))
@@ -509,7 +567,7 @@ export function createChatService(deps: ChatDeps) {
               workspaceId: wsId,
               agentId,
               stage: 'thinking',
-              detail: `Discussion turn ${origin.discussionTurn} missed (nudge ${dCount + 1}/${maxWatchdogNudges})`,
+              detail: `Discussion turn ${origin.discussionTurn} missed`,
             });
             void getWorkspace(wsId)
               .then(async (ws) => {
@@ -552,6 +610,11 @@ export function createChatService(deps: ChatDeps) {
       // A fresh session is idle before it picks up its first prompt; wait until it worked once (or 90 s).
       const settled = s.sawWork || now() - s.startedAt > 90_000;
       if (!busy && settled) return true;
+      // A short turn can pass unseen, some CLIs hardly show that they work: a screen that stands still is free too.
+      if (!busy && now() - s.startedAt > 20_000) {
+        const pulse = await deps.pulse?.(s.id).catch(() => undefined);
+        if (pulse?.state === 'quiet' && pulse.still >= 10_000) return true;
+      }
       if (now() > end) return false;
       await waitForIdleSignal(s.id, deps.sleep ? 1000 : 5000);
     }
@@ -626,6 +689,7 @@ export function createChatService(deps: ChatDeps) {
     if (origin && deps.threadBudgetReached?.(origin)) throw new Error(THREAD_TOKEN_LIMIT);
     const mark = origin && discussion ? { ...origin, discussionTurn: discussion.id } : origin;
     const s = getSession(key);
+    const project = ws.caseName ? await projectSince(ws.caseName, s?.head) : undefined;
     if (s && deps.alive(s.id)) {
       let reuse = true;
       if (!deps.working(s.id)) {
@@ -649,11 +713,19 @@ export function createChatService(deps: ChatDeps) {
         }
       }
       if (reuse) {
+        // Finished tasks land from other sessions: without this the agent answers from what it saw before.
+        if (project?.changed.length)
+          prompt =
+            '[ConclaveHub] Finished work changed these project files since your last message (A new, M changed, D gone); ' +
+            `read them again before you speak about them: ${project.changed.slice(0, 30).join(', ')}` +
+            `${project.changed.length > 30 ? ` and ${project.changed.length - 30} more` : ''}\n\n${prompt}`;
         const safePrompt = (await deps.isFreeTier?.(ws, agentId, s.id)) ? sanitizeTextForFreeTier(prompt) : prompt;
         if (discussion && !discussion.active()) throw new Error('Discussion turn is no longer deliverable');
         // Marked before the send: the agent can delegate as soon as it reads the prompt.
         markTurn(s.id, idle ? mark : undefined);
         deps.trackTurn?.(s.id, idle ? origin : undefined, now());
+        // Before the send: it may be seen at work while the text is still being typed.
+        s.sawWork = false;
         try {
           await deps.send(s.id, safePrompt);
         } catch (error) {
@@ -661,8 +733,8 @@ export function createChatService(deps: ChatDeps) {
           deps.trackTurn?.(s.id, undefined, now());
           throw error;
         }
-        s.sawWork = false;
         s.startedAt = now();
+        s.head = project?.head;
         setSession(key, s);
         lastDeliveries.set(key, { ws, agentId, prompt: safePrompt, origin, fallbacks: 0 });
         return;
@@ -673,10 +745,13 @@ export function createChatService(deps: ChatDeps) {
     const safePrompt = (await deps.isFreeTier?.(ws, agentId)) ? sanitizeTextForFreeTier(prompt) : prompt;
     if (discussion && !discussion.active()) throw new Error('Discussion turn is no longer deliverable');
     const started = now();
-    const id = await deps.start(ws, agent, safePrompt);
+    const id = await deps.start(ws, agent, safePrompt).catch((err) => {
+      if (err instanceof NoModelNow) err.prompt = prompt;
+      throw err;
+    });
     markTurn(id, mark);
     deps.trackTurn?.(id, origin, started);
-    setSession(key, { id, startedAt: now(), sawWork: false });
+    setSession(key, { id, startedAt: now(), sawWork: false, head: project?.head });
     lastDeliveries.set(key, { ws, agentId, prompt: safePrompt, origin, fallbacks: 0 });
   }
 
@@ -801,7 +876,9 @@ export function createChatService(deps: ChatDeps) {
             if (notice) deps.broadcast(last.ws, notice);
           }
         } catch (err) {
-          if (last.origin?.channel) {
+          if (err instanceof NoModelNow && last.origin) {
+            await keepForModel(last.ws, last.agentId, resumePrompt, last.origin, err.message);
+          } else if (last.origin?.channel) {
             const errMsg = err instanceof Error ? err.message : String(err);
             const notice = await appendMessage(last.ws, {
               channel: last.origin.channel,
@@ -825,12 +902,18 @@ export function createChatService(deps: ChatDeps) {
     agentId: string,
     prompt: string,
     origin?: TaskOrigin,
-    discussion?: DiscussDelivery
+    discussion?: DiscussDelivery,
+    /** It is on the waiting list already: the caller keeps it there. */
+    again = false
   ): Promise<void> {
     const key = `${ws.id}:${agentId}`;
     const run = (queues.get(key) ?? Promise.resolve())
       .catch(() => {})
-      .then(() => deliverOne(ws, agentId, prompt, origin, discussion));
+      .then(() => deliverOne(ws, agentId, prompt, origin, discussion))
+      .catch((err) => {
+        if (!(err instanceof NoModelNow) || !origin || discussion || again) throw err;
+        return keepForModel(ws, agentId, err.prompt ?? prompt, origin, err.message);
+      });
     queues.set(key, run);
     void run
       .catch(() => {})
@@ -838,6 +921,94 @@ export function createChatService(deps: ChatDeps) {
         if (queues.get(key) === run) queues.delete(key);
       });
     return run;
+  }
+
+  /** No model has quota: the message waits for one, and the thread says so once. */
+  async function keepForModel(
+    ws: Workspace,
+    agentId: string,
+    prompt: string,
+    origin: TaskOrigin,
+    why: string
+  ): Promise<void> {
+    const told = waitsForModel(ws.id, agentId, origin.thread);
+    setWaiting([...waitingNow().slice(-199), { ws: ws.id, agentId, prompt, origin }]);
+    setTypingState(ws, { id: agentId, name: agentId, kind: 'agent' }, origin, false);
+    if (told) return;
+    const note = await appendMessage(ws, {
+      channel: origin.channel,
+      thread: origin.thread,
+      author: { kind: 'system', id: 'conclavehub', name: 'ConclaveHub' },
+      text: `${await agentName(agentId)} waits for a model: ${ONE_LINE(why, 300)}. The message is kept and goes out by itself as soon as a model has quota.`,
+    }).catch(() => undefined);
+    if (note) deps.broadcast(ws, note);
+  }
+
+  const waitsForModel = (wsId: string, agentId: string | undefined, thread: string) =>
+    waitingNow().some((w) => w.ws === wsId && w.agentId === agentId && w.origin.thread === thread);
+
+  let sending = false;
+  /** Sends what waited for a model, in order per agent; what still finds none stays. */
+  async function sendWaiting(): Promise<void> {
+    if (sending || !waitingNow().length) return;
+    sending = true;
+    try {
+      const byAgent = new Map<string, Waiting[]>();
+      for (const w of waitingNow()) {
+        const key = `${w.ws}:${w.agentId}`;
+        byAgent.set(key, [...(byAgent.get(key) ?? []), w]);
+      }
+      await Promise.all(
+        [...byAgent.values()].map(async (items) => {
+          const { ws: wsId, agentId } = items[0];
+          const ws = await getWorkspace(wsId).catch(() => undefined);
+          for (const w of items) {
+            if (ws?.agents.includes(agentId)) {
+              try {
+                await queued(ws, agentId, w.prompt, w.origin, undefined, true);
+              } catch (err) {
+                if (err instanceof NoModelNow) return;
+                await sayUnreached(ws, agentId, w.origin, err);
+              }
+            }
+            setWaiting(waitingNow().filter((x) => x !== w));
+          }
+        })
+      );
+    } finally {
+      sending = false;
+    }
+  }
+
+  async function sayUnreached(
+    ws: Workspace,
+    agentId: string,
+    at: { channel: string; thread: string },
+    err: unknown
+  ): Promise<void> {
+    const note = await appendMessage(ws, {
+      channel: at.channel,
+      thread: at.thread,
+      author: { kind: 'system', id: 'conclavehub', name: 'ConclaveHub' },
+      text: `Could not reach ${await agentName(agentId)}: ${ONE_LINE(String((err as Error)?.message ?? err), 300)}`,
+    }).catch(() => undefined);
+    if (note) deps.broadcast(ws, note);
+  }
+
+  /** Returns the agents that got the reply as the answer they stand still for; the others get it as a message. */
+  async function answerOpenQuestions(ws: Workspace, msg: ChatMessage, agents: string[]): Promise<string[]> {
+    if (!msg.thread || !msg.text.trim()) return [];
+    const open = await listDecisions({ status: 'pending', workspaceId: ws.id, approver: 'human' }).catch(() => []);
+    const got: string[] = [];
+    for (const d of open) {
+      if (d.thread !== msg.thread || d.channel !== msg.channel || !d.agentId || !agents.includes(d.agentId)) continue;
+      const waits = stillAsking(d.id);
+      const item = await answerDecision(d.id, msg.text).catch(() => undefined); // answered in the dialog just now
+      if (!item) continue;
+      deps.questionAnswered?.(item);
+      if (waits) got.push(d.agentId);
+    }
+    return got;
   }
 
   /** A failure is posted to the channel so the user sees it. */
@@ -861,13 +1032,7 @@ export function createChatService(deps: ChatDeps) {
           { channel: msg.channel, thread: threadId },
           false
         );
-        const note = await appendMessage(ws, {
-          channel: msg.channel,
-          thread: threadId,
-          author: { kind: 'system', id: 'conclavehub', name: 'ConclaveHub' },
-          text: `Could not reach ${agentId}: ${ONE_LINE(String((err as Error)?.message ?? err), 300)}`,
-        }).catch(() => undefined);
-        if (note) deps.broadcast(ws, note);
+        await sayUnreached(ws, agentId, { channel: msg.channel, thread: threadId }, err);
       }
     );
   }
@@ -1036,7 +1201,15 @@ export function createChatService(deps: ChatDeps) {
         ? ['What the user asked for (what they read, write in this language):', request.text.slice(0, 6000)]
         : []),
       ...(request?.files ?? []).map((f) => `Attached: ${f.path}`),
-      ...(wf?.answers ? ['', 'What the user answered:', ...answerLines(wf)] : []),
+      ...(wf?.questions?.length && wf.stage !== 'clarify'
+        ? [
+            '',
+            wf.answers
+              ? 'What the user answered:'
+              : 'The user skipped the questions, so the recommended choices are their answer. Do not ask again:',
+            ...answerLines(wf),
+          ]
+        : []),
       ...(replies.length ? ['', 'What the user added later (newest last):'] : []),
       ...replies.slice(-5).map((m) => `- ${m.text.slice(0, 1200)}`),
     ].join('\n');
@@ -1069,7 +1242,8 @@ export function createChatService(deps: ChatDeps) {
             const nudge =
               `[ConclaveHub] Team planning for "${link.title}" in #${DISCUSSION_CHANNEL} (thread ${d.thread}) finished.\n\n` +
               `${await userBrief(ws, link.channel, threadRef)}\n\n` +
-              `Compile the solid step-by-step Plan now by calling lead_propose_plan (channel "${link.channel}", thread "${threadRef}", message_id "${updated.id}").`;
+              `Compile the checklist now by calling lead_propose_plan (channel "${link.channel}", thread "${threadRef}", message_id "${updated.id}").` +
+              (await toolsToPick(ws, updated.leadWorkflow));
             void enqueue(ws, link.leadId, nudge, updated);
           }
         }
@@ -1122,12 +1296,27 @@ export function createChatService(deps: ChatDeps) {
     }
     if (!still()) return;
     // The clock starts once the prompt is in: the agent may have waited in its queue first.
-    turnTimers.set(
-      key,
-      setTimeout(() => {
-        void replaceSpeaker(ws, d).catch((e) => console.warn('[chat] silent speaker:', e));
-      }, turnMs(d))
-    );
+    const began = now();
+    const watch = async (): Promise<void> => {
+      const sid = getSession(`${ws.id}:${speaker}`)?.id;
+      const pulse = sid ? await deps.pulse?.(sid) : undefined;
+      if (!still()) return;
+      // No view of that session (a member's machine): it has a fixed time.
+      if (!pulse) {
+        const left = turnMs(d) - (now() - began);
+        return !deps.pulse || left <= 0 ? replaceSpeaker(ws, d) : arm(left);
+      }
+      // A slow speaker is waited for; only one that stands still is reminded, and then replaced.
+      if (pulse.state === 'quiet' && pulse.still >= SILENT_MS) notifyIdle(sid!);
+      arm(30_000);
+    };
+    const arm = (ms: number): void => {
+      turnTimers.set(
+        key,
+        setTimeout(() => void watch().catch((e) => console.warn('[chat] silent speaker:', e)), ms)
+      );
+    };
+    arm(deps.pulse ? 30_000 : turnMs(d));
   }
 
   /** Types a message into a running task's worker session and counts it on the task's card until answered. */
@@ -1168,16 +1357,26 @@ export function createChatService(deps: ChatDeps) {
       list.filter((d) => d.taskId !== task.id)
     );
     const result = task.result ? `Its result: ${ONE_LINE(task.result.summary, 600)}` : `It ended ${task.state}.`;
-    for (const d of now_)
+    for (const d of now_) {
+      const root = d.msg.thread ?? d.msg.id;
+      const said = (await readThread(ws.id, d.msg.channel, root).catch(() => [] as ChatMessage[])).filter(
+        (m) => !m.deleted && m.author.id === task.to && m.ts > d.msg.ts
+      );
+      if (said.length) heardAgain.set(`${key}:${root}`, said);
       void enqueue(
         ws,
         task.to,
         `[ConclaveHub] This message waited while you worked on task "${task.title}". ${result}\n` +
-          'Your task session already acknowledged it and may have handled it: if the task covered it, reply ' +
-          'in a line; otherwise act on it now.\n\n' +
-          d.prompt,
+          `${d.prompt}\n\n` +
+          // Last, or the line above that asks for a reply wins and the user reads the same answer twice.
+          (said.length
+            ? `STOP: you already answered in that thread, from your task session:\n${said.map((m) => `- ${ONE_LINE(m.text, 400)}`).join('\n')}\n` +
+              'If nothing is left to do or add, end your turn now WITHOUT calling post_message. Post only something ' +
+              "new, in the language of the user's message."
+            : "You have not answered it yet: act on it now, in the language of the user's message."),
         d.msg
       );
+    }
   }
 
   /** After an agent posts: answered messages leave the card, and the plan or a correction is passed on. */
@@ -1198,8 +1397,8 @@ export function createChatService(deps: ChatDeps) {
         task.from === agent.id ||
         !ws.agents.includes(task.from) ||
         relayedAttempt(task.id) === task.attempts ||
-        // The user approved this step and its brief: only a question needs the Lead, not "I am on it".
-        (task.planStepId && !msg.text.includes('?'))
+        // The user approved this step, and the brief for tests is the server's: only a question needs the Lead, not "I am on it".
+        ((task.planStepId || task.testsFor) && !msg.text.includes('?'))
       )
         return;
       markRelayed(task.id, task.attempts);
@@ -1287,61 +1486,234 @@ export function createChatService(deps: ChatDeps) {
     if (TERMINAL.has(task.state) || task.state === 'review') await flushDeferred(ws, task);
     if (TERMINAL.has(task.state)) markRelayed(task.id, undefined);
     if (task.state === 'done' && task.planStepId && task.origin) await crossOffStep(ws, task.origin, task.planStepId);
+    if (task.testsFor === 'plan' && task.origin && TERMINAL.has(task.state)) return testsWritten(ws, task);
     if (task.origin && TERMINAL.has(task.state)) await postRecap(ws, task.origin);
     await askLead(ws, task, change);
   }
 
   /** A step the server handed out has no Lead session waiting for it: the Lead is told when it needs a decision. */
   async function askLead(ws: Workspace, task: Task, change: string): Promise<void> {
-    if (!task.planStepId || !task.origin || task.fromSessionId || !ws.agents.includes(task.from)) return;
+    if (!task.planStepId || !task.origin) return;
+    if (change === 'review' && needsUser(task)) {
+      const said = task.result?.status === 'done' ? '' : ONE_LINE(task.result?.summary ?? '', 400);
+      const question =
+        `"${task.title}" was sent back ${task.revisions} time${task.revisions === 1 ? '' : 's'} with what to change and still fails: ${task.reason ?? ''}\n` +
+        (said ? `${await agentName(task.to)}: ${said}\n` : '') +
+        'What should happen? Answer here: explain it differently, take it out, or accept it as it is on the Task board.';
+      // After a restart it is still there.
+      const { workspace, channel, thread } = task.origin;
+      const msgs = await readThread(workspace, channel, thread).catch(() => []);
+      if (!msgs.some((m) => m.author.kind === 'system' && m.text === ONE_LINE(question, MAX_MESSAGE_CHARS)))
+        await tellThread(ws, task.origin, question);
+      return;
+    }
+    if (task.fromSessionId || !ws.agents.includes(task.from)) return;
     const failed = change === 'failed' && !task.checkedBy && !task.reason?.startsWith('upstream ');
     if (change !== 'review' && !failed) return;
     const what =
       `[ConclaveHub] ${await agentName(task.to)}'s result for ${task.planStepId} "${task.title}" (task ${task.id}) ` +
-      (failed ? `failed: ${task.reason ?? 'no reason given'}.` : `needs your check: ${task.reason ?? ''}.`) +
+      (failed ? `failed: ${task.reason ?? 'no reason given'}.` : `needs a task revision: ${task.reason ?? ''}.`) +
       (task.result ? `\nThey write: ${ONE_LINE(task.result.summary, 1500)}` : '');
     const next = failed
       ? `Hand it out again with delegate_task (plan_step_id "${task.planStepId}"), saying what must differ. The steps after it wait and go on by themselves once it is done.`
-      : 'Look at it with task_result, then call accept_task, or reject_task with what must change. If the fault is in ' +
-        'another finished step, first give the fix to whoever did that step with delegate_task (its plan_step_id); when ' +
-        'that is done, reject_task this one so it runs again with the fix merged in.';
+      : 'Look at it with task_result and worktree_diff, then call reject_task. Write only where it is wrong and how to solve ' +
+        'it, in one to three short sentences. Change no file yourself: a worker does it. If the fault is in another finished step, first give ' +
+        'that fix to whoever did that step with delegate_task (its plan_step_id), then reject_task this ' +
+        'one: it waits for the fix and runs again with it merged in.';
     void queued(ws, task.from, `${what}\n\n${next}`, task.origin).catch((e) => console.warn('[chat] ask lead:', e));
   }
 
-  /** The reviewer picks the plan's tools from the server's list, before the first step. Undefined when they are known. */
-  async function chooseChecks(
-    ws: Workspace,
-    leadId: string,
-    msg: ChatMessage,
-    planTest?: string
-  ): Promise<string | undefined> {
-    const wf = msg.leadWorkflow!;
-    if (!ws.caseName || (await resolveVerifyRecipe(ws.caseName))) return undefined;
-    const dir = await resolveCasePath(ws.caseName);
-    if (!(await needsChoice(ws.caseName, dir))) return undefined;
-    const team = (await Promise.all(ws.agents.filter((id) => id !== leadId).map((id) => getAgent(id)))).filter(
-      (a) => a !== undefined
+  /** A system line in a thread, for what the user must know or decide. */
+  async function tellThread(ws: Workspace, o: { channel: string; thread: string }, text: string): Promise<void> {
+    const note = await appendMessage(ws, {
+      channel: o.channel,
+      thread: o.thread,
+      author: { kind: 'system', id: 'conclavehub', name: 'ConclaveHub' },
+      text: ONE_LINE(text, MAX_MESSAGE_CHARS),
+    }).catch(() => undefined);
+    if (note) deps.broadcast(ws, note);
+  }
+
+  const planCommand = async (ws: Workspace, wf: LeadWorkflow) =>
+    wf.plan?.verify?.trim() || (await detectTestCommand(ws.caseName));
+
+  /** The tools a plan of this project can name in `checks`; undefined when the project brings its own check. */
+  const planTools = async (ws: Workspace, wf: LeadWorkflow) =>
+    !ws.caseName || (await resolveVerifyRecipe(ws.caseName))
+      ? undefined
+      : toolList(await resolveCasePath(ws.caseName), await planCommand(ws, wf));
+
+  async function toolsToPick(ws: Workspace, wf: LeadWorkflow): Promise<string> {
+    const text = (await planTools(ws, wf).catch(() => undefined))?.text;
+    return text ? `\nPick the checks of every sub-point from these tools, a test tool always among them:\n${text}` : '';
+  }
+
+  /** Refuses a checklist the server cannot run, with every fault at once; else keeps the tools it picked. */
+  async function checkPlan(ws: Workspace, leadId: string, wf: LeadWorkflow): Promise<void> {
+    if (!wf.plan) return;
+    // Alone there is nobody to hand steps to, and nothing to wait for.
+    if (ws.agents.length < 2) return;
+    const faults: string[] = [];
+    const steps = await Promise.all(
+      wf.plan.steps.map(async (s) => {
+        const [worker] = s.worker ? await memberIds(ws, [s.worker]) : [];
+        if (s.worker && (!worker || worker === leadId))
+          faults.push(`"${s.title}": ${s.worker} is no worker of this workspace`);
+        return { ...s, worker: worker ?? s.worker };
+      })
     );
-    const reviewer = team.find((a) => isQaRole(a.role)) ?? team[0];
-    if (!reviewer) return undefined;
-    const plan = (wf.plan?.steps ?? [])
-      .map((s, i) => `${i + 1}. ${s.title}${s.detail ? `: ${s.detail}` : ''}${s.tests ? ` (tests: ${s.tests})` : ''}`)
-      .join('\n');
-    return deps.delegateStep!(ws, {
-      from: leadId,
-      to: reviewer.id,
-      title: `Pick the checks for "${wf.title}"`.slice(0, 200),
-      brief: await choiceBrief(dir, `${wf.title}\n${plan}`.slice(0, 6000), planTest),
-      ...(planTest ? { verifyCommand: planTest } : {}),
-      chooseChecks: true,
-      worktree: false,
-      origin: { workspace: ws.id, channel: msg.channel, thread: msg.thread ?? msg.id },
-    });
+    const tools = await planTools(ws, wf);
+    const { none } = await testWriter(ws.agents, leadId);
+    faults.push(...planFaults(steps, { tools: tools?.kinds ?? new Map(), noCode: none }));
+    if (faults.length) {
+      recordSopViolation({
+        code: 'WRONG_STAGE',
+        workspaceId: ws.id,
+        agentId: leadId,
+        stage: 'plan',
+        detail: faults.join('; ').slice(0, 500),
+      });
+      throw new AgentStoreError(
+        `[PLAN_INVALID] The checklist cannot run like this:\n${faults.map((f) => `- ${f}`).join('\n')}\n` +
+          (tools?.text ? `Tools for checks:\n${tools.text}\n` : '') +
+          'Correct all of it and call lead_propose_plan again.',
+        'invalid'
+      );
+    }
+    const picked = steps.flatMap((s) => s.checks ?? []);
+    if (tools && picked.length) saveChoice(ws.caseName!, picked, leadId, await planCommand(ws, wf));
   }
 
   /**
-   * An approved plan starts by itself: each step goes to its worker and waits for the step before it (or runs beside
-   * it when marked `parallel`). Steps the server cannot hand out (no known worker, a refusal) are left to the Lead.
+   * The tests of a proposed checklist are written before the user approves it: by the reviewer, else the Lead. Without
+   * a step that can be tested there is nothing to wait for. `correction` = what the user wants changed in them.
+   */
+  async function writeTests(
+    ws: Workspace,
+    leadId: string,
+    msg: ChatMessage,
+    correction?: string
+  ): Promise<ChatMessage> {
+    const wf = msg.leadWorkflow!;
+    const steps = wf.plan?.steps ?? [];
+    const thread = msg.thread ?? msg.id;
+    const { id: to, none } = await testWriter(ws.agents, leadId);
+    const testSteps: Record<string, string> = {};
+    for (const [i, s] of steps.entries()) {
+      const [worker] = s.worker ? await memberIds(ws, [s.worker]) : [];
+      if (worker && worker !== leadId && !none.has(worker)) testSteps[numberOf(steps, i)] = `step-${i + 1}`;
+    }
+    const old = wf.testing?.task ? await getTask(wf.testing.task) : undefined;
+    if (old && !TERMINAL.has(old.state)) await deps.cancelTask?.(old.id).catch(() => {});
+    // A changed checklist needs new tests; those of the old one must not judge it.
+    if (!correction) clearTests(thread);
+    const by = to ? await agentName(to) : undefined;
+    let testing: LeadWorkflow['testing'];
+    let canTest = ws.agents.length > 1 && !!ws.caseName && !!(await repositoryOfCase(ws.caseName));
+    const here = !ws.host || ws.host === 'local';
+    if (
+      deps.delegateStep &&
+      to &&
+      here &&
+      ws.agents.length > 1 &&
+      ws.caseName &&
+      !canTest &&
+      Object.keys(testSteps).length
+    )
+      try {
+        await startRepository(await resolveCasePath(ws.caseName));
+        canTest = !!(await repositoryOfCase(ws.caseName));
+      } catch (err) {
+        await tellThread(
+          ws,
+          { channel: msg.channel, thread },
+          `${(err as Error).message} So no tests are written first, and the agents work straight in your files. To get ` +
+            'both, run "git init" there, commit your files once, then ask for a change to the checklist here.'
+        );
+      }
+    if (deps.delegateStep && to && canTest && Object.keys(testSteps).length) {
+      const points = steps
+        .map((s, i) => {
+          const no = numberOf(steps, i);
+          const hold = testSteps[no]
+            ? 'Must hold'
+            : 'No tests for this number; it is judged by reading. What it looks at';
+          return `${no} ${s.title}${s.detail ? `: ${s.detail}` : ''}\n   ${hold}: ${s.tests}`;
+        })
+        .join('\n');
+      testing = await deps
+        .delegateStep(ws, {
+          from: leadId,
+          to,
+          title: `${correction ? 'Correct' : 'Write'} the tests for "${wf.title}"`.slice(0, 200),
+          brief: planTestsBrief(points, await userBrief(ws, msg.channel, thread), correction),
+          verifyCommand: await planCommand(ws, wf),
+          testsFor: 'plan',
+          testSteps,
+          drills: true,
+          worktree: true,
+          origin: { workspace: ws.id, channel: msg.channel, thread },
+        })
+        .then(
+          (task) => ({
+            status: 'writing' as const,
+            task,
+            by,
+            ...(correction && wf.testing?.tests ? { tests: wf.testing.tests } : {}),
+          }),
+          (err: Error) => ({ status: 'failed' as const, by, why: err.message.slice(0, 500) })
+        );
+    }
+    const updated = await updateMessage(ws.id, msg.channel, msg.id, (m) =>
+      m.leadWorkflow ? { ...m, leadWorkflow: { ...m.leadWorkflow, testing } } : m
+    );
+    deps.broadcast(ws, updated);
+    return updated;
+  }
+
+  const byServer = { id: 'conclavehub', name: 'ConclaveHub' };
+
+  /** A checklist was proposed: its tests come first, then the user approves both (or auto-approve does). */
+  async function planProposed(ws: Workspace, leadId: string, msg: ChatMessage): Promise<ChatMessage> {
+    const updated = await writeTests(ws, leadId, msg);
+    if (updated.leadWorkflow?.testing || !updated.leadWorkflow?.autoApprove) return updated;
+    return service.respondLeadWorkflow(ws, byServer, { channel: msg.channel, messageId: msg.id, action: 'approve' });
+  }
+
+  /** The task that wrote a checklist's tests has ended: the user may approve now, or hears why there are none. */
+  async function testsWritten(ws: Workspace, task: Task): Promise<void> {
+    const o = task.origin!;
+    const msgs = await readThread(ws.id, o.channel, o.thread).catch(() => [] as ChatMessage[]);
+    const msg = msgs.find((m) => !m.deleted && m.leadWorkflow?.testing?.task === task.id);
+    if (msg?.leadWorkflow?.stage !== 'plan') return;
+    const ok = task.state === 'done';
+    const updated = await updateMessage(ws.id, o.channel, msg.id, (m) => {
+      const wf = m.leadWorkflow;
+      if (wf?.testing?.task !== task.id) return m;
+      const testing = {
+        ...wf.testing,
+        status: ok ? ('ready' as const) : ('failed' as const),
+        ...(ok
+          ? {
+              // A correction leaves out what it did not touch: that reads as before.
+              tests: (task.result?.test_files ?? []).map((g) => ({
+                ...g,
+                expects: correctedExpects(wf.testing!.tests?.find((o) => o.step === g.step)?.expects ?? [], g.expects),
+              })),
+              why: undefined,
+            }
+          : { why: ONE_LINE(task.result?.summary ?? task.reason ?? 'no reason given', 500) }),
+      };
+      return { ...m, leadWorkflow: { ...wf, testing } };
+    });
+    deps.broadcast(ws, updated);
+    if (ok && updated.leadWorkflow?.autoApprove)
+      await service.respondLeadWorkflow(ws, byServer, { channel: o.channel, messageId: msg.id, action: 'approve' });
+  }
+
+  /**
+   * An approved plan starts by itself: each step goes to its worker and waits for the numbers it names. Steps the
+   * server cannot hand out (no known worker, a refusal) are left to the Lead.
    */
   async function startPlan(ws: Workspace, leadId: string, msg: ChatMessage, opening: string): Promise<void> {
     const wf = msg.leadWorkflow!;
@@ -1349,78 +1721,49 @@ export function createChatService(deps: ChatDeps) {
     const tasks = wf.tasks ?? [];
     const steps = wf.plan?.steps ?? [];
     const line = (t: { id: string; label: string }) => `- [${t.id}] ${t.label}`;
-    let left = tasks;
+    const handed = new Map<number, string>();
     let why = '';
-    const verifyCommand = wf.plan?.verify?.trim() || (await detectTestCommand(ws.caseName));
     if (deps.delegateStep && steps.length === tasks.length) {
+      const verifyCommand = await planCommand(ws, wf);
       const asked = await userBrief(ws, msg.channel, thread);
-      const choice = await chooseChecks(ws, leadId, msg, verifyCommand).catch((e) => {
-        console.warn('[chat] choose checks:', e);
-        return undefined;
-      });
-      const writers = await testWriters(ws.agents, leadId);
-      const testable = await Promise.all(
-        steps.map(async (s) => {
-          const [to] = s.worker && s.tests?.trim() ? await memberIds(ws, [s.worker]) : [];
-          return to && to !== leadId && !writers.none.has(to) ? writers.ids.find((id) => id !== to) : undefined;
-        })
-      );
-      const lastTested = testable.map(Boolean).lastIndexOf(true);
-      let before: string[] = choice ? [choice] : [];
-      let group: string[] = [];
-      for (const [i, step] of steps.entries()) {
+      const { none } = await testWriter(ws.agents, leadId);
+      for (const i of inOrder(steps)) {
+        const step = steps[i];
         const [to] = step.worker ? await memberIds(ws, [step.worker]) : [];
+        const waits = waitsOf(steps, i);
         try {
           if (!to || to === leadId) throw new Error(`step "${tasks[i].id}" names no worker of this workspace`);
-          if (!step.parallel) [before, group] = [group.length ? group : before, []];
+          if (waits.some((j) => !handed.has(j))) continue;
           const what = step.detail?.trim() || step.title;
-          const origin = { workspace: ws.id, channel: msg.channel, thread };
-          const tests = testable[i]
-            ? await deps.delegateStep(ws, {
-                from: leadId,
-                to: testable[i],
-                title: `Write the tests for "${step.title}"`.slice(0, 200),
-                brief: testsBrief(
-                  { title: step.title, detail: step.detail, tests: step.tests! },
-                  tasks.map(line).join('\n'),
-                  i === lastTested
-                ),
-                verifyCommand,
-                testsFor: tasks[i].id,
-                drills: i === lastTested,
-                dependsOn: before,
-                worktree: true,
-                origin,
-              })
-            : undefined;
-          group.push(
+          handed.set(
+            i,
             await deps.delegateStep(ws, {
               from: leadId,
               to,
               title: step.title.slice(0, 200),
               brief:
                 `${what}\n\n` +
-                (step.tests ? `What must be tested: ${step.tests}\n\n` : '') +
-                `This is step ${i + 1} of ${steps.length} of "${wf.title}". Do only this step:\n${tasks.map(line).join('\n')}` +
+                (step.tests ? `What must hold: ${step.tests}\n\n` : '') +
+                `This is ${numberOf(steps, i)} of "${wf.title}". Do only this one:\n${tasks.map(line).join('\n')}` +
                 (asked ? `\n\n${asked}` : '') +
                 (i > 0 && i === steps.length - 1 ? `\n\n${ACCEPTANCE_CHECK}` : ''),
-              scope: what,
+              scope: step.files?.length ? `${what}\nFiles: ${step.files.join(', ')}`.slice(0, 2000) : what,
               acceptanceCriteria: `${what}. ${step.tests ? `Tested: ${step.tests}. ` : ''}The project's own tests still pass.`,
               verifyCommand,
-              testsExpected: step.tests,
+              testsExpected: none.has(to) ? undefined : step.tests,
+              checks: step.checks,
               planStepId: tasks[i].id,
-              dependsOn: tests ? [...before, tests] : before,
+              dependsOn: waits.map((j) => handed.get(j)!),
               worktree: true,
-              origin,
+              origin: { workspace: ws.id, channel: msg.channel, thread },
             })
           );
-          left = tasks.slice(i + 1);
         } catch (err) {
-          why = `ConclaveHub could not hand out the steps below: ${(err as Error).message}. `;
-          break;
+          why ||= `ConclaveHub could not hand out the steps below: ${(err as Error).message}. `;
         }
       }
     }
+    const left = tasks.filter((_, i) => !handed.has(i));
     if (!left.length) return;
     void enqueue(
       ws,
@@ -1469,22 +1812,23 @@ export function createChatService(deps: ChatDeps) {
         { channel: o.channel, messageId: msg.id, completeWorkflow: true }
       );
       const gaps = closed.leadWorkflow?.unproven ?? [];
-      if (wf.workflowMode === 'strict')
-        void enqueue(
-          ws,
-          msg.author.id,
-          `[ConclaveHub] "${wf.title}" passed the final check and is closed. Unless you just did, tell the user in one ` +
-            `message with post_message (channel "${o.channel}", thread "${o.thread}"), under 150 words, in their language: ` +
-            'what they have now, how to use it, and anything left out or not working. Start no new work: offer it.' +
-            (gaps.length ? `\nNot proven, say so plainly:\n${gaps.map((g) => `- ${g}`).join('\n')}` : ''),
-          updated
-        );
+      void enqueue(
+        ws,
+        msg.author.id,
+        `[ConclaveHub] "${wf.title}" passed the final check and is closed. Unless you just did, tell the user in one ` +
+          `message with post_message (channel "${o.channel}", thread "${o.thread}"), under 150 words, in their language: ` +
+          'what they have now, how to use it, and anything left out or not working. Start no new work: offer it.' +
+          (gaps.length ? `\nNot proven, say so plainly:\n${gaps.map((g) => `- ${g}`).join('\n')}` : ''),
+        updated
+      );
     } catch (err) {
       void enqueue(
         ws,
         msg.author.id,
         `[ConclaveHub] Every step of "${wf.title}" is done, but the final check did not pass: ${(err as Error).message}\n` +
-          `Fix that, then call lead_complete_workflow (channel "${o.channel}", message_id "${msg.id}").`,
+          'Read until you know where it is wrong and how to solve it, then give a worker just that, in one to three short sentences, with ' +
+          'delegate_task (plan_step_id of the step it belongs to). You only point: write and try no fix, also not in a copy; the worker does. ' +
+          'The final check runs again by itself when that is done.',
         updated
       );
     } finally {
@@ -1497,7 +1841,7 @@ export function createChatService(deps: ChatDeps) {
     // Read-only channels are announcements: agents read them, nobody is woken to answer.
     if (ws.channels.find((c) => c.id === msg.channel)?.readOnly) return { agents: [] };
     const named = await Promise.all(ws.agents.map(async (id) => ({ id, name: (await getAgent(id))?.name ?? id })));
-    const mentioned = parseMentions(msg.text, named);
+    const mentioned = parseMentions(msg.text, named, ws.lead);
     // @channel / @here / @all are for people: with no agent named, no agent answers (thread or not).
     if (!mentioned.length && hasBroadMention(msg.text)) return { agents: [] };
     // During a discussion the engine decides who speaks: the user's reply goes into the next turn's prompt.
@@ -1515,8 +1859,7 @@ export function createChatService(deps: ChatDeps) {
         return { agents: agents.filter((a) => a !== task.to), worker: task };
       return { agents };
     }
-    if (mentioned.length) return { agents: mentioned };
-    return { agents: ws.lead ? [ws.lead] : [] };
+    return { agents: mentioned };
   }
 
   const service = {
@@ -1556,8 +1899,12 @@ export function createChatService(deps: ChatDeps) {
         channel: draft.channel,
         thread: draft.thread ?? draft.id,
       });
-      const { agents, worker } =
+      const to =
         opts.wake === false || limited ? { agents: [] as string[], worker: undefined } : await recipients(ws, draft);
+      const { worker } = to;
+      // A reply in the thread answers the question an agent asked there, as the dialog does.
+      const answered = author.bot ? [] : await answerOpenQuestions(ws, draft, to.agents);
+      const agents = to.agents.filter((a) => !answered.includes(a));
       if (worker?.workerSessionId && (!worker.origin || !deps.threadBudgetReached?.(worker.origin)))
         void toWorker(
           ws,
@@ -1583,7 +1930,8 @@ export function createChatService(deps: ChatDeps) {
           `[ConclaveHub] While you work on task "${t.title}", ${author.name} (the user) wrote to you in ${where}:\n\n` +
             `${draft.text}\n\nIf it changes this task, fold it in now. Either way, answer them right away in a ` +
             `line or two with post_message (channel "${draft.channel}", thread "${draft.thread ?? draft.id}"), ` +
-            'e.g. that you noted it and when you will get to it. You get it again once this task ends.'
+            'with the answer if you can give it now, else that you noted it and when you will get to it. You get it ' +
+            'again once this task ends.'
         ).catch(() => undefined);
         const key = `${ws.id}:${a}`;
         const freeAgent = !!(await deps.isFreeTier?.(ws, a, sessions.get(key)?.id));
@@ -1620,7 +1968,7 @@ export function createChatService(deps: ChatDeps) {
           draft
         );
       }
-      return { ...draft, to: agents };
+      return { ...draft, to: to.agents };
     },
 
     /** An agent's post. Never delivered. */
@@ -1783,7 +2131,13 @@ export function createChatService(deps: ChatDeps) {
           }
         }
       }
-      const msg = await appendMessage(ws, { ...post, author });
+      if (post.leadWorkflow?.stage === 'plan') await checkPlan(ws, agent.id, post.leadWorkflow);
+      // Small models repeat themselves although they were told not to: the user reads the answer once.
+      const again = `${ws.id}:${agent.id}:${post.thread}`;
+      const repeated = heardAgain.get(again)?.find((m) => !post.files?.length && saysTheSame(post.text, m.text));
+      heardAgain.delete(again);
+      if (repeated && !post.leadWorkflow) return repeated;
+      let msg = await appendMessage(ws, { ...post, author });
       if (post.leadWorkflow?.stage === 'goal') await rememberDirty(ws, msg.id);
       if (post.leadWorkflow) void deps.checkTeam?.(ws).catch((e) => console.warn('[chat] model check:', e));
       setTypingState(
@@ -1793,6 +2147,7 @@ export function createChatService(deps: ChatDeps) {
         false
       );
       deps.broadcast(ws, msg);
+      if (post.leadWorkflow?.stage === 'plan') msg = await planProposed(ws, agent.id, msg);
       await afterAgentPost(ws, agent, msg).catch((e) => console.warn('[chat] task thread relay:', e));
       return msg;
     },
@@ -1929,16 +2284,15 @@ export function createChatService(deps: ChatDeps) {
           : await runFinalIntegrationGate({
               ws,
               threadTasks,
-              agents: await listAgents().catch(() => []),
               dirtyBefore: readStored<{ lines: string[] }>('workflow-dirty-baseline', input.messageId)?.lines,
-              fast: existing?.leadWorkflow?.workflowMode === 'fast',
             });
         if (!gate.ok) {
           throw new AgentStoreError(gate.reason, 'conflict');
         }
       }
 
-      let autoApprovedNow = false;
+      if (input.leadWorkflow?.stage === 'plan') await checkPlan(ws, agent.id, input.leadWorkflow);
+
       let planningToStop: { channel: string; thread: string } | undefined;
       const updated = await updateMessage(ws.id, input.channel, input.messageId, (m) => {
         if (m.deleted) throw new AgentStoreError('Cannot edit a deleted message', 'invalid');
@@ -1964,9 +2318,7 @@ export function createChatService(deps: ChatDeps) {
           const autoApprove = effectiveWorkflowInput.autoApprove ?? prevWf?.autoApprove;
           const requireCitations = effectiveWorkflowInput.requireCitations ?? prevWf?.requireCitations;
           const researchNotes = effectiveWorkflowInput.researchNotes ?? prevWf?.researchNotes;
-          const shouldAutoLock = effectiveWorkflowInput.stage === 'plan' && autoApprove === true;
-          if (shouldAutoLock) autoApprovedNow = true;
-          const nextStage = shouldAutoLock ? ('goal' as const) : effectiveWorkflowInput.stage;
+          const nextStage = effectiveWorkflowInput.stage;
 
           // Layer #1: Strict Server-Side FSM transition guards
           if (
@@ -2045,15 +2397,7 @@ export function createChatService(deps: ChatDeps) {
           if (prevPlanning?.status === 'running' && (nextStage === 'plan' || nextStage === 'goal')) {
             planningToStop = { channel: prevPlanning.channel, thread: prevPlanning.thread };
           }
-          const nextTasks = effectiveWorkflowInput.tasks?.length
-            ? effectiveWorkflowInput.tasks
-            : shouldAutoLock
-              ? (effectiveWorkflowInput.plan?.steps ?? []).map((s, idx) => ({
-                  id: `step-${idx + 1}`,
-                  label: s.worker ? `${s.worker} — ${s.title}` : s.title,
-                  status: 'pending' as const,
-                }))
-              : undefined;
+          const nextTasks = effectiveWorkflowInput.tasks?.length ? effectiveWorkflowInput.tasks : undefined;
           if (nextStage === 'completed') {
             const checkTasks = nextTasks ?? prevWf?.tasks ?? [];
             if (checkTasks.some((t) => t.status !== 'done')) {
@@ -2082,6 +2426,8 @@ export function createChatService(deps: ChatDeps) {
               stage: nextStage,
               // Only the server says what is not proven.
               unproven: nextStage === 'completed' && gaps.length ? gaps : undefined,
+              // The tests of an earlier version of the checklist go when its new ones are asked for.
+              testing: prevWf?.testing,
               ...(prevMode ? { workflowMode: prevMode } : {}),
               ...(requireCitations !== undefined ? { requireCitations } : {}),
               ...(researchNotes?.length ? { researchNotes } : {}),
@@ -2172,10 +2518,7 @@ export function createChatService(deps: ChatDeps) {
       }
       if (completing)
         await postRecap(ws, { workspace: ws.id, channel: updated.channel, thread: updated.thread ?? updated.id });
-      if (autoApprovedNow) await rememberDirty(ws, updated.id);
-      if (autoApprovedNow && updated.leadWorkflow?.tasks?.length)
-        await startPlan(ws, agent.id, updated, '[ConclaveHub] Auto-approve is enabled: your plan');
-      return updated;
+      return input.leadWorkflow?.stage === 'plan' ? planProposed(ws, agent.id, updated) : updated;
     },
 
     /**
@@ -2380,7 +2723,9 @@ export function createChatService(deps: ChatDeps) {
       input: {
         channel: string;
         messageId: string;
-        action: 'answer' | 'skip' | 'approve' | 'revise' | 'toggle_auto_approve';
+        action: 'answer' | 'skip' | 'approve' | 'revise' | 'toggle_auto_approve' | 'write_tests';
+        /** With `write_tests`: what is wrong in the tests. */
+        note?: string;
         answers?: LeadWorkflow['answers'];
         autoApprove?: boolean;
       }
@@ -2393,6 +2738,10 @@ export function createChatService(deps: ChatDeps) {
         const wf = m.leadWorkflow;
         if (wf.stage === 'goal') {
           throw new AgentStoreError('Approved plan is locked and can only be updated by the Lead', 'conflict');
+        }
+        if (input.action === 'write_tests') {
+          if (wf.stage !== 'plan') throw new AgentStoreError('There is no checklist waiting for approval', 'conflict');
+          return m;
         }
         if (input.action === 'toggle_auto_approve') {
           return {
@@ -2418,6 +2767,11 @@ export function createChatService(deps: ChatDeps) {
           };
         }
         if (input.action === 'approve') {
+          if (wf.testing && wf.testing.status !== 'ready')
+            throw new AgentStoreError(
+              'Its tests are not ready yet: you approve the checklist and its tests together',
+              'conflict'
+            );
           const existingTasks = wf.tasks?.length
             ? wf.tasks
             : (wf.plan?.steps ?? []).map((s, idx) => ({
@@ -2450,9 +2804,17 @@ export function createChatService(deps: ChatDeps) {
       });
       deps.broadcast(ws, updated);
       if (input.action === 'approve') await rememberDirty(ws, updated.id);
+      // The answers change, so the checklist and its tests will: nobody goes on writing the old ones.
+      const writing = input.action === 'revise' && updated.leadWorkflow?.testing;
+      if (writing && writing.status === 'writing' && writing.task)
+        await deps.cancelTask?.(writing.task).catch(() => {});
 
       // Wake the Lead agent with structured instructions for the next stage
       let result = updated;
+      if (input.action === 'write_tests') {
+        const lead = updated.author.kind === 'agent' ? updated.author.id : ws.lead;
+        return lead ? writeTests(ws, lead, updated, input.note?.trim() || undefined) : updated;
+      }
       const leadId = updated.author.kind === 'agent' ? updated.author.id : ws.lead;
       if (
         leadId &&
@@ -2489,10 +2851,17 @@ export function createChatService(deps: ChatDeps) {
                 : `Now call ${plan} with a concise step-by-step plan and wait for user approval.`;
             prompt =
               `[ConclaveHub] ${user.name} submitted answers for "${wf.title}" in #${updated.channel} (thread "${threadRef}", message_id "${updated.id}"):\n` +
-              `${answered}\n\n${nextStep}`;
+              `${answered}\n\n${nextStep}${await toolsToPick(ws, wf)}`;
           }
         } else if (input.action === 'approve') {
-          await startPlan(ws, leadId, updated, `[ConclaveHub] ${user.name} APPROVED your plan`);
+          await startPlan(
+            ws,
+            leadId,
+            updated,
+            user.id === byServer.id
+              ? '[ConclaveHub] Auto-approve is enabled: your plan'
+              : `[ConclaveHub] ${user.name} APPROVED your plan`
+          );
         }
         if (prompt) {
           void enqueue(ws, leadId, prompt, updated);
@@ -2548,6 +2917,12 @@ export function createChatService(deps: ChatDeps) {
     discussion: (o: DiscussionOrigin) => readDiscussion(o),
 
     /** Notify the workspace Lead when a delegated worker CLI pauses on an interactive prompt. */
+    /** Tells the user something in the thread a task came from. */
+    async tellTask(task: Task, text: string): Promise<void> {
+      const ws = task.origin && (await getWorkspace(task.origin.workspace));
+      if (ws) await tellThread(ws, task.origin!, text);
+    },
+
     notifyWorkerPrompt(ws: Workspace, item: ApprovalItem, task: Task): boolean {
       if (!ws.lead || ws.lead === task.to || item.kind === 'idle' || item.answerInTerminal) return false;
       if (forwardedApprovals.has(item.id)) return false;
@@ -2618,6 +2993,7 @@ export function createChatService(deps: ChatDeps) {
 
     /** Wake any `waitIdle` waiter for `sessionId` immediately when it becomes idle. */
     notifyIdle,
+    notifyWorking,
 
     /** Inspect Lead workflow state and nudge or escalate if stalled (Layer #4). */
     checkLeadWatchdog,
@@ -2664,12 +3040,32 @@ export function createChatService(deps: ChatDeps) {
 
     /** Auto-failover any active chat/Lead/DM session that hit a CLI quota/rate limit. */
     checkLimitFallbacks,
+    sendWaiting,
 
     /** Whether a person has the app open right now (false when the server cannot tell). */
     online: (username: string) => deps.online?.(username) ?? false,
 
     /** Whether any session (a task worker too) is alive and busy. */
     liveState: (sessionId: string) => ({ alive: deps.alive(sessionId), working: deps.working(sessionId) }),
+
+    /** What an agent does right now, over its tasks and its chat session. `tasks` = the open ones, newest first. */
+    async activityOf(ws: Workspace, agentId: string, tasks: readonly Task[]): Promise<Activity> {
+      const mine = tasks.filter((t) => t.to === agentId && !!ws.caseName && t.caseName === ws.caseName).reverse();
+      const running = mine.find((t) => t.state === 'running');
+      if (running && deps.taskActivity) return deps.taskActivity(running);
+      const chat = getSession(`${ws.id}:${agentId}`)?.id;
+      if (chat && deps.alive(chat)) {
+        const pulse = await deps.pulse?.(chat);
+        if (pulse?.state === 'answer') return 'waiting_answer';
+        if (pulse?.state === 'command') return 'running_command';
+        if (pulse?.state === 'working' || (!pulse && deps.working(chat))) return 'working';
+        // Between turns a chat session is quiet and free; in the middle of one it went silent.
+        if (pulse && deps.working(chat) && pulse.still >= SILENT_MS) return 'silent';
+      }
+      // A step that is next in line says more than one that waits for it.
+      const next = mine.find((t) => t.state === 'review') ?? mine.find((t) => t.state === 'queued') ?? mine[0];
+      return next && deps.taskActivity ? deps.taskActivity(next) : 'free';
+    },
 
     /** Ends the chat sessions of a workspace that was deleted: nobody can see or answer them any more. */
     async endWorkspace(ws: Workspace): Promise<void> {

@@ -254,7 +254,10 @@ export function deleteCharacter(id: string) {
 
 async function readMeeting(id: string) {
   if (!(await getAgent(id))) throw new AgentStoreError(`Agent "${id}" not found`, 'not_found');
-  const path = join(agentDir(id), MEETING_CHARACTER_FILE);
+  return readMeetingFile(join(agentDir(id), MEETING_CHARACTER_FILE));
+}
+
+async function readMeetingFile(path: string) {
   // A cache: a file that no longer fits is made again, not an error.
   const stored = MeetingCharacterSchema.safeParse(await readJsonFile(path).catch(() => undefined));
   return { path, character: stored.success ? stored.data : null };
@@ -274,7 +277,14 @@ export async function getMeetingCharacter(id: string) {
 }
 
 export async function getMeetingCharacterImage(id: string, name: z.infer<typeof MeetingAsset>, version: string) {
-  const { character } = await readMeeting(id);
+  return meetingImage((await readMeeting(id)).character, name, version);
+}
+
+function meetingImage(
+  character: z.infer<typeof MeetingCharacterSchema> | null,
+  name: z.infer<typeof MeetingAsset>,
+  version: string
+) {
   const bytes = character && Buffer.from(character[name], 'base64');
   if (!bytes || hash(bytes) !== version) throw new AgentStoreError('Character image not found', 'not_found');
   return bytes;
@@ -321,6 +331,29 @@ export function saveUserCharacter(username: string, body: unknown) {
     const data = metadata(character);
     await writeFileAtomic(path, JSON.stringify(character));
     return data;
+  });
+}
+
+const userMeetingPath = (username: string) => join(dirname(userCharacterPath(username)), MEETING_CHARACTER_FILE);
+
+export async function getUserMeetingCharacter(username: string) {
+  const { character } = await readMeetingFile(userMeetingPath(username));
+  return character && meetingMetadata(character);
+}
+
+export async function getUserMeetingCharacterImage(
+  username: string,
+  name: z.infer<typeof MeetingAsset>,
+  version: string
+) {
+  return meetingImage((await readMeetingFile(userMeetingPath(username))).character, name, version);
+}
+
+export function saveUserMeetingCharacter(username: string, body: unknown) {
+  return serialized(async () => {
+    const character = MeetingCharacterSchema.parse(body);
+    await writeFileAtomic(userMeetingPath(username), JSON.stringify(character));
+    return meetingMetadata(character);
   });
 }
 

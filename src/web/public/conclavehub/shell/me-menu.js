@@ -6,6 +6,8 @@ import { api } from '../api.js';
 import { clockOpts } from '../appearance.js';
 import { BASE, link } from '../router.js';
 import { useDismiss } from '../page-controls.js';
+import { ConnectDevice } from '../settings/connect-device.js';
+import { Sheet } from '../settings-ui.js';
 import { restartConclaveHubServer } from '../settings/system-health.js';
 import { setPrefs, usePrefs } from '../chat/prefs.js';
 import { liveStatus } from '../chat/people.js';
@@ -92,6 +94,7 @@ function CustomStatus({ st, onSave, onDone }) {
 export function MeMenu({ me, shell }) {
   const [open, setOpen] = useState(false);
   const [view, setView] = useState(''); // '' | 'custom' | 'dnd'
+  const [connecting, setConnecting] = useState(false);
   const box = useRef(null);
   useDismiss(open, box, () => (setOpen(false), setView('')));
   const prefs = usePrefs();
@@ -189,6 +192,16 @@ export function MeMenu({ me, shell }) {
               >
                 Profile & settings
               </a>
+              <button
+                role="menuitem"
+                onClick=${() => {
+                  setOpen(false);
+                  setView('');
+                  setConnecting(true);
+                }}
+              >
+                Connect phone or tablet
+              </button>
               ${me?.role === 'admin' &&
               html`<button
                 role="menuitem"
@@ -202,5 +215,7 @@ export function MeMenu({ me, shell }) {
               </button>`}
               <button role="menuitem" class="danger-item" onClick=${() => shell?.onLogout?.()}>Sign out</button>`}
     </div>`}
+    ${connecting &&
+    html`<${Sheet} title="Connect a phone or tablet" onClose=${() => setConnecting(false)}><${ConnectDevice} /><//>`}
   </div>`;
 }

@@ -7,7 +7,7 @@ let submitBufferSeq = 0;
 
 /** The tmux commands of one bracketed paste, see buildPasteTextCommands(). */
 export interface PasteTextCommands {
-  /** Fills a buffer of its own with the text. */
+  /** Fills a buffer of its own with the text, piece by piece when it is long. */
   set: string;
   /** Pastes that buffer into the target, bracketed, and deletes it (`-d`). */
   paste: string;
@@ -62,8 +62,16 @@ export function submitsAsKeys(text: string): boolean {
  */
 export function buildPasteTextCommands(tmux: string, target: string, text: string): PasteTextCommands {
   const buffer = `conclavehub-submit-${process.pid}-${++submitBufferSeq}`;
+  // tmux refuses a command above 16 KB ("command too long"), and a task with its context is longer than that.
+  // shortcut: all pieces are one shell command, which Linux limits to 128 KB; use load-buffer if a text gets there.
+  const pieces = text.match(/[^]{1,3500}/gu) ?? [text];
   return {
-    set: `${tmux} set-buffer -b ${buffer} -- ${shellescape(escapeTmuxTrailingSemicolon(text))}`,
+    set: pieces
+      .map(
+        (piece, i) =>
+          `${tmux} set-buffer ${i ? '-a ' : ''}-b ${buffer} -- ${shellescape(escapeTmuxTrailingSemicolon(piece))}`
+      )
+      .join(' && '),
     paste: `${tmux} paste-buffer -p -d -b ${buffer} -t ${shellescape(target)}`,
     discard: `${tmux} delete-buffer -b ${buffer}`,
   };

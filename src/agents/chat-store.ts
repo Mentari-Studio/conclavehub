@@ -68,7 +68,20 @@ export const LeadWorkflowStepSchema = z
     worker: z.string().max(80).optional(),
     /** What must be tested before this step counts as done. */
     tests: z.string().max(500).optional(),
-    /** Runs at the same time as the step before it; otherwise it waits for that step. */
+    /** Its number in the checklist: "1.2" is the second sub-point of point 1. */
+    no: z
+      .string()
+      .regex(/^\d{1,2}(\.\d{1,2}){0,2}$/)
+      .optional(),
+    /** The heading of its point, said once by the first sub-point. */
+    point: z.string().max(200).optional(),
+    /** Numbers that must be done first; [] = it runs on its own. */
+    waitsFor: z.array(z.string().max(10)).max(40).optional(),
+    /** Tools that judge it (project-checks.ts). */
+    checks: z.array(z.string().max(60)).max(30).optional(),
+    /** Files or folders it changes. */
+    files: z.array(z.string().max(300)).max(40).optional(),
+    /** Plans from before `waitsFor`: runs at the same time as the step before it. */
     parallel: z.boolean().optional(),
   })
   .strict();
@@ -100,13 +113,37 @@ export const LeadWorkflowSchema = z
     plan: z
       .object({
         subtitle: z.string().max(300).optional(),
-        steps: z.array(LeadWorkflowStepSchema).min(1).max(20),
+        steps: z.array(LeadWorkflowStepSchema).min(1).max(40),
         /** Runs the project's tests; the server runs it on every step's result. */
         verify: z.string().max(300).optional(),
       })
       .strict()
       .optional(),
-    tasks: z.array(LeadWorkflowTaskSchema).max(20).optional(),
+    tasks: z.array(LeadWorkflowTaskSchema).max(40).optional(),
+    /** The tests of the whole checklist, written before the user approves it. Absent = nothing here can be tested. */
+    testing: z
+      .object({
+        status: z.enum(['writing', 'ready', 'failed']),
+        /** The task that writes them, and who does. */
+        task: z.string().max(60).optional(),
+        by: z.string().max(80).optional(),
+        /** What each test expects, in the user's words, per checklist number or "final". */
+        tests: z
+          .array(
+            z
+              .object({
+                step: z.string().max(10),
+                files: z.array(z.string().max(500)).max(400),
+                expects: z.array(z.string().max(300)).max(200),
+              })
+              .strict()
+          )
+          .max(41)
+          .optional(),
+        why: z.string().max(500).optional(),
+      })
+      .strict()
+      .optional(),
     planning: z
       .object({
         channel: z.string().max(44),
@@ -229,16 +266,24 @@ const BROAD_RE = /(?:^|[^\w@])@(?:channel|here|all)(?![\w-])/i;
 export const hasBroadMention = (text: string): boolean => BROAD_RE.test(text);
 
 /**
- * `@id` or `@Name` (case-insensitive, letters/digits/-/_) for agents of this workspace; the broad mentions
- * never name an agent. Returns ids, in mention order, without repeats.
+ * Other names for whoever leads the workspace: `@lead` reaches them whatever they are called. The web page keeps the
+ * same list (chat-text.js LEAD_ALIASES).
  */
-export function parseMentions(text: string, agents: Array<{ id: string; name: string }>): string[] {
+export const LEAD_ALIASES = ['lead', 'leader', 'teamlead', 'team-lead', 'ketua'] as const;
+
+/**
+ * `@id` or `@Name` (case-insensitive, letters/digits/-/_) for agents of this workspace, and `@lead` for its lead; the
+ * broad mentions never name an agent. Returns ids, in mention order, without repeats.
+ */
+export function parseMentions(text: string, agents: Array<{ id: string; name: string }>, lead?: string): string[] {
   const out: string[] = [];
   for (const m of text.matchAll(/(?:^|[^\w@])@([\w-]{1,40})/g)) {
     const t = m[1].toLowerCase();
     if ((BROAD_MENTIONS as readonly string[]).includes(t)) continue;
-    const a = agents.find((x) => x.id === t || x.name.toLowerCase() === t);
-    if (a && !out.includes(a.id)) out.push(a.id);
+    const id =
+      agents.find((x) => x.id === t || x.name.toLowerCase() === t)?.id ??
+      ((LEAD_ALIASES as readonly string[]).includes(t) ? lead : undefined);
+    if (id && !out.includes(id)) out.push(id);
   }
   return out;
 }

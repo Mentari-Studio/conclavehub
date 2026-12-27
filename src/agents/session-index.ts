@@ -429,14 +429,41 @@ export function putDocEmbedding(docRowid: number, model: string, vec: Float32Arr
     .run(docRowid, model, vec.length, bytes);
 }
 
-/** Active per-turn recall: returns top-K compact snippets relevant to an incoming prompt. */
+/** Words that say nothing about the subject (English, Indonesian): a match on them alone is no memory of it. */
+const COMMON_WORDS = new Set(
+  (
+    'a an and are as at be but by can do does for from has have how if in into is it its just make me more my no not of on ' +
+    'one or our please so some that the their them then there these they this to up use was we what when where which who ' +
+    'why will with would you your ' +
+    'ada adalah agar aja akan aku anda apa apakah atau bagaimana bagian bagus banget baru berapa bisa boleh buat cuma ' +
+    'dalam dan dari dengan di dia gimana hanya harus ini itu jadi jangan jawab juga kalau kalimat kami kamu karena kata ' +
+    'ke kenapa kita lagi lebih mana masih mau mereka nanti nggak paling pada perlu saja sama satu saya semua seperti ' +
+    'siapa sudah supaya tapi terus tetap tidak tolong untuk ya yang'
+  ).split(' ')
+);
+
+/**
+ * Active per-turn recall: returns top-K compact snippets relevant to an incoming prompt. Only this project's sessions
+ * and the agent's own notes count; session_search still reaches the rest.
+ */
 export async function recallRelevantContext(
   agentId: string,
   query: string,
   opts: { caseName?: string; limit?: number } = {}
 ): Promise<string[]> {
-  if (!query || query.trim().length < 6) return [];
-  const rawHits = await searchAgentSessions(agentId, query, opts.limit ?? 3, opts.caseName).catch(() => []);
+  const words = new Set(
+    query
+      .toLowerCase()
+      .split(/[^\p{L}\p{N}_]+/u)
+      .filter((w) => w.length > 2 && !COMMON_WORDS.has(w))
+  );
+  if (!words.size) return [];
+  const rawHits = await searchAgentSessions(agentId, [...words].join(' '), 25, opts.caseName).catch(() => []);
   const hits = await withoutSensitive(rawHits, opts.caseName).catch(() => rawHits);
-  return hits.map((h) => `[${h.kind}] ${h.snippet.replace(/\s+/g, ' ').trim()}`);
+  const need = Math.min(2, words.size);
+  const lines = hits
+    .filter((h) => h.kind === 'memory' || !opts.caseName || h.caseName === opts.caseName)
+    .filter((h) => new Set(h.snippet.toLowerCase().match(/\[[^\]\s]+\]/g)).size >= need)
+    .map((h) => `[${h.kind}] ${h.snippet.replace(/\s+/g, ' ').trim()}`);
+  return [...new Set(lines)].slice(0, opts.limit ?? 3);
 }

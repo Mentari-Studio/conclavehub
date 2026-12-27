@@ -3,7 +3,8 @@
  */
 import { AgentStoreError, getAgent } from '../../../agents/agent-store.js';
 import { agentErrorReply, agentGate } from '../agent-routes.js';
-import { runningWorkers } from '../../../agents/task-store.js';
+import { listTasks, runningWorkers, TERMINAL } from '../../../agents/task-store.js';
+import type { Activity } from '../../../agents/session-pulse.js';
 import { humanOnly } from '../agent-org-routes.js';
 import {
   chatFileMime,
@@ -67,11 +68,18 @@ export function registerChatFileRoutes(app: FastifyInstance, chat: ChatService):
       const ws = await workspace(req.params.id);
       const out: Record<
         string,
-        { alive: boolean; working: boolean; sessionId?: string; cli?: string; model?: string }
+        {
+          alive: boolean;
+          working: boolean;
+          activity: Activity;
+          sessionId?: string;
+          cli?: string;
+          model?: string;
+        }
       > = {};
-      for (const a of ws.agents) {
-        out[a] = chat.sessionState(ws.id, a);
-      }
+      const open = (await listTasks()).filter((t) => !TERMINAL.has(t.state));
+      for (const a of ws.agents)
+        out[a] = { ...chat.sessionState(ws.id, a), activity: await chat.activityOf(ws, a, open) };
       // An agent working a task (its own worker session) is busy too, not offline.
       for (const w of runningWorkers(ws.caseName)) {
         const cur = out[w.agent];

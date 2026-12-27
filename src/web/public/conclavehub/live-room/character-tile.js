@@ -15,12 +15,14 @@ let loading = 0;
 const bakedCache = new Map();
 
 const uploaded = new Set();
-/** Gives the server this meeting character when it holds another, for the Android app. In the background, once per agent. */
-async function uploadMeeting(id, recipe, { version, layout, sheet, room }) {
+/** Gives the server this meeting character when it holds another, for the Android app. In the background, once per person. */
+async function uploadMeeting(id, isAgent, recipe, { version, layout, sheet, room }) {
   if (uploaded.has(id)) return;
   uploaded.add(id);
   try {
-    const path = `api/agents/${encodeURIComponent(id)}/character/meeting`;
+    const path = isAgent
+      ? `api/agents/${encodeURIComponent(id)}/character/meeting`
+      : 'api/conclavehub/profile/character/meeting';
     const r = await api(path);
     if (!r.ok || r.json?.data?.key === version) return;
     const body = { key: version, recipe, layout, sheet: await blobToBase64(sheet), room: await blobToBase64(room) };
@@ -36,7 +38,7 @@ function bakeForParticipant(id, meetingCamera, saved, isAgent) {
   const job = (async () => {
     const recipe = saved?.recipe ?? recipeForId(id);
     const result = await meetingCharacter(recipe, { meetingCamera });
-    if (meetingCamera && isAgent) void uploadMeeting(id, recipe, result);
+    if (meetingCamera) void uploadMeeting(id, isAgent, recipe, result);
     return {
       recipe,
       layout: result.layout,

@@ -105,6 +105,7 @@ export function Composer({
   draftKey,
   onEditLast,
   crew = false, // show the choice between the team and one agent
+  lead = false, // the workspace has a lead: offer @Lead
   children,
 }) {
   const crewKey = 'conclavehub-one-agent:' + wsId;
@@ -224,6 +225,10 @@ export function Composer({
           sub: a.role || '',
           insert: '@' + a.name + ' ',
         }));
+      const toLead =
+        lead && 'lead'.startsWith(m.query)
+          ? [{ key: '@lead', icon: '@', label: '@Lead', sub: 'Gives work to the team', insert: '@Lead ' }]
+          : [];
       const broad = BROAD_MENTIONS.filter((w) => w.startsWith(m.query)).map((w) => ({
         key: '@' + w,
         icon: '@',
@@ -241,7 +246,7 @@ export function Composer({
           sub: `Group · ${g.size} ${g.size === 1 ? 'person' : 'people'}, not agents`,
           insert: '@' + g.name + ' ',
         }));
-      return { start: m.start, items: [...items, ...groups, ...broad] };
+      return { start: m.start, items: [...toLead, ...items, ...groups, ...broad] };
     }
     const e = shortcodeQuery(text, caret);
     if (e)

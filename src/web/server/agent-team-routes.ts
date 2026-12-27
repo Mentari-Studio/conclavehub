@@ -31,13 +31,13 @@ import { type ChatService } from '../chat-service.js';
 import { answerApprovalItem } from '../routes/approval-routes.js';
 import { readingsFromPlanUsage } from '../../agents/usage-monitor.js';
 import { listTasks as listAgentTasks, type TaskOrigin } from '../../agents/task-store.js';
-import { nudgeIdleWorker, tick as tickDelegation } from '../../agents/delegation.js';
+import { tick as tickDelegation } from '../../agents/delegation.js';
 import { threadTokens, THREAD_TOKEN_LIMIT } from '../../agents/thread-tokens.js';
 import { createThreadTokenTracker } from '../thread-token-tracker.js';
 import { canWatchLiveRoom, loadLiveRoom, parseLiveRoomId } from '../live-room.js';
 import { createLiveRoomActivity } from '../live-room-activity.js';
 import { isActivityFormat, resolveActivitySource } from '../live-room-activity-readers.js';
-import { getWorkspace, listWorkspaces } from '../../agents/workspace-store.js';
+import { getWorkspace } from '../../agents/workspace-store.js';
 import { refreshCliMcpAllow, repairCliMcp } from '../../agents/cli-mcp.js';
 import { enabledCliIds } from '../../config/cli-registry/index.js';
 import { createCharacterPreview } from '../character-preview.js';
@@ -56,6 +56,7 @@ type Host = Pick<
   | 'boundPort'
   | 'broadcast'
   | 'chatIdleListener'
+  | 'chatWorkingListener'
   | 'chatService'
   | 'closeThreadTokenSession'
   | 'createChat'
@@ -83,6 +84,7 @@ export function registerAgentTeam(server: Host, ctx: RouteContext, authState: Au
       const muxName = server.sessions.get(id)?.muxName;
       return muxName ? (server.mux.capturePaneText?.(muxName) ?? null) : null;
     },
+    outputTokens: (id) => usage.output(id),
     resolveAgentSession: (wsId, agentId) => server.chatService?.sessionOf(wsId, agentId),
     wakeAgent: (wsId, agentId, prompt, origin) =>
       server.chatService?.wakeAgent(wsId, agentId, prompt, origin) ?? Promise.resolve(),
@@ -149,10 +151,7 @@ export function registerAgentTeam(server: Host, ctx: RouteContext, authState: Au
     rt.deps,
     rt.monitor,
     (event, data) => server.broadcast(event, data),
-    async (workspaceId, leadAgentId, prompt) => {
-      const ws = (await listWorkspaces()).find((w) => w.id === workspaceId);
-      if (ws) await chat.deliver(ws, leadAgentId, prompt);
-    },
+    (workspaceId, agentId, prompt, origin) => chat.wakeAgent(workspaceId, agentId, prompt, origin),
     () => chat.checkLimitFallbacks(),
     rt.checkChoice,
     (ws) => chat.endWorkspace(ws)
@@ -163,12 +162,9 @@ export function registerAgentTeam(server: Host, ctx: RouteContext, authState: Au
       return muxName ? (server.mux.capturePaneText?.(muxName) ?? null) : null;
     },
   });
-  server.chatIdleListener = (sessionId) => {
-    chat.notifyIdle(sessionId);
-    void nudgeIdleWorker(sessionId, async (id, prompt) => {
-      await injectJson(`/api/sessions/${encodeURIComponent(id)}/input`, { input: `${prompt}\r`, useMux: true });
-    }).catch((e) => console.warn('[tasks] idle worker:', e));
-  };
+  server.chatIdleListener = (sessionId) => chat.notifyIdle(sessionId);
+  server.chatWorkingListener = (sessionId) => chat.notifyWorking(sessionId);
+  rt.deps.tell = (task, text) => chat.tellTask(task, text);
   server.chatService = chat;
   registerChatRoutes(
     server.app,

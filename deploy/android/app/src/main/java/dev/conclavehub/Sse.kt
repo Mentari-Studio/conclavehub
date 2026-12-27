@@ -4,6 +4,8 @@ import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import kotlinx.coroutines.flow.first
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
@@ -11,6 +13,9 @@ import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+
+/** Waits until the app is on screen. What arrives behind another app has not been read, and needs no polling. */
+internal suspend fun Lifecycle.awaitFront() { currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) } }
 
 /** Server-sent events, line by line (the text/event-stream format). Pure, so it is unit tested. */
 class SseParser(private val onEvent: (name: String, data: String) -> Unit) {

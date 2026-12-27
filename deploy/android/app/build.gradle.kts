@@ -51,6 +51,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation("com.github.termux.termux-app:terminal-view:v0.118.3")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0") // QR scanner without Google services
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

@@ -109,6 +109,8 @@ export function highlight(code, lang) {
 
 /** `@channel`, `@here`, `@all`: notify the people in the channel, never an agent (server: chat-store BROAD_MENTIONS). */
 export const BROAD_MENTIONS = ['channel', 'here', 'all'];
+/** Other names for the workspace's lead (server: chat-store LEAD_ALIASES). */
+const LEAD_ALIASES = ['lead', 'leader', 'teamlead', 'team-lead', 'ketua'];
 /** Pure: the text has `@channel`, `@here` or `@all`. */
 export const hasBroadMention = (text) => /(?:^|[^\w@])@(?:channel|here|all)(?![\w-])/i.test(text);
 
@@ -264,7 +266,7 @@ export function isJumbo(text) {
 
 /**
  * Pure: the agents still answering my latest message in this list: the ones it went to (its @mentions,
- * else the DM's agent, else the lead) that are working and have not posted since. For "X is typing…".
+ * else the DM's agent) that are working and have not posted since. For "X is typing…".
  */
 export function pendingRepliers(messages, { me, agents, lead, dmAgent, working }) {
   let i = messages.length - 1;
@@ -276,7 +278,8 @@ export function pendingRepliers(messages, { me, agents, lead, dmAgent, working }
       new RegExp(`@(${a.id}|${a.name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})(?![\\w-])`).test(text)
     )
     .map((a) => a.id);
-  if (!to.length) to = dmAgent ? [dmAgent] : lead ? [lead] : [];
+  if (lead && !to.includes(lead) && new RegExp(`@(${LEAD_ALIASES.join('|')})(?![\\w-])`).test(text)) to.push(lead);
+  if (!to.length && dmAgent) to = [dmAgent];
   const answered = new Set(messages.slice(i + 1).map((m) => m.author.kind === 'agent' && m.author.id));
   return to.filter((a) => working(a) && !answered.has(a));
 }

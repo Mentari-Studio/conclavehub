@@ -14,7 +14,11 @@ import {
   deleteUserCharacter,
   getUserCharacter,
   getUserCharacterImage,
+  getUserMeetingCharacter,
+  getUserMeetingCharacterImage,
+  MeetingAsset,
   saveUserCharacter,
+  saveUserMeetingCharacter,
 } from '../../agents/character-store.js';
 import {
   AvatarChoiceSchema,
@@ -84,6 +88,37 @@ export function registerProfileRoutes(server: Host): void {
       return createErrorResponse(ApiErrorCode.NOT_FOUND, 'Character image not found');
     }
   });
+  // The one your own Live Room tile plays in the Android app, which cannot draw it: the web stores it here.
+  server.app.get('/api/conclavehub/profile/character/meeting', async (req, reply) => {
+    const data = await getUserMeetingCharacter(getAuthUser(req).username);
+    return reply.header('Cache-Control', 'no-store').send({ success: true, data });
+  });
+  server.app.get('/api/conclavehub/profile/character/meeting/:asset/:hash.webp', async (req, reply) => {
+    try {
+      const { asset, hash } = req.params as { asset: string; hash: string };
+      const bytes = await getUserMeetingCharacterImage(getAuthUser(req).username, MeetingAsset.parse(asset), hash);
+      return reply
+        .type('image/webp')
+        .header('X-Content-Type-Options', 'nosniff')
+        .header('Cache-Control', 'private, max-age=31536000, immutable')
+        .send(bytes);
+    } catch {
+      reply.code(404);
+      return createErrorResponse(ApiErrorCode.NOT_FOUND, 'Character image not found');
+    }
+  });
+  server.app.put(
+    '/api/conclavehub/profile/character/meeting',
+    { bodyLimit: CHARACTER_BODY_LIMIT },
+    async (req, reply) => {
+      try {
+        return { success: true, data: await saveUserMeetingCharacter(getAuthUser(req).username, req.body) };
+      } catch (err) {
+        reply.code(400);
+        return createErrorResponse(ApiErrorCode.INVALID_INPUT, (err as Error).message);
+      }
+    }
+  );
   server.app.put('/api/conclavehub/profile/character', { bodyLimit: CHARACTER_BODY_LIMIT }, async (req, reply) => {
     try {
       const user = getAuthUser(req).username;

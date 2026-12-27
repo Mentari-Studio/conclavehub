@@ -11,11 +11,12 @@ import { freeChain, freeModeApplies, isFreeCloudChoice, isFreeTierAgent } from '
 import { approvalInbox } from '../approval-inbox.js';
 import { SseEvent } from '../sse-events.js';
 import { getObservedPlanUsageReadings } from '../plan-usage-latest.js';
-import { createChatService, type ChatService } from '../chat-service.js';
+import { createChatService, NoModelNow, type ChatService } from '../chat-service.js';
 import { readDaemonConfig, recordDaemonRun } from '../../agents/daemon-settings.js';
 import { type Task, type TaskOrigin } from '../../agents/task-store.js';
 import { repositoryOfCase } from '../../agents/final-gate.js';
-import { delegate } from '../../agents/delegation.js';
+import { cancelTask, delegate, taskActivity } from '../../agents/delegation.js';
+import { ORG_ROOT } from '../../agents/org-store.js';
 import { listWorkspaces, type Workspace } from '../../agents/workspace-store.js';
 import { peopleDmFiles, sweepOrphanChatFiles } from '../../agents/chat-files.js';
 import { resolveCasePath } from '../routes/case-routes.js';
@@ -62,7 +63,7 @@ export function createChat(
     start: async (ws, agent, prompt) => {
       // Use the same quota-aware auto-router as delegated tasks (bench failover, free-mode, sensitive-data).
       const picked = await rt.deps.pickCli(chatTask(ws, agent), agent);
-      if ('hold' in picked) throw new Error(picked.hold);
+      if ('hold' in picked) throw picked.waiting ? new NoModelNow(picked.hold) : new Error(picked.hold);
       const viaEndpoint = picked.endpoint ? picked : undefined;
       const mode = picked.cli;
       const model = picked.model;
@@ -177,6 +178,9 @@ export function createChat(
     },
     bench: rt.deps.bench,
     stopSession: rt.deps.stopSession,
+    pulse: (id) => rt.pulseOf(id),
+    taskActivity: (task) => taskActivity(task, rt.deps),
+    cancelTask: (id) => cancelTask(id, ORG_ROOT, rt.deps),
     delegateStep: async (ws, step) => {
       // Each step gets its own worktree, merged before the next one starts.
       if (!ws.caseName || !(await repositoryOfCase(ws.caseName)))
@@ -186,6 +190,7 @@ export function createChat(
     broadcast: (ws, message) => server.broadcast(SseEvent.ChatMessage, { workspace: workspaceOfSpace(ws.id), message }),
     broadcastTyping: (event) =>
       server.broadcast(SseEvent.ChatTyping, { ...event, workspace: workspaceOfSpace(event.workspace) }),
+    questionAnswered: (d) => server.broadcast(SseEvent.ApprovalResolved, { id: d.id, status: d.status }),
     online: (username) => server.sse.isUserConnected(username),
     approvalStillPending: (id) => Boolean(approvalInbox.getById(id)),
   });
@@ -194,6 +199,9 @@ export function createChat(
 
 /** Quota failover, orphan file clean-up and the optional idle session reaper. */
 export function startChatTimers(server: Host, chat: ChatService): void {
+  server.cleanup.setInterval(() => void chat.sendWaiting().catch(() => {}), 30_000, {
+    description: 'chat messages waiting for a model',
+  });
   // Watch all active chat/Lead/DM agent sessions for quota hits on the same 15s cadence
   // as delegated task workers so ANY agent (not just delegated workers) fails over automatically.
   server.cleanup.setInterval(

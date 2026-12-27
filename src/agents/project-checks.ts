@@ -1,6 +1,6 @@
 /**
- * @fileoverview The machine judge of a plan: ConclaveHub offers a list of tools per language, the team's reviewer
- * picks from it, and the server runs the picked ones on every step's result. A choice without a test tool is refused,
+ * @fileoverview The machine judge of a plan: ConclaveHub offers a list of tools per language, the Lead picks
+ * from it for each sub-point, and the server runs the picked ones on its result. A choice without a test tool is refused,
  * and so is code that comes without tests: no model decides whether a result is good enough.
  */
 import { execFile } from 'node:child_process';
@@ -8,7 +8,6 @@ import { constants } from 'node:fs';
 import { access, readdir, readFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
-import { AgentStoreError } from './agent-store.js';
 import { getDoc, putDoc } from './conclavehub-db.js';
 import type { Task } from './task-store.js';
 import {
@@ -223,7 +222,7 @@ async function installed(bin: string): Promise<boolean> {
   return false;
 }
 
-/** The tools a reviewer may pick from: those of the project's languages, or all when nothing is built yet. */
+/** The tools a plan may pick from: those of the project's languages, or all when nothing is built yet. */
 async function offered(dir: string): Promise<Check[]> {
   const langs = languagesOf(await readProject(dir));
   const out: Check[] = [];
@@ -232,58 +231,25 @@ async function offered(dir: string): Promise<Check[]> {
   return out;
 }
 
-/** True when nothing was picked for this project yet, or it has gained a language since. */
-export async function needsChoice(caseName: string, dir: string): Promise<boolean> {
-  const chosen = chosenChecks(caseName);
-  if (!chosen) return true;
-  if (chosen.ids.includes(PLAN_TEST)) return false;
-  const covered = new Set(CHECKS.filter((c) => chosen.ids.includes(c.id)).map((c) => c.lang));
-  return languagesOf(await readProject(dir)).some((l) => l !== 'Make' && !covered.has(l));
-}
-
-/** The reviewer's task text: the plan and the list to pick from. */
-export async function choiceBrief(dir: string, plan: string, planTest?: string): Promise<string> {
-  const list = (await offered(dir)).map((c) => `- ${c.id} (${c.kind}, ${c.lang}): ${c.label}`);
-  if (planTest) list.push(`- ${PLAN_TEST} (test): the plan's own command, \`${planTest}\``);
-  return (
-    `Pick the tools ConclaveHub runs on every step of this plan. A step that fails one goes back to its maker.\n\n` +
-    `The plan:\n${plan}\n\nThe list:\n${list.join('\n')}\n\n` +
-    'Look at what the project uses, or what the plan will build it with, and pick each tool that fits it. A test tool ' +
-    'is required. A tool the project has not set up yet is set up by the first step. Change no file and run nothing. ' +
-    'Then call report_result with status "done", `checks` = the ids you picked, and one or two sentences why as the summary.'
-  );
-}
-
-/** Stores the reviewer's pick; refuses unknown ids and a pick without tests, so the reviewer corrects it at once. */
-export async function saveChoice(
-  caseName: string,
-  dir: string,
-  ids: string[] | undefined,
-  by: string,
-  planTest?: string
-): Promise<void> {
+/** What the Lead picks a step's tools from: id → kind, and a line for each to read. */
+export async function toolList(dir: string, planTest?: string): Promise<{ kinds: Map<string, string>; text: string }> {
   const list = await offered(dir);
-  const known = new Map(list.map((c) => [c.id, c.kind]));
-  if (planTest) known.set(PLAN_TEST, 'test');
-  const picked = [...new Set(ids ?? [])];
-  const unknown = picked.filter((id) => !known.has(id));
-  const why = !picked.length
-    ? 'report_result needs `checks`: the ids of the tools you picked'
-    : unknown.length
-      ? `not in the list: ${unknown.join(', ')}`
-      : known.size && ![...picked].some((id) => known.get(id) === 'test')
-        ? 'no test tool among them, and tests are required'
-        : '';
-  if (why)
-    throw new AgentStoreError(
-      `[CHECKS_REFUSED] ${why}. Pick from: ${[...known].map(([id, kind]) => `${id} (${kind})`).join(', ')}. Then call report_result again.`,
-      'invalid'
-    );
+  const kinds = new Map<string, string>(list.map((c) => [c.id, c.kind]));
+  const lines = list.map((c) => `- ${c.id} (${c.kind}, ${c.lang}): ${c.label}`);
+  if (planTest) {
+    kinds.set(PLAN_TEST, 'test');
+    lines.push(`- ${PLAN_TEST} (test): the plan's own command, \`${planTest}\``);
+  }
+  return { kinds, text: lines.join('\n') };
+}
+
+/** Stores what a checked plan picked for this project. */
+export function saveChoice(caseName: string, ids: string[], by: string, planTest?: string): void {
   const coverage = chosenChecks(caseName)?.coverage;
   const doc: ChosenChecks = {
-    ids: picked,
+    ids: [...new Set(ids)],
     by,
-    ...(picked.includes(PLAN_TEST) ? { planTest } : {}),
+    ...(ids.includes(PLAN_TEST) ? { planTest } : {}),
     ...(coverage === undefined ? {} : { coverage }),
   };
   putDoc('project-checks', caseName, doc, Date.now());
@@ -344,6 +310,22 @@ async function projectFiles(dir: string): Promise<string[] | undefined> {
   return stdout.split('\n').filter(Boolean);
 }
 
+const MAP_FILES = 60;
+/** What the project holds, told to an agent at its start: it must never take a search that failed for an empty project. */
+export async function fileMap(dir: string): Promise<string[]> {
+  const files = await projectFiles(dir).catch(() => undefined);
+  if (!files) return [];
+  if (!files.length) return ['Empty: no files yet.'];
+  if (files.length <= MAP_FILES) return [files.join(', ')];
+  const folders = new Map<string, number>();
+  for (const f of files) {
+    const top = f.includes('/') ? `${f.split('/').slice(0, -1).slice(0, 2).join('/')}/` : f;
+    folders.set(top, (folders.get(top) ?? 0) + 1);
+  }
+  const most = [...folders].sort((a, b) => b[1] - a[1]).slice(0, MAP_FILES);
+  return [`${files.length} files, most in: ${most.map(([f, n]) => (n > 1 ? `${f} (${n})` : f)).join(', ')}`];
+}
+
 export interface JudgeInput {
   caseName?: string;
   /** Where the result is: a worktree, or the main checkout. */
@@ -354,7 +336,7 @@ export interface JudgeInput {
   changed?: string[];
   /** The plan says what this step must test. */
   testsExpected?: string;
-  /** Only these tools (the final check: those that passed for a step). */
+  /** Only these tools: those of the step, or in the final check those that passed for one. */
   only?: string[];
   /** Only the tests, for one yes or no: pytest stops at the first red one, the rest would only wait out time limits. */
   testsOnly?: boolean;
@@ -384,6 +366,7 @@ export async function judge(input: JudgeInput): Promise<VerifyRunResult | null> 
   const failures: string[] = [];
   const passed: string[] = [];
   const known: string[] = [];
+  const failed: string[] = [];
   let exitCode = 1;
   const firstRed = input.testsOnly ? 'export PYTEST_ADDOPTS="$PYTEST_ADDOPTS -x"; ' : '';
   const run = async (c: Check, where: string, p: Project) =>
@@ -438,6 +421,7 @@ export async function judge(input: JudgeInput): Promise<VerifyRunResult | null> 
       }
     }
     exitCode = res.exitCode || 1;
+    failed.push(...(res.failed ?? []));
     failures.push(fault);
   }
   if (!failures.length && coverage !== undefined && chosen && input.caseName && coverage > (chosen.coverage ?? 0))
@@ -453,6 +437,7 @@ export async function judge(input: JudgeInput): Promise<VerifyRunResult | null> 
       .join('\n\n'),
     durationMs: Date.now() - started,
     passed,
+    ...(failed.length ? { failed } : {}),
     ...(known.length ? { known } : {}),
   };
 }
@@ -468,16 +453,17 @@ export async function verifyStep(task: Task): Promise<VerifyRunResult | null> {
     base,
     changed,
     testsExpected: task.testsExpected,
+    only: task.checks,
   });
   // No tool fits this project: the plan's own test command is still better than nothing.
   return res ?? (chosenChecks(task.caseName) ? null : verifyTaskResult(task));
 }
 
 /** What a worker is told about the tools its result meets; empty when none is known yet. */
-export function checksNote(caseName: string | undefined): string {
+export function checksNote(caseName: string | undefined, only?: string[]): string {
   const chosen = chosenChecks(caseName);
   if (!chosen) return '';
-  const names = chosen.ids.map((id) => {
+  const names = (only ?? chosen.ids).map((id) => {
     const c = CHECKS.find((x) => x.id === id);
     return c ? `${id} (${c.label})` : `${id} (${chosen.planTest ?? 'tests'})`;
   });

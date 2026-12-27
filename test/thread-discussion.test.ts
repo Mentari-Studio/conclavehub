@@ -62,6 +62,17 @@ describe('discussion turns (pure)', () => {
     expect(p).not.toContain('note');
     expect(p).toContain('channel "general", thread "m-1"');
   });
+
+  it('a planning meeting ends without a question to the user and in their language', () => {
+    const plan = startDiscussion({ ...o, topic: 'T', participants: ['a', 'b'], rounds: 1, adaptive: true }, 0);
+    const p = turnPrompt({ ...plan, phase: 'summary' }, 'Shop', (id) => id, []);
+    expect(p).toContain('Ask the user nothing');
+    expect(p).not.toContain('open questions');
+    expect(p.split('\n').at(-1)).toMatch(/language the user wrote in/);
+    const open = turnPrompt({ ...plan, adaptive: undefined, phase: 'summary' }, 'Shop', (id) => id, []);
+    expect(open).toContain('open questions');
+    expect(open).not.toContain('Ask the user nothing');
+  });
 });
 
 describe('discussion in the chat service', () => {

@@ -322,7 +322,7 @@ export function toolHookScriptPath(): string {
 }
 export async function writeStopHookScript(): Promise<void> {
   for (const [p, command] of [
-    [stopHookScriptPath(), agentStopHookCommand()],
+    [stopHookScriptPath(), agentStopHookCommand(true)],
     [toolHookScriptPath(), agentToolHookCommand()],
   ]) {
     const body = `#!/bin/sh\n${command}\n`;

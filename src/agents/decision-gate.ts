@@ -59,6 +59,15 @@ async function writeStore(items: DecisionItem[]): Promise<void> {
   await writeFileAtomic(storePath(), JSON.stringify(items.slice(0, MAX_ITEMS), null, 2));
 }
 
+/** Question id -> when its agent last looked for the answer (`ask_user` looks every 1.5 seconds, 10 minutes at most). */
+const asking = new Map<string, number>();
+export function noteAsking(d: DecisionItem): void {
+  if (d.status === 'pending') asking.set(d.id, Date.now());
+  else asking.delete(d.id);
+}
+/** Its agent still stands still for the answer; else the answer must go to it as a message. */
+export const stillAsking = (id: string): boolean => Date.now() - (asking.get(id) ?? 0) < 10_000;
+
 export async function listDecisions(filter?: {
   status?: DecisionStatus;
   workspaceId?: string;

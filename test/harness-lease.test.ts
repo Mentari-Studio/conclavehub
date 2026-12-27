@@ -38,7 +38,7 @@ function makeTask(id = 'task-1'): Task {
   };
 }
 
-describe('HarnessLeaseManager & auto-router fallback', () => {
+describe('HarnessLeaseManager & waiting for a provider', () => {
   it('enforces single holder per harness and releases cleanly', () => {
     const mgr = new HarnessLeaseManager();
     expect(mgr.tryAcquire('opencode', 'agent-a', { agentName: 'Alice', taskId: 't1' }).acquired).toBe(true);
@@ -62,48 +62,49 @@ describe('HarnessLeaseManager & auto-router fallback', () => {
     expect(providerOf({ cli: 'claude', model: 'opus' })).toBe('claude');
   });
 
-  it('auto-router skips leased harness and falls back to free model', async () => {
+  it('takes as many holders as the setting allows, and names who is waited for', () => {
     const mgr = new HarnessLeaseManager();
-    mgr.tryAcquire('opencode', 'agent-a', { agentName: 'Alice', taskId: 't1' });
-
-    const agentB = makeAgent('agent-b', [
-      { cli: 'opencode', model: 'opencode/qwen' },
-      { cli: 'claude', endpoint: 'nvidia-free', model: 'meta/llama-free', effort: 'low' },
-    ]);
-
-    const pick = createPickCli(
-      () => new Map(),
-      () => 1000,
-      undefined,
-      undefined,
-      undefined,
-      (c, _task, agent) => {
-        const holder = mgr.getHolder(providerOf(c));
-        return holder && holder.holderId !== agent.id ? `leased by ${holder.agentName ?? holder.holderId}` : undefined;
-      }
-    );
-
-    const choice = await pick(makeTask('t2'), agentB);
-    expect('hold' in choice).toBe(false);
-    if (!('hold' in choice)) {
-      expect(choice.endpoint).toBe('nvidia-free');
-      expect(choice.effort).toBe('low');
-      expect(choice.skipped).toContain('leased by Alice');
-    }
+    expect(mgr.tryAcquire('claude', 't1', { agentName: 'Alice' }, 2).acquired).toBe(true);
+    expect(mgr.tryAcquire('claude', 't2', { agentName: 'Bob' }, 2).acquired).toBe(true);
+    expect(mgr.tryAcquire('claude', 't3', { agentName: 'Cy' }, 2)).toMatchObject({
+      acquired: false,
+      holder: { agentName: 'Alice' },
+    });
+    expect(mgr.blockedBy('claude', 't1', 2)).toBeUndefined();
+    mgr.release('claude', 't1');
+    expect(mgr.tryAcquire('claude', 't3', undefined, 2).acquired).toBe(true);
   });
 
-  it('big work waits for the busy model instead of starting on a free cloud model', async () => {
-    const chain = [{ cli: 'claude' }, { cli: 'opencode', endpoint: 'or', model: 'a:free' }];
-    const pick = createPickCli(
+  const free = (c: { model?: string }) => !!c.model?.endsWith(':free');
+  const pickWith = (busy: string[]) =>
+    createPickCli(
       () => new Map(),
       () => 1000,
       undefined,
-      async () => (c) => !!c.model?.endsWith(':free'),
+      async () => free,
       undefined,
-      (c) => (c.cli === 'claude' ? 'in use by Alice' : undefined)
+      (c) => (busy.includes(c.model ?? c.cli) ? 'in use by Alice' : undefined)
     );
-    const big = { ...makeTask('t3'), brief: 'x'.repeat(700) };
-    expect(await pick(big, makeAgent('b', chain))).toEqual({ hold: 'waiting for its turn: in use by Alice' });
-    expect(await pick({ ...makeTask('t4'), brief: 'small' }, makeAgent('b', chain))).toMatchObject({ model: 'a:free' });
+  const chain = [
+    { cli: 'claude' },
+    { cli: 'opencode', endpoint: 'or', model: 'a:free' },
+    { cli: 'opencode', endpoint: 'nv', model: 'b:free' },
+  ];
+
+  it('waits for a provider in use instead of moving to the next model', async () => {
+    expect(await pickWith(['claude'])(makeTask('t2'), makeAgent('b', chain))).toEqual({
+      hold: 'waiting for its turn: in use by Alice',
+      waiting: 'provider',
+    });
+  });
+
+  it('never makes a chat answer wait behind a task', async () => {
+    expect(await pickWith(['claude'])(makeTask('chat-shop-b'), makeAgent('b', chain))).toMatchObject({ cli: 'claude' });
+  });
+
+  it('lets free models stand in for each other, and waits only when all are in use', async () => {
+    const pool = makeAgent('b', chain.slice(1));
+    expect(await pickWith(['a:free'])(makeTask('t2'), pool)).toMatchObject({ model: 'b:free' });
+    expect(await pickWith(['a:free', 'b:free'])(makeTask('t2'), pool)).toMatchObject({ waiting: 'provider' });
   });
 });

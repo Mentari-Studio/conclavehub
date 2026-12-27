@@ -63,6 +63,16 @@ export const CliChoiceSchema = z
   })
   .strict();
 
+/** How far the server goes by itself (owner decision 2026-12-27: one task per provider, so no two empty it mid-work). */
+const LIMITS = {
+  tasksPerProvider: z.number().int().min(1).max(10).default(1),
+  /** Half-done work goes on with the agent's next model this often. */
+  maxHandedOn: z.number().int().min(1).max(10).default(3),
+  /** The lead says what to change this often; then `afterRevisions` decides. */
+  maxRevisions: z.number().int().min(1).max(10).default(2),
+  afterRevisions: z.enum(['user', 'lead']).default('user'),
+};
+
 const QuotaSchema = z
   .object({
     minRemainingPct: z.number().min(0).max(100).default(10),
@@ -73,6 +83,7 @@ const QuotaSchema = z
     defaultWorkerCliChain: z.array(CliChoiceSchema).max(16).default([]),
     // Automatically append discovered $0 free models to the tail of fallback chains when enabled.
     autoAppendFreeFallback: z.boolean().default(false),
+    ...LIMITS,
     // Key: source, or `source#model` (limit-rules.ts). `level` = consecutive backoff hits.
     bench: z
       .record(
@@ -85,8 +96,10 @@ const QuotaSchema = z
 export type QuotaConfig = z.infer<typeof QuotaSchema>;
 
 export async function readQuota(): Promise<QuotaConfig> {
-  return QuotaSchema.parse(getDoc('quota', 'global') ?? {});
+  return taskLimits();
 }
+
+export const taskLimits = (): QuotaConfig => QuotaSchema.parse(getDoc('quota', 'global') ?? {});
 
 /**
  * Benches a source until `until` (its reset, when known); `until` undefined = exponential backoff from the
@@ -114,14 +127,17 @@ export function benchSource(
  * The user's floors: the global minimum and per-source ones (an absent source uses the global). Benches
  * are kept; `unbench` drops the named ones (the user lets a benched source run again).
  */
-export function writeQuota(input: {
-  minRemainingPct?: number;
-  sources?: Record<string, { minRemainingPct: number }>;
-  defaultCliChain?: Array<{ cli: string; model?: string; endpoint?: string; effort?: string }>;
-  defaultWorkerCliChain?: Array<{ cli: string; model?: string; endpoint?: string; effort?: string }>;
-  autoAppendFreeFallback?: boolean;
-  unbench?: string[];
-}): Promise<QuotaConfig> {
+type LimitsPatch = Partial<Pick<QuotaConfig, keyof typeof LIMITS>>;
+export function writeQuota(
+  input: LimitsPatch & {
+    minRemainingPct?: number;
+    sources?: Record<string, { minRemainingPct: number }>;
+    defaultCliChain?: Array<{ cli: string; model?: string; endpoint?: string; effort?: string }>;
+    defaultWorkerCliChain?: Array<{ cli: string; model?: string; endpoint?: string; effort?: string }>;
+    autoAppendFreeFallback?: boolean;
+    unbench?: string[];
+  }
+): Promise<QuotaConfig> {
   return serialized(async () => {
     const q = QuotaSchema.parse(getDoc('quota', 'global') ?? {});
     if (input.minRemainingPct !== undefined) q.minRemainingPct = input.minRemainingPct;
@@ -131,6 +147,8 @@ export function writeQuota(input: {
     if (input.defaultWorkerCliChain !== undefined)
       q.defaultWorkerCliChain = z.array(CliChoiceSchema).max(16).parse(input.defaultWorkerCliChain);
     if (input.autoAppendFreeFallback !== undefined) q.autoAppendFreeFallback = input.autoAppendFreeFallback;
+    for (const k of Object.keys(LIMITS) as (keyof LimitsPatch)[])
+      if (input[k] !== undefined) Object.assign(q, { [k]: input[k] });
     for (const k of input.unbench ?? []) delete q.bench[k];
     putDoc('quota', 'global', q);
     return q;
@@ -528,6 +546,15 @@ export function sourceBlocked(
 ): string | undefined {
   const b = quota.bench[source];
   if (b && b.until > now) return `${source} benched until ${new Date(b.until).toISOString()}: ${b.reason}`;
+  return belowFloor(source, readings, quota);
+}
+
+/** What takes work off a model it runs on: the quota only. A bench is about the next start (one CLI died, one refusal). */
+export function belowFloor(
+  source: string,
+  readings: Map<string, UsageReading>,
+  quota: QuotaConfig
+): string | undefined {
   const r = readings.get(source);
   const min = quota.sources[source]?.minRemainingPct ?? quota.minRemainingPct;
   if (r?.remainingPct !== undefined && r.remainingPct < min)

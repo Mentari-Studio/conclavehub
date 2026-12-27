@@ -9,5 +9,5 @@ export function actionLabel(label, count) {
 }
 
 export function taskNeedsAction(task) {
-  return task.state === 'failed' || task.state === 'review';
+  return task.state === 'failed' || task.state === 'review' || task.waiting === 'budget';
 }

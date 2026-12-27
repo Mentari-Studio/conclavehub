@@ -398,6 +398,8 @@ export const CONCLAVEHUB_PUBLIC_ROUTES: ReadonlySet<string> = new Set([
   'GET /api/conclavehub/state',
   'POST /api/conclavehub/setup-admin',
   'GET /api/crypto/public-key',
+  // The Android app trades a scanned QR code for its token: the single-use code is the credential.
+  'POST /api/auth/pair/claim',
   'GET /api/auth/sso/status',
   'GET /api/auth/sso/login',
   'GET /api/auth/sso/callback',

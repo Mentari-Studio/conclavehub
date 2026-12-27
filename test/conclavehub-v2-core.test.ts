@@ -18,6 +18,7 @@ import { dreamAgent, jaccardSimilarity, readDreamDiary, runDreamPipeline } from 
 import { archiveStaleSkills, saveSkill, setSkillState, staleSkills } from '../src/agents/skill-store.js';
 import { getTopology, listTopologies } from '../src/agents/topologies.js';
 import {
+  addSummary,
   closeSessionIndex,
   indexMemoryDocs,
   recallRelevantContext,
@@ -322,5 +323,15 @@ describe('Cross-CLI transcript parsing & unified memory FTS5 recall', () => {
     const hits = await recallRelevantContext('coder', 'billing webhook idempotency advisory locks');
     expect(hits.length).toBeGreaterThanOrEqual(1);
     expect(hits[0].toLowerCase()).toContain('advisory');
+  });
+
+  it('recalls nothing for common words alone, and only this project and the own notes', async () => {
+    const said = 'Apa yang paling menentukan: struk kasir dicetak lewat printer bluetooth';
+    addSummary('coder', 's-1', said, { caseName: 'kasir' });
+    addSummary('coder', 's-2', said, { caseName: 'kasir' });
+    const recall = (q: string, caseName: string) => recallRelevantContext('coder', q, { caseName });
+    expect(await recall('Bagian ini yang paling perlu dites apa?', 'kasir')).toEqual([]);
+    expect(await recall('Kenapa printer bluetooth mati?', 'kasir')).toHaveLength(1);
+    expect(await recall('Kenapa printer bluetooth mati?', 'toko')).toEqual([]);
   });
 });

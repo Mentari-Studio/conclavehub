@@ -19,6 +19,8 @@ describe('skill store', () => {
     const { meta: back, body } = parseSkill(formatSkill(meta, 'Step 1'), 'x');
     expect(back).toMatchObject(meta);
     expect(body).toBe('Step 1');
+    const folded = parseSkill('---\nname: brief\ndescription: >\n  Short\n  answers.\nversion: 3\n---\nBody', 'x').meta;
+    expect(folded).toMatchObject({ name: 'brief', description: 'Short answers.', version: 3 });
   });
 
   it('auto-approves clean skills, drafts scan hits, versions edits, indexes active ones', async () => {

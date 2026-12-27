@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
@@ -110,14 +111,28 @@ private fun App(api: Api, focused: Boolean, destination: ChatDestination?, consu
         }
     }
 
-    LaunchedEffect(Unit) {
-        boot = if (url.isEmpty()) Boot(false, false, null) else try {
-            api.boot(url)
-        } catch (err: CancellationException) {
-            throw err
-        } catch (err: Exception) {
-            error = err.message
-            Boot(false, false, null)
+    var offline by remember { mutableStateOf<String?>(null) }
+    var retry by remember { mutableStateOf(0) }
+    val activity = androidx.activity.compose.LocalActivity.current
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(retry) {
+        if (url.isEmpty()) boot = Boot(false, false, null)
+        while (boot == null) {
+            try {
+                boot = api.boot(url)
+            } catch (err: CancellationException) {
+                throw err
+            } catch (err: Exception) {
+                // The saved sign-in is still good: wait for the server instead of asking for the password.
+                if (api.loggedIn) {
+                    offline = connectError(err)
+                    delay(5000)
+                    lifecycle.awaitFront()
+                } else {
+                    error = connectError(err)
+                    boot = Boot(false, false, null)
+                }
+            }
         }
     }
 
@@ -130,11 +145,15 @@ private fun App(api: Api, focused: Boolean, destination: ChatDestination?, consu
 
     val gate = routeGate(boot)
     when (gate) {
-        Gate.Loading -> Text("Loading ConclaveHub…", Modifier.padding(40.dp), color = Web.muted)
+        Gate.Loading -> offline?.let { reason ->
+            OfflineScreen(url, reason, { retry++ }) { boot = Boot(false, false, null) }
+        } ?: Text("Loading ConclaveHub…", Modifier.padding(40.dp), color = Web.muted)
         Gate.Admin, Gate.SignIn -> key(gate) {
             AuthScreen(api, url, { url = it }, gate == Gate.Admin, error) { boot = it; error = null }
         }
         Gate.Setup, Gate.Profile, Gate.Ready -> {
+            // Android 11 and older end the app on the last Back, and its notifications with it. Leave it running, like Home does.
+            BackHandler { activity?.moveTaskToBack(true) }
             BackHandler(gate == Gate.Ready && nav.canGoBack, nav::pop)
             val account = requireNotNull(boot?.account)
             val density = LocalDensity.current

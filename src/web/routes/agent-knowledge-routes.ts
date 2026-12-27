@@ -33,6 +33,7 @@ import { readCustomModelHosts } from '../../custom-model-hosts.js';
 import { firstThreatMessage } from '../../agents/text-safety.js';
 import {
   SKILL_NAME_PATTERN,
+  getOwnSkill,
   getSkill,
   listSkills,
   noteSkillUse,
@@ -301,7 +302,9 @@ export function registerAgentKnowledgeRoutes(app: FastifyInstance): void {
       if (c.writer !== 'human')
         throw new AgentStoreError('Only the user approves, archives or pins skills', 'forbidden');
       const b = SkillStateSchema.parse(req.body ?? {});
-      return { success: true, data: await setSkillState(c.agent.id, req.params.name ?? '', b, 'human') };
+      const name = req.params.name ?? '';
+      const owner = (await getOwnSkill(c.agent.id, name)) ? c.agent.id : null;
+      return { success: true, data: await setSkillState(owner, name, b, 'human') };
     } catch (err) {
       return agentErrorReply(reply, err);
     }

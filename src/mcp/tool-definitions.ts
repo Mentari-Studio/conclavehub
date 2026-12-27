@@ -626,7 +626,7 @@ const AGENT_TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: 'accept_task',
     title: 'Accept a checked worker result',
-    description: 'Lead only: after checking a free-tier worker result (state "review"), mark the task as done.',
+    description: 'Lead only: mark a worker result in state "review" as done. Refused while its tests are red.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -642,7 +642,7 @@ const AGENT_TOOL_DEFINITIONS: ToolDefinition[] = [
     name: 'reject_task',
     title: 'Reject a checked worker result',
     description:
-      'Lead only: reject a free-tier worker result (state "review") with what failed so the task does not count as done.',
+      'Lead only: the task revision of a result in state "review". Write only where it is wrong and how to solve it, in one to three short sentences; a worker then does that.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -678,11 +678,27 @@ const AGENT_TOOL_DEFINITIONS: ToolDefinition[] = [
           description:
             'Faults you found in finished work of others, one line each. The plan stays open until they are fixed.',
         },
-        checks: {
+        test_files: {
           type: 'array',
-          items: { type: 'string', maxLength: 60 },
-          maxItems: 30,
-          description: 'Only when the task asks you to pick tools: their ids.',
+          maxItems: 41,
+          description:
+            'Only when the task asks you to write the tests of a checklist: which files test which number, or "final".',
+          items: {
+            type: 'object',
+            properties: {
+              step: { type: 'string', maxLength: 10, description: 'Checklist number such as "1.2", or "final"' },
+              files: { type: 'array', items: { type: 'string', maxLength: 500 }, minItems: 1, maxItems: 100 },
+              expects: {
+                type: 'array',
+                items: { type: 'string', maxLength: 300 },
+                minItems: 1,
+                maxItems: 30,
+                description: 'One plain sentence per test, in the language of the user, of what must happen',
+              },
+            },
+            required: ['step', 'files', 'expects'],
+            additionalProperties: false,
+          },
         },
         skipped_drills: {
           type: 'array',
@@ -785,6 +801,8 @@ const AGENT_TOOL_DEFINITIONS: ToolDefinition[] = [
         brief: { type: 'string', minLength: 1, maxLength: 20000 },
         scope: { type: 'string', minLength: 1, maxLength: 2000, description: 'Files or modules the worker may change' },
         acceptance_criteria: { type: 'string', minLength: 1, maxLength: 2000 },
+        deadline_minutes: { type: 'integer', minimum: 1, maximum: 1440, description: 'Only when the user names one' },
+        budget_usd: { type: 'number', minimum: 0, maximum: 1000, description: 'Only when the user names one' },
       },
       required: ['channel', 'thread', 'to', 'title', 'brief', 'scope', 'acceptance_criteria'],
       additionalProperties: false,
@@ -850,7 +868,7 @@ const AGENT_TOOL_DEFINITIONS: ToolDefinition[] = [
     name: 'lead_propose_plan',
     title: 'Propose an execution plan for user approval (Lead)',
     description:
-      'Present a concise step-by-step Plan card in the thread awaiting user approval. Give every step a worker: once approved, ConclaveHub hands the steps out itself, in order. Work that passes the tests is merged without you; you check the results that add or change tests. Pass message_id to update your existing lead_clarify message in place, or omit it to post a new plan message.',
+      'Present the checklist as a card in the thread. Split every point into sub-points small enough for one worker (1.1, 1.2, 2.1, ...); say for each what it waits for, its files, what must hold and which tools check it. ConclaveHub refuses a checklist that cannot run. The reviewer (or you, without one) then writes the tests, the user approves checklist and tests together, and ConclaveHub hands the work out itself. Work that passes its tests is merged without you. Call it again with message_id when the user wants the checklist changed. Pass message_id to update your existing lead_clarify message in place, or omit it to post a new plan message.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -867,10 +885,12 @@ const AGENT_TOOL_DEFINITIONS: ToolDefinition[] = [
         steps: {
           type: 'array',
           minItems: 1,
-          maxItems: 20,
+          maxItems: 40,
           items: {
             type: 'object',
             properties: {
+              no: { type: 'string', maxLength: 8, description: 'Its number, e.g. "1.2"' },
+              point: { type: 'string', maxLength: 200, description: 'Heading of the point, on its first sub-point' },
               title: { type: 'string', maxLength: 240 },
               detail: { type: 'string', maxLength: 500 },
               worker: { type: 'string', maxLength: 80, description: 'Agent id who does this step' },
@@ -878,14 +898,30 @@ const AGENT_TOOL_DEFINITIONS: ToolDefinition[] = [
                 type: 'string',
                 maxLength: 500,
                 description:
-                  'What must be tested for this step: normal cases, edge cases, errors, and how someone could get around a rule',
+                  'What must hold when it is done: normal cases, edge cases, errors, and how someone could get around a rule',
               },
-              parallel: {
-                type: 'boolean',
-                description: 'True only when it can run at the same time as the step before it, on other files',
+              waits_for: {
+                type: 'array',
+                items: { type: 'string', maxLength: 8 },
+                maxItems: 40,
+                description:
+                  'Numbers that must be done first ("1.1", or "1" for all of point 1). [] = it can run on its own, at the same time as others.',
+              },
+              checks: {
+                type: 'array',
+                items: { type: 'string', maxLength: 60 },
+                maxItems: 30,
+                description:
+                  'Ids of the tools that check it, from the list ConclaveHub gave you; a test tool among them',
+              },
+              files: {
+                type: 'array',
+                items: { type: 'string', maxLength: 300 },
+                maxItems: 40,
+                description: 'Files or folders it changes. Two that can run at the same time may not share any.',
               },
             },
-            required: ['title'],
+            required: ['no', 'title', 'worker', 'tests', 'waits_for'],
             additionalProperties: false,
           },
         },

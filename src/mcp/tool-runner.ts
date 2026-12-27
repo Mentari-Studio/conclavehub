@@ -145,6 +145,14 @@ function readBool(args: Record<string, unknown>, key: string, fallback: boolean)
   return value;
 }
 
+/** The limits of a task, where it goes over HTTP. */
+function taskLimits(args: Record<string, unknown>): { deadlineMinutes?: number; budgetUsd?: number } {
+  return {
+    ...(args.deadline_minutes !== undefined ? { deadlineMinutes: readInt(args, 'deadline_minutes', 60, 1, 1440) } : {}),
+    ...(typeof args.budget_usd === 'number' ? { budgetUsd: args.budget_usd } : {}),
+  };
+}
+
 function readInt(args: Record<string, unknown>, key: string, fallback: number, min: number, max: number): number {
   const value = args[key];
   if (value === undefined || value === null) return fallback;
@@ -186,14 +194,22 @@ export function createToolRunner(deps: ToolRunnerDeps) {
 
   async function call(options: RequestOptions, signal?: AbortSignal): Promise<ApiResponse> {
     const ctx = context();
-    try {
-      return await deps.request(ctx, { ...options, signal });
-    } catch (err) {
-      if (signal?.aborted) throw err;
-      throw new ToolError(
-        `Cannot reach ConclaveHub at ${ctx.apiUrl}: ${describeRequestError(err)}. Check that it is running. If every call ` +
-          'fails at once, a sandbox around this MCP server may be blocking network access to this machine.'
-      );
+    for (let retries = 10; ; retries--) {
+      try {
+        return await deps.request(ctx, { ...options, signal });
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        // Refused = nothing was received, so asking again is safe: ConclaveHub restarts within seconds, and an agent
+        // that is told it is gone stops working.
+        if (retries && (err as { code?: unknown } | undefined)?.code === 'ECONNREFUSED') {
+          await new Promise((r) => setTimeout(r, 2000));
+          continue;
+        }
+        throw new ToolError(
+          `Cannot reach ConclaveHub at ${ctx.apiUrl}: ${describeRequestError(err)}. Check that it is running. If every call ` +
+            'fails at once, a sandbox around this MCP server may be blocking network access to this machine.'
+        );
+      }
     }
   }
 
@@ -661,8 +677,7 @@ export function createToolRunner(deps: ToolRunnerDeps) {
         const depsList = args.depends_on.filter((x): x is string => typeof x === 'string' && x.length > 0).slice(0, 20);
         if (depsList.length > 0) body.dependsOn = depsList;
       }
-      if (args.deadline_minutes !== undefined) body.deadlineMinutes = readInt(args, 'deadline_minutes', 60, 1, 1440);
-      if (typeof args.budget_usd === 'number') body.budgetUsd = args.budget_usd;
+      Object.assign(body, taskLimits(args));
       return agentCall({ method: 'POST', path: '/api/agents/self/delegate', body }, signal);
     },
     async task_status(args, signal) {
@@ -714,7 +729,7 @@ export function createToolRunner(deps: ToolRunnerDeps) {
     },
     async reject_task(args, signal) {
       const id = readString(args, 'task_id', { required: true, max: 60 })!;
-      const reason = readString(args, 'reason', { required: true, max: 1000 })!;
+      const reason = readString(args, 'reason', { required: true, max: 4000 })!;
       return agentCall(
         {
           method: 'POST',
@@ -735,7 +750,7 @@ export function createToolRunner(deps: ToolRunnerDeps) {
         ? args.needs_fix.filter((f) => typeof f === 'string' && f.trim())
         : [];
       if (fixes.length) body.needs_fix = fixes.slice(0, 20);
-      if (Array.isArray(args.checks)) body.checks = args.checks.filter((c) => typeof c === 'string').slice(0, 30);
+      if (Array.isArray(args.test_files)) body.test_files = args.test_files.slice(0, 41);
       if (Array.isArray(args.skipped_drills))
         body.skipped_drills = args.skipped_drills.filter((d) => typeof d === 'string').slice(0, 20);
       return agentCall({ method: 'POST', path: '/api/agents/self/report', body }, signal);
@@ -801,6 +816,7 @@ export function createToolRunner(deps: ToolRunnerDeps) {
         scope: readString(args, 'scope', { required: true, max: 2000 }),
         acceptanceCriteria: readString(args, 'acceptance_criteria', { required: true, max: 2000 }),
         planStepId: 'step-1',
+        ...taskLimits(args),
       };
       await agentCall(
         {
@@ -869,7 +885,11 @@ export function createToolRunner(deps: ToolRunnerDeps) {
       const subtitle = readString(args, 'subtitle', { max: 300 });
       const text = readString(args, 'text', { max: 2000 }) || `Proposed execution plan for "${title}":`;
       const verify = readString(args, 'verify', { max: 300 });
-      const steps = Array.isArray(args.steps) ? args.steps : [];
+      const raw = (Array.isArray(args.steps) ? args.steps : []) as Record<string, unknown>[];
+      const steps = raw.map(({ waits_for, ...s }) => ({
+        ...s,
+        ...(waits_for === undefined ? {} : { waitsFor: waits_for }),
+      }));
       const rawNotes = Array.isArray(args.research_notes) ? args.research_notes : [];
       const researchNotes = rawNotes
         .filter((n): n is Record<string, unknown> => Boolean(n && typeof n === 'object'))
@@ -877,7 +897,7 @@ export function createToolRunner(deps: ToolRunnerDeps) {
         .filter((n) => n.source && n.summary);
       const tasks = steps.map((s: Record<string, unknown>, idx: number) => ({
         id: `step-${idx + 1}`,
-        label: s.worker ? `${String(s.worker)} — ${String(s.title || '')}` : String(s.title || ''),
+        label: [s.no, s.worker && `${String(s.worker)} —`, s.title].filter(Boolean).map(String).join(' ').slice(0, 300),
         status: 'pending' as const,
       }));
       const leadWorkflow = {
@@ -1341,7 +1361,11 @@ export function createToolRunner(deps: ToolRunnerDeps) {
           return structuredResult({ id: item.id, status: 'dismissed', answer: '' });
         }
       }
-      return structuredResult({ id: item.id, status: 'timeout', note: 'Decision timed out before being answered.' });
+      return structuredResult({
+        id: item.id,
+        status: 'timeout',
+        note: 'Not answered yet. The question stays open and the answer reaches you as a message: do not decide it yourself, end your turn.',
+      });
     },
     async resolve_decision(args, signal) {
       const id = readString(args, 'decision_id', { required: true, max: 80 })!;

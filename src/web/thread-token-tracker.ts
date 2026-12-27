@@ -31,6 +31,8 @@ export function createThreadTokenTracker(deps: {
   const readers = new Map<string, Reader>();
   const scans = new Map<string, Promise<void>>();
   const interrupting = new Set<string>();
+  /** Output tokens of a session, per usage report: a CLI revises one while it streams. */
+  const outputs = new Map<string, Map<string, number>>();
   let restored = false;
   const restore = () => {
     if (restored) return;
@@ -85,6 +87,10 @@ export function createThreadTokenTracker(deps: {
         const eventId = createHash('sha256')
           .update(JSON.stringify([entry.id, path, stableKey, key?.startsWith('usage:') ? null : event.at]))
           .digest('hex');
+        if (event.breakdown) {
+          const own = outputs.get(entry.id) ?? new Map<string, number>();
+          outputs.set(entry.id, own.set(eventId, Math.max(own.get(eventId) ?? 0, event.breakdown.output)));
+        }
         const crossed = recordThreadTokens(mark.origin, eventId, event.tokens, event.breakdown);
         if (crossed) await deps.crossed(crossed).catch(() => {});
       }
@@ -103,6 +109,10 @@ export function createThreadTokenTracker(deps: {
 
   return {
     track,
+    output(id: string): number | undefined {
+      const own = outputs.get(id);
+      return own && [...own.values()].reduce((a, b) => a + b, 0);
+    },
     async refresh() {
       restore();
       await Promise.all(
@@ -134,6 +144,7 @@ export function createThreadTokenTracker(deps: {
       readers.get(id)?.read.close();
       readers.delete(id);
       sessions.delete(id);
+      outputs.delete(id);
       deleteDoc('thread-token-session', id);
     },
     async dispose() {

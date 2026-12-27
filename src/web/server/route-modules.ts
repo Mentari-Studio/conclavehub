@@ -36,6 +36,7 @@ import {
   registerMeRoutes,
   registerSsoRoutes,
   registerDeviceTokenRoutes,
+  registerDevicePairRoutes,
   registerAgentRoutes,
   registerAgentKnowledgeRoutes,
   registerAgentSkillRoutes,
@@ -72,6 +73,7 @@ type Host = Pick<
   | 'discordBridge'
   | 'editHistorySync'
   | 'gitFetchScheduler'
+  | 'host'
   | 'https'
   | 'lastResponseFor'
   | 'matrixBridge'
@@ -135,6 +137,7 @@ export function registerSessionAndCaseRoutes(server: Host, ctx: RouteContext): v
   registerMeRoutes(server.app, ctx);
   registerSsoRoutes(server.app, ctx);
   registerDeviceTokenRoutes(server.app);
+  registerDevicePairRoutes(server.app, ctx, server);
   registerAndroidOtaRoutes(server.app, ctx);
   registerAgentRoutes(server.app, ctx);
   registerAgentKnowledgeRoutes(server.app);

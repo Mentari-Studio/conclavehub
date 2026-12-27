@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -502,8 +503,10 @@ internal fun WorkspaceScreen(api: Api, live: Live, screen: Screen.Space, nav: Na
         }
     }
     val newest = messages.lastOrNull()?.ts ?: 0L
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(path, newest, onLatest, seenRead, manualUnread, settings, jumpTarget) {
         if (settings || !onLatest || manualUnread || newest == 0L || seenRead == null || jumpTarget != null) return@LaunchedEffect
+        lifecycle.awaitFront()
         apiAttempt(nav, ::fail) { read(channel, newest) }
     }
     LaunchedEffect(threadId, path, generation) {
@@ -522,6 +525,7 @@ internal fun WorkspaceScreen(api: Api, live: Live, screen: Screen.Space, nav: Na
     LaunchedEffect(threadId, latestReply) {
         val root = threadId ?: return@LaunchedEffect
         val at = latestReply ?: return@LaunchedEffect
+        lifecycle.awaitFront()
         apiAttempt(nav, {}) { markThreads(mapOf(root to at)) }
     }
 
@@ -793,24 +797,29 @@ internal fun WorkspaceScreen(api: Api, live: Live, screen: Screen.Space, nav: Na
             }
         }
     }
-    val threadPane: @Composable (Modifier, String, Boolean) -> Unit = { mod, rootId, canWiden ->
-        Column(mod) {
-            val room = liveRoom?.takeIf { it.workspace == ws.id && it.channel == channel && it.thread == rootId }
-            val live0 = room?.let { threadLive[it.key] }
-            if (room != null && live0 != null && !roomChat) {
-                val root = messages.find { it.id == rootId } ?: replies.find { it.id == rootId }
+    // Wide screens show the thread beside the Live Room, as the web does; others switch between the two.
+    val threadBeside = LocalConfiguration.current.screenWidthDp > ROOM_BESIDE
+    val threadPane: @Composable (Modifier, String, Boolean) -> Unit = { outer, rootId, canWiden -> Row(outer) {
+        val room = liveRoom?.takeIf { it.workspace == ws.id && it.channel == channel && it.thread == rootId }
+        val live0 = room?.let { threadLive[it.key] }
+        val inRoom = room != null && live0 != null
+        if (room != null && live0 != null && (threadBeside || !roomChat)) {
+            val root = messages.find { it.id == rootId } ?: replies.find { it.id == rootId }
+            Box(Modifier.weight(1f).fillMaxHeight()) {
                 ThreadLiveRoom(api, nav, live, room, live0, agents, channelLink(api, ws.id, channel) + "?m=" + enc(rootId),
-                    title = firstChatLine(root?.text.orEmpty()).ifBlank { ch.label }, me = account, said = replies.lastOrNull(), compact = !desktop,
-                    onThread = { roomChat = true }, onClose = {
+                    title = firstChatLine(root?.text.orEmpty()).ifBlank { ch.label }, workspace = ws.name, me = account,
+                    turns = replies.filter { it.id != rootId && !it.deleted && it.text.isNotBlank() }, speaker = talkSpeaker,
+                    threadOpen = roomChat, onThread = { roomChat = it }, onClose = {
                         if (live0.live) pipRoom = room
                         liveRoom = null
                     })
-                return@Column
             }
+        }
+        if (!inRoom || roomChat) Column((if (inRoom && threadBeside) Modifier.width(380.dp) else Modifier.weight(1f)).fillMaxHeight().background(Web.surface)) {
             Bar("Thread", ch.label, null) {
-                if (live0 != null) QuietButton({ roomChat = false }) { Text("Live Room") }
-                if (canWiden) PanelWidthButton(threadWide) { threadWide = !threadWide }
-                ShellIcon("Close Thread", CLOSE_ICON) { closeThread() }
+                if (inRoom && !threadBeside) QuietButton({ roomChat = false }) { Text("Live Room") }
+                if (canWiden && !inRoom) PanelWidthButton(threadWide) { threadWide = !threadWide }
+                ShellIcon("Close Thread", CLOSE_ICON) { if (inRoom && threadBeside) roomChat = false else closeThread() }
             }
             key(rootId) {
                 val root = messages.find { it.id == rootId } ?: replies.find { it.id == rootId }
@@ -853,7 +862,7 @@ internal fun WorkspaceScreen(api: Api, live: Live, screen: Screen.Space, nav: Na
                 }
             }
         }
-    }
+    } }
 
     CompositionLocalProvider(LocalChatLink provides ::openChatLink, LocalCustomEmoji provides CustomEmojiState(api, customEmojiNames),
         LocalMentions provides mentionNames) {
@@ -898,7 +907,7 @@ internal fun WorkspaceScreen(api: Api, live: Live, screen: Screen.Space, nav: Na
                 }
             }
 
-            val inRoom = !roomChat && showThreadFull && liveRoom?.let { it.workspace == ws.id && it.channel == channel && it.thread == threadId && it.key in threadLive } == true
+            val inRoom = (threadBeside || !roomChat) && showThreadFull && liveRoom?.let { it.workspace == ws.id && it.channel == channel && it.thread == threadId && it.key in threadLive } == true
             Row(Modifier.fillMaxSize()) {
                 if (desktop && !inRoom) {
                     sidebar(Modifier.width(side).fillMaxHeight())
@@ -1065,7 +1074,7 @@ private fun ChannelIntro(ws: Workspace, channel: Channel, admin: Boolean, guest:
             channel.id == "tasks" -> "Work agents hand to each other shows up here, one thread per task."
             channel.readOnly -> "Read-only channel. Admins post updates here; agents can read but never reply."
             else -> "Write here to talk to the team. " +
-                (if (ws.lead != null) "Messages without a mention go to the lead; " else "") + "@mention an agent to ask them directly."
+                (if (ws.lead != null) "@Lead gives work to the team; " else "") + "@mention an agent to ask them directly. A message that names nobody wakes no agent."
         }
         Text(text, color = Web.muted)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

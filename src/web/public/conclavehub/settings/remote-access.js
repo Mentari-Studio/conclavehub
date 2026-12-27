@@ -5,6 +5,7 @@ import { html, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
 import { LoadStatus } from '../page-controls.js';
 import { SettingList, SettingRow, SettingSection, State } from '../settings-ui.js';
 import { useApi } from '../pages/shared.js';
+import { ConnectDevice } from './connect-device.js';
 
 export function RemoteAccess() {
   const [t] = useApi('api/tunnel/status');
@@ -30,7 +31,8 @@ export function RemoteAccess() {
         ${copied === url ? 'Copied' : 'Copy'}
       </button>
     </div>`;
-  return html`<${SettingList}>
+  return html`<${SettingSection} title="Connect a phone or tablet"><${ConnectDevice} /><//>
+    <${SettingList}>
       <${SettingRow}
         title="Open from the internet"
         state=${html`<${State} tone=${t.running ? 'good' : 'off'}>${t.running ? 'On' : 'Off'}<//>`}

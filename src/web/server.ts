@@ -328,6 +328,7 @@ export class WebServer extends EventEmitter {
   // Cached sessions list for getLightSessionsState() (avoids re-serializing all sessions on every call)
   cachedSessionsList: { data: unknown[]; timestamp: number } | null = null;
   chatIdleListener?: (sessionId: string) => void;
+  chatWorkingListener?: (sessionId: string) => void;
   closeThreadTokenSession?: (sessionId: string) => Promise<void>;
   // Token recording for daily stats (track what's been recorded to avoid double-counting)
   lastRecordedTokens: Map<string, { input: number; output: number }> = new Map();

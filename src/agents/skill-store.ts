@@ -62,7 +62,12 @@ const validSource = (url?: string) =>
 export function parseSkill(raw: string, fallbackName: string): { meta: SkillMeta; body: string } {
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(raw);
   const fm: Record<string, string> = {};
-  for (const line of (m?.[1] ?? '').split(/\r?\n/)) {
+  // `description: >` with the text on the lines below it is one line here.
+  const front = (m?.[1] ?? '').replace(
+    /^([a-z_]+:) *[>|][+-]?((?:\r?\n[ \t]+.*)+)/gm,
+    (_, key: string, text: string) => `${key} ${text.replace(/\s+/g, ' ').trim()}`
+  );
+  for (const line of front.split(/\r?\n/)) {
     const kv = /^([a-z_]+):\s*(.*)$/.exec(line);
     if (kv) fm[kv[1]] = kv[2].replace(/^["']|["']$/g, '');
   }

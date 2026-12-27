@@ -192,6 +192,9 @@ private fun ToolIcon(icon: String, label: String, enabled: Boolean = true, activ
     }
 }
 
+/** What stays in the box once `sent` is delivered: the start of the next message, typed while it was on its way. */
+internal fun typedSince(now: String, sent: String): String = if (now.startsWith(sent)) now.removePrefix(sent).trimStart() else now
+
 @Composable
 internal fun ChatComposer(api: Api, nav: Nav, user: String, workspace: String, channel: String, thread: String?,
                           hint: String, draft: String?, agents: List<Agent>, channels: List<Channel>,
@@ -301,6 +304,7 @@ internal fun ChatComposer(api: Api, nav: Nav, user: String, workspace: String, c
         if (ack) body.put("requestAck", true)
         if (at != null) body.put("at", at)
         retryAt = at
+        val sent = value.text
         busy = true
         error = null
         status = null
@@ -308,11 +312,13 @@ internal fun ChatComposer(api: Api, nav: Nav, user: String, workspace: String, c
         scope.launch {
             var command = false
             val result = apiAttempt(nav, { error = it }) {
-                command = files.isEmpty() && at == null && onCommand?.invoke(value.text.trim()) == true
+                command = files.isEmpty() && at == null && onCommand?.invoke(sent.trim()) == true
                 if (command) JSONObject() else JSONObject(api.post("api/workspaces/" + enc(workspace) + "/channels/" + enc(channel) + "/messages", body))
             }
             if (result != null) {
-                change(TextFieldValue())
+                val rest = typedSince(value.text, sent)
+                // Unchanged text keeps its cursor; a cleared or cut one ends at the last letter typed.
+                if (rest != value.text) change(TextFieldValue(rest, TextRange(rest.length)))
                 attachments = emptyList()
                 priority = ""
                 ack = false
@@ -412,7 +418,8 @@ internal fun ChatComposer(api: Api, nav: Nav, user: String, workspace: String, c
                             if (event.type == KeyEventType.KeyDown) submit()
                             true
                         },
-                    enabled = enabled && !busy, maxLines = 5, textStyle = webText(15, line = 22).copy(color = Web.text),
+                    enabled = enabled, maxLines = 5, // stays on while sending: disabling it closes the keyboard
+                    textStyle = webText(15, line = 22).copy(color = Web.text),
                     cursorBrush = SolidColor(Web.accent),
                     decorationBox = { inner ->
                         Box(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 4.dp)) {

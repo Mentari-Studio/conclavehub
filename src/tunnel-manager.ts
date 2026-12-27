@@ -84,7 +84,7 @@ export class TunnelManager extends EventEmitter {
   private cachedQrSvg: { shortCode: string; svg: string } | null = null;
   /** Global rate limit counter (separate from Basic Auth rate limiting) */
   private qrAttemptCount = 0;
-  private qrRateLimitResetTimer: ReturnType<typeof setInterval> | null = null;
+  private qrRateLimitWindowStart = 0;
 
   /**
    * Resolve cloudflared binary path.
@@ -295,9 +295,6 @@ export class TunnelManager extends EventEmitter {
     this.stopTokenRotation();
     this.rotateToken();
     this.rotationTimer = setInterval(() => this.rotateToken(), QR_TOKEN_TTL_MS);
-    this.qrRateLimitResetTimer = setInterval(() => {
-      this.qrAttemptCount = 0;
-    }, QR_RATE_LIMIT_WINDOW_MS);
   }
 
   /** Stop token rotation and clear all tokens */
@@ -305,10 +302,6 @@ export class TunnelManager extends EventEmitter {
     if (this.rotationTimer) {
       clearInterval(this.rotationTimer);
       this.rotationTimer = null;
-    }
-    if (this.qrRateLimitResetTimer) {
-      clearInterval(this.qrRateLimitResetTimer);
-      this.qrRateLimitResetTimer = null;
     }
     this.qrTokensByCode.clear();
     this.currentShortCode = null;
@@ -375,7 +368,11 @@ export class TunnelManager extends EventEmitter {
    * tokens are on-demand and self-expire.
    */
   consumeTokenWithIdentity(shortCode: string): { ok: boolean; username?: string } {
-    // Global rate limit (across all IPs)
+    // Global rate limit (across all IPs). Codes are also redeemed without a tunnel, so no timer resets it.
+    if (Date.now() - this.qrRateLimitWindowStart >= QR_RATE_LIMIT_WINDOW_MS) {
+      this.qrRateLimitWindowStart = Date.now();
+      this.qrAttemptCount = 0;
+    }
     if (this.qrAttemptCount >= QR_RATE_LIMIT_MAX) return { ok: false };
     this.qrAttemptCount++;
 

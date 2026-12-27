@@ -16,6 +16,7 @@ import {
   type ChatDeps,
   type ChatTypingEvent,
 } from '../src/web/chat-service.js';
+import { full } from './utils/full-plan.js';
 import { resetConclaveHubDbForTests } from '../src/agents/conclavehub-db.js';
 import type { UsageReading } from '../src/agents/usage-monitor.js';
 
@@ -140,10 +141,10 @@ describe('Lead Delegation Workflow & Agent edit_message', () => {
           stage: 'plan',
           plan: {
             subtitle: '2 steps',
-            steps: [
+            steps: full([
               { title: 'Add sliding-window middleware', worker: 'Codex' },
-              { title: 'Run burst tests', worker: 'Architect' },
-            ],
+              { title: 'Run burst tests', worker: 'Codex' },
+            ]),
           },
         },
       }
@@ -293,7 +294,7 @@ describe('Lead Delegation Workflow & Agent edit_message', () => {
           stage: 'plan',
           plan: {
             subtitle: 'Compiled from 2 rounds in #agent-discussion',
-            steps: [{ title: 'Add multi-currency adapter', worker: 'Codex' }],
+            steps: full([{ title: 'Add multi-currency adapter', worker: 'Codex' }]),
           },
         },
       }
@@ -358,10 +359,10 @@ describe('Lead Delegation Workflow & Agent edit_message', () => {
           stage: 'plan',
           plan: {
             subtitle: '2 steps',
-            steps: [
+            steps: full([
               { title: 'Add exponential backoff', worker: 'Codex' },
-              { title: 'Verify retry tests', worker: 'Architect' },
-            ],
+              { title: 'Verify retry tests', worker: 'Codex' },
+            ]),
           },
         },
       }
@@ -398,7 +399,11 @@ describe('Lead Delegation Workflow & Agent edit_message', () => {
       { kind: 'human', ...user }
     );
     await settle();
-    const plan = { title: 'Check quota', stage: 'plan' as const, plan: { steps: [{ title: 'Verify' }] } };
+    const plan = {
+      title: 'Check quota',
+      stage: 'plan' as const,
+      plan: { steps: full([{ title: 'Verify', worker: 'Codex' }]) },
+    };
     const message = await chat.postAgent(ws, lead, {
       channel: 'general',
       thread: root.id,
@@ -569,7 +574,7 @@ describe('Lead Delegation Workflow & Agent edit_message', () => {
 
     const active = chat.getTypers(ws.id, 'general', root.id);
     expect(active).toHaveLength(3);
-    expect(formatTypingText(active)).toBe('Architect, Boss, and 1 other are typing…');
+    expect(formatTypingText(active)).toBe('Boss, Architect, and 1 other are typing…');
     expect(typingEvents.at(-1)?.typers).toHaveLength(3);
 
     // Posting clears the poster immediately
@@ -775,7 +780,11 @@ describe('Lead Delegation Workflow & Agent edit_message', () => {
       {
         channel: 'general',
         messageId: clarifyMsg.id,
-        leadWorkflow: { stage: 'plan', title: 'Feature X', plan: { steps: [{ title: 'Ship MVP', worker: 'coder' }] } },
+        leadWorkflow: {
+          stage: 'plan',
+          title: 'Feature X',
+          plan: { steps: full([{ title: 'Ship MVP', worker: 'coder' }]) },
+        },
       }
     );
     expect(compiled.leadWorkflow?.planning?.status).toBe('done');

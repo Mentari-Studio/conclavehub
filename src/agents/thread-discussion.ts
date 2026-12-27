@@ -84,9 +84,12 @@ export function hasConflict(text: string): boolean {
   );
 }
 
-/** Paths on `owned_files:` lines. */
+const OWNED_LINE = /owned[_ ]files[*_`]*\s*[:=](.*)$/gim;
+const NOT_OWNED =
+  /(?<![\w/.-])(?:none|nothing|no|not|without|except|tidak|tanpa|bukan|belum|kecuali|nggak)(?![\w/.-])/i;
+/** Paths on `owned_files:` lines; what follows "none" or "without changing" is not owned. */
 export function ownedFilesOf(text: string): string[] {
-  const lines = [...text.matchAll(/owned[_ ]files[*_`]*\s*[:=](.*)$/gim)].map((m) => m[1]);
+  const lines = [...text.matchAll(OWNED_LINE)].map((m) => m[1].split(NOT_OWNED)[0]);
   const paths = lines.join(' ').match(/[\w@.-]*(?:\/[\w@.*-]+)+\/?|[\w@-]+(?:\.[a-z]\w{0,7})+\b/gi) ?? [];
   return [...new Set(paths.map((p) => p.replace(/^\.\//, '')))];
 }
@@ -173,7 +176,8 @@ export function nextTurn(d0: Discussion, now: number, opts?: { passed?: boolean;
     d = {
       ...d,
       conflict: d.conflict || hasConflict(opts.text),
-      ownedFiles: files.length ? { ...d.ownedFiles, [d.current]: files } : d.ownedFiles,
+      // A speaker who now says "none" lets go of what it claimed before.
+      ownedFiles: opts.text.match(OWNED_LINE) ? { ...d.ownedFiles, [d.current]: files } : d.ownedFiles,
     };
   }
   if (d.phase === 'turns') {
@@ -242,8 +246,13 @@ export function turnPrompt(
         : `Round ${d.round} of ${d.rounds} (Verification & DAG Sign-Off). Confirm dependsOn ordering and verification commands. Reply "pass" if ready.`;
   const head =
     d.phase === 'summary'
-      ? 'Write the only user-facing summary in the user’s language. Start with the outcome, then list key decisions, open questions, ' +
-        'or next steps if applicable. Aim for 120 words. Mention missing input or disagreement when it changes the outcome.'
+      ? 'Write the only user-facing summary in the user’s language. Start with the outcome, then list key decisions, ' +
+        (d.adaptive ? 'assumptions, ' : 'open questions, ') +
+        'or next steps if applicable. Aim for 120 words. Mention missing input or disagreement when it changes the outcome.' +
+        // Nobody answers after a planning meeting: the checklist comes next, and there the user can change it.
+        (d.adaptive
+          ? ' Ask the user nothing: where something is still open, take the simplest choice that fits what they said and list it as an assumption they can change in the plan.'
+          : '')
       : `${roundAgenda} ${d.adaptive ? 'The other participants answer to it and the user can follow along: use the user’s language.' : 'This is an internal turn for the other participants.'}`;
   return [
     `[ConclaveHub] Discussion in workspace "${wsName}", #${d.channel}, with ${d.participants.map(name).join(', ')}.`,
@@ -256,7 +265,7 @@ export function turnPrompt(
     ...(d.adaptive && d.phase === 'turns'
       ? [
           'Keep it under 150 words. Write these lines when they apply:',
-          'owned_files: <paths you will change>',
+          'owned_files: <only the paths you will change, or none>',
           'CONFLICT: <what clashes with another proposal> (another round runs only when there is one)',
           ...(absent.length ? [`NEED: <agent who must join> (not here: ${absent.map(name).join(', ')})`] : []),
         ]
@@ -267,5 +276,7 @@ export function turnPrompt(
     '',
     `Post exactly one reply with the post_message tool (${where}, discussion_turn "${discussionTurnId(d)}"), then stop. ` +
       'Do not hand out tasks or create or change files during the discussion; the user decides what happens next.',
+    // Last: small models drop it when it stands above what others said.
+    ...(d.adaptive ? ['Write it in the language the user wrote in, whatever language these instructions are in.'] : []),
   ].join('\n');
 }

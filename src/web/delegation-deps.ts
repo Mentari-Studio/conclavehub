@@ -22,10 +22,10 @@ import { buildSnapshot } from '../agents/snapshot.js';
 import { skillIndex } from '../agents/skill-store.js';
 import { workerPrompt, type CliChoice, type DelegationDeps } from '../agents/delegation.js';
 import type { TaskOrigin } from '../agents/task-store.js';
-import { testsOf } from '../agents/step-tests.js';
+import { startsFrom } from '../agents/step-tests.js';
 
 import { createPickCli, chainOf, providerOf, sourceOf } from '../agents/auto-router.js';
-import { updateWorktree } from '../agents/verify-gate.js';
+import { firstCommit, updateWorktree } from '../agents/verify-gate.js';
 import { repositoryOfCase } from '../agents/final-gate.js';
 import { resolveCasePath } from './routes/case-routes.js';
 import { defaultHarnessLeases } from '../agents/harness-lease.js';
@@ -43,7 +43,9 @@ import {
   parseClaudeOAuthUsage,
   readQuota,
   readingsFromPlanUsage,
+  belowFloor,
   sourceBlocked,
+  taskLimits,
   type UsageMonitor,
   type UsageReading,
 } from '../agents/usage-monitor.js';
@@ -68,6 +70,7 @@ import { detectUsageLimitPause } from '../usage-limit-patterns.js';
 import { getLatestPlanUsage, setLatestPlanUsage } from './plan-usage-latest.js';
 import { agentEffortPayload, agentLaunchPayload } from './routes/agent-routes.js';
 import { sessionError } from '../agents/session-errors.js';
+import { forgetPulse, type Pulse, readPulse } from '../agents/session-pulse.js';
 import { recordFlightEvent } from '../agents/flight-recorder.js';
 import { SseEvent } from './sse-events.js';
 import { internalHeader } from './conclavehub-auth.js';
@@ -79,6 +82,7 @@ interface Ctx {
       paneExit?: unknown;
       screenBlocked?: boolean;
       totalCost: number;
+      outputTokens?: number;
       isWorking?: boolean;
       mode?: string;
       launchChoice?: { cli: string; endpoint?: string; model?: string };
@@ -87,6 +91,8 @@ interface Ctx {
   broadcast(event: string, data: unknown): void;
   /** The pane's visible text, or null without a pane. */
   screen(sessionId: string): string | null;
+  /** Output tokens read from the CLI's own record of the conversation. */
+  outputTokens?(sessionId: string): number | undefined;
   /** Resolve the active chat session id for an agent in a workspace when fromSessionId is stale. */
   resolveAgentSession?(wsId: string, agentId: string): string | undefined;
   /** Spawn/wake an agent in a workspace when no live session exists. */
@@ -138,6 +144,8 @@ export interface ConclaveHubRuntime {
   monitor: UsageMonitor;
   checkChoice(c: CliChoice): Promise<ChoiceCheck>;
   checkTeam(ws: Workspace): Promise<void>;
+  /** Whether a session moves, and what it does; undefined = no such session here. */
+  pulseOf(sessionId: string, dir?: string): Promise<Pulse | undefined>;
 }
 
 export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): ConclaveHubRuntime {
@@ -157,7 +165,29 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
   const limitWatch = createLimitWatch();
   const workingCli = async (c: CliChoice) =>
     withWorkingCli(c, await readCustomModelHosts(getDataDir()).catch(() => []), isCliAvailable);
+  /** A few pages ask for the same state every 3 seconds: one look at the screen answers them all. */
+  const pulses = new Map<string, { at: number; pulse: Promise<Pulse | undefined> }>();
+  const pulseOf = (id: string, dir?: string): Promise<Pulse | undefined> => {
+    const fresh = pulses.get(id);
+    if (fresh && Date.now() - fresh.at < 5000) return fresh.pulse;
+    const pulse = (async () => {
+      const s = ctx.sessions.get(id);
+      if (!s) return undefined;
+      const asks = !!s.screenBlocked || (await listDecisions({ status: 'pending' })).some((d) => d.sessionId === id);
+      return readPulse(id, {
+        screen: ctx.screen(id),
+        working: !!s.isWorking,
+        asks,
+        tokens: ctx.outputTokens?.(id) ?? s.outputTokens,
+        dir,
+      });
+    })();
+    pulses.set(id, { at: Date.now(), pulse });
+    return pulse;
+  };
   const stopSession = async (id: string) => {
+    pulses.delete(id);
+    forgetPulse(id);
     const member = memberOfSession(id);
     if (member) {
       if (getMember(member)) enqueueJob(member, { kind: 'stop', sessionId: id });
@@ -322,8 +352,8 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
     },
     (c, task) => {
       // Per task, not per agent: one agent with two tasks would use the provider twice at once.
-      const holder = defaultHarnessLeases.getHolder(providerOf(c));
-      if (holder && holder.holderId !== task.id) {
+      const holder = defaultHarnessLeases.blockedBy(providerOf(c), task.id, taskLimits().tasksPerProvider);
+      if (holder) {
         return `provider ${holder.harnessKey} in use by ${holder.agentName ?? holder.holderId}`;
       }
       return undefined;
@@ -391,21 +421,23 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
               '\n\n[ConclaveHub] The main branch has newer work that could not be combined with yours by itself: ' +
               'merge the main branch into yours and settle the conflicts first.';
         } else {
+          await firstCommit(await resolveCasePath(task.caseName));
           const wt = (await post(wtUrl, { name: task.id })) as {
             worktree?: { path?: string };
           };
           worktreePath = wt.worktree?.path;
         }
-        const tests = testsOf(task);
+        const tests = startsFrom(task);
         // Refused by git: the check puts the files in place before it runs.
-        if (tests && worktreePath)
-          await updateWorktree(worktreePath, await resolveCasePath(task.caseName), tests.commit);
+        if (tests && worktreePath) await updateWorktree(worktreePath, await resolveCasePath(task.caseName), tests);
       }
       const harnessKey = providerOf(choice);
-      const lease = defaultHarnessLeases.tryAcquire(harnessKey, task.id, {
-        agentName: agent.name,
-        taskId: task.id,
-      });
+      const lease = defaultHarnessLeases.tryAcquire(
+        harnessKey,
+        task.id,
+        { agentName: agent.name, taskId: task.id },
+        taskLimits().tasksPerProvider
+      );
       if (!lease.acquired) {
         throw new Error(`provider ${harnessKey} in use by ${lease.holder?.agentName ?? lease.holder?.holderId}`);
       }
@@ -499,6 +531,7 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
       const j = isMemberSessionId(id) ? jobForSession(id) : undefined;
       return j?.state === 'refused' ? `member refused: ${j.reason ?? 'no reason'}` : undefined;
     },
+    outputTokens: (id) => ctx.outputTokens?.(id) ?? (ctx.sessions.get(id)?.outputTokens || undefined),
     sessionCostUsd: (id) => ctx.sessions.get(id)?.totalCost,
     stopSession,
     mergeWorktree: (task) => {
@@ -533,16 +566,16 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
     claimHarness: (task) => {
       if (!task.cli || (task.workerSessionId && memberOfSession(task.workerSessionId))) return;
       const key = providerOf({ cli: task.cli, model: task.model, endpoint: task.endpoint });
-      defaultHarnessLeases.tryAcquire(key, task.id, { agentName: task.to, taskId: task.id });
+      // It runs already, whatever the limit says now.
+      defaultHarnessLeases.tryAcquire(key, task.id, { agentName: task.to, taskId: task.id }, Infinity);
     },
     releaseHarness: (task) => {
       defaultHarnessLeases.releaseByTask(task.id);
     },
     modelLow: async (c) => {
       const quota = await readQuota();
-      const now = Date.now();
-      const readings = currentReadings(now);
-      const low = (key: string) => sourceBlocked(key, readings, quota, now);
+      const readings = currentReadings(Date.now());
+      const low = (key: string) => belowFloor(key, readings, quota);
       return low(sourceOf(c)) ?? (c.model ? low(`${sourceOf(c)}#${c.model}`) : undefined);
     },
     pickCli: async (task, agent) => {
@@ -555,12 +588,16 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
       // Event-driven parent wake: when a delegated child task finishes or needs review,
       // post to the parent session's inbox and wake it if idle so parent agents don't poll.
       // A step the server handed out itself has no waiting parent: chat-service tells the Lead when it needs a decision.
-      const ownStep = (task.planStepId || task.chooseChecks || task.testsFor) && !task.fromSessionId;
+      const ownStep = (task.planStepId || task.testsFor) && !task.fromSessionId;
       if (task.from !== ORG_ROOT && !ownStep && (change === 'done' || change === 'failed' || change === 'review')) {
         const summary = task.result?.summary || task.reason || `status ${task.state}`;
         const note =
           `[ConclaveHub · Task ${task.state}] "${task.title}" (${task.id}) assigned to ${task.to}: ${summary.slice(0, 600)}` +
-          (task.state === 'review' ? ' — Inspect with task_result and call accept_task or reject_task.' : '');
+          (task.state === 'review'
+            ? ' — Inspect with task_result and call accept_task or reject_task.'
+            : task.state === 'done' && task.planStepId
+              ? ' — After the last step the server runs all tests on the main branch itself and tells you the outcome: do not run them, and write to the user then, not now.'
+              : '');
         const directParent = task.fromSessionId ? ctx.sessions.get(task.fromSessionId) : undefined;
         const fallbackId =
           (!directParent || directParent.paneExit) && task.origin?.workspace
@@ -616,10 +653,9 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
       return isMemberSessionId(id) ? null : { kind: 'harness', reason: 'its session was closed', cooldownMs: 60_000 };
     },
     hasRepository: async (caseName) => !!(await repositoryOfCase(caseName)),
-    sessionBusy: async (id) => {
-      const s = ctx.sessions.get(id);
-      if (!s || s.isWorking || s.screenBlocked) return true;
-      return (await listDecisions({ status: 'pending' })).some((d) => d.sessionId === id);
+    pulse: (task) => pulseOf(task.workerSessionId!, task.worktreePath),
+    say: async (id, text) => {
+      await call('POST', `/api/sessions/${encodeURIComponent(id)}/input`, { input: `${text}\r`, useMux: true });
     },
     bench: async (source, until, reason) => {
       await benchSource(source, until, reason);
@@ -638,7 +674,7 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
   const checker = createChoiceChecker({
     resolve: workingCli,
     holder: (c) => {
-      const h = defaultHarnessLeases.getHolder(providerOf(c));
+      const h = defaultHarnessLeases.blockedBy(providerOf(c), '', taskLimits().tasksPerProvider);
       return h && (h.agentName ?? h.holderId);
     },
     async open(c) {
@@ -695,5 +731,5 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
     await checker.checkAll([...new Map(choices.map((c) => [`${c.cli}|${c.endpoint}|${c.model}`, c])).values()]);
   }
 
-  return { deps, monitor, checkChoice: checker.check, checkTeam };
+  return { deps, monitor, checkChoice: checker.check, checkTeam, pulseOf };
 }

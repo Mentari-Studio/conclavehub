@@ -5,7 +5,7 @@ import { taskNeedsAction } from '../action-dot.js';
 export const COLUMNS = [
   ['Needs you', taskNeedsAction, 'Check the result or try again'],
   ['Working', (t) => t.state === 'running', 'An agent is on it'],
-  ['Up next', (t) => t.state === 'blocked' || t.state === 'queued', 'Starts by itself'],
+  ['Up next', (t) => (t.state === 'blocked' || t.state === 'queued') && !taskNeedsAction(t), 'Starts by itself'],
   ['Done', (t) => t.state === 'done' || t.state === 'cancelled', 'Finished'],
 ];
 
@@ -27,7 +27,12 @@ export function plainReason(t, byId, full = false) {
   const reason = (t.reason ?? '').trim();
   if (t.state === 'review' && /^waiting for lead/.test(reason)) return 'Finished. Look at the result, then accept it.';
   if (/^upstream task \S+ (failed|cancelled)$/.test(reason)) return 'Not started: a task before it did not finish.';
-  if (reason === 'timeout') return 'Ran out of time.';
+  if (t.waiting === 'budget')
+    return `Stopped: it used up its budget of $${t.budgetUsd}. It goes on when you add the same again.`;
+  if (t.waiting === 'provider') return 'Waits until a provider is free.';
+  if (t.waiting === 'quota') return 'Waits for quota. It goes on by itself.';
+  if (t.state === 'running' && t.deadlineAt && Date.now() > t.deadlineAt)
+    return 'Slower than expected, but still working.';
   if (reason.startsWith('every CLI in the chain was tried'))
     return full ? `No AI model could take it. ${reason.split('last: ')[1] ?? ''}`.trim() : 'No AI model could take it.';
   return reason.replace(/^could not start worker: /, 'Could not start: ');

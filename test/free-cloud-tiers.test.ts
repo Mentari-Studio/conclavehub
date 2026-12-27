@@ -27,6 +27,7 @@ import { writeOrg } from '../src/agents/org-store.js';
 import { buildSnapshot } from '../src/agents/snapshot.js';
 import { resetConclaveHubDbForTests } from '../src/agents/conclavehub-db.js';
 import { acceptTask, delegate, rejectTask, reportResult, type DelegationDeps } from '../src/agents/delegation.js';
+import { getTask } from '../src/agents/task-store.js';
 import { appendMessage, dmChannel } from '../src/agents/chat-store.js';
 import { saveSkill } from '../src/agents/skill-store.js';
 import { oneShot as learnOneShot } from '../src/agents/learning.js';
@@ -388,7 +389,7 @@ describe('free-tier worker rules (never lead, PA, moderator, channel spy, or unr
     expect(threadRes.json().data.messages).toHaveLength(1);
   });
 
-  it('requires lead/human acceptance before a free-tier worker task becomes done', async () => {
+  it('takes the result of a free-tier worker like any other: becomes done', async () => {
     await createAgent({ id: 'lead', name: 'Lead', preferredCli: 'claude', cliChain: [{ cli: 'claude' }] });
     await createAgent({
       id: 'worker',
@@ -429,34 +430,26 @@ describe('free-tier worker rules (never lead, PA, moderator, channel spy, or unr
       deps
     );
     const reported = await reportResult(task.workerSessionId!, { status: 'done', summary: 'Checked ok' }, deps);
-    expect(reported.state).toBe('review');
+    // Owner decision 2026-12-27: tests judge a result, not the price of the model that made it.
+    expect(reported.state).toBe('done');
 
-    // Worker cannot self-accept
-    await expect(acceptTask(task.id, 'worker', undefined, deps)).rejects.toThrow();
-
-    // Lead accepts -> done
-    const accepted = await acceptTask(task.id, 'lead', undefined, deps);
-    expect(accepted.state).toBe('done');
-
-    // Second task rejected -> failed
-    const { task: t2 } = await delegate(
-      { from: 'lead', to: 'worker', title: 'Docs', brief: 'Write README', caseName: 'open' },
-      deps
-    );
-    const rep2 = await reportResult(t2.workerSessionId!, { status: 'done', summary: 'Drafted' }, deps);
-    expect(rep2.state).toBe('review');
-    const rejected = await rejectTask(t2.id, 'human', 'Missing examples', deps);
-    expect(rejected.state).toBe('failed');
+    // A plan step whose worker is stuck waits for the lead; the worker cannot accept its own result.
+    const stuck = async (n: number) => {
+      const step = { from: 'lead', to: 'worker', title: `S${n}`, brief: `B${n}`, caseName: 'open' };
+      const { task: t } = await delegate({ ...step, planStepId: `step-${n}` }, deps);
+      expect((await reportResult(t.workerSessionId!, { status: 'blocked', summary: '?' }, deps)).state).toBe('review');
+      return t;
+    };
+    const t2 = await stuck(2);
+    await expect(acceptTask(t2.id, 'worker', undefined, deps)).rejects.toThrow();
+    expect(await rejectTask(t2.id, 'lead', 'Missing examples', deps)).toMatchObject({ revisions: 1 });
+    expect((await getTask(t2.id))?.state).toBe('running');
 
     // Route endpoint smoke test for accept/reject
     const app = Fastify({ logger: false });
     installRouteErrorHandler(app);
     registerAgentOrgRoutes(app, deps);
-    const { task: t3 } = await delegate(
-      { from: 'lead', to: 'worker', title: 'Lint', brief: 'Run lint', caseName: 'open' },
-      deps
-    );
-    await reportResult(t3.workerSessionId!, { status: 'done', summary: 'Clean' }, deps);
+    const t3 = await stuck(3);
     const acceptRes = await app.inject({ method: 'POST', url: `/api/tasks/${t3.id}/accept`, payload: {} });
     expect(acceptRes.statusCode).toBe(200);
     expect(acceptRes.json().data.state).toBe('done');

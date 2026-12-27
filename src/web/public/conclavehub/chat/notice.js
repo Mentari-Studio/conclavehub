@@ -23,6 +23,8 @@ export function readNotice(text) {
   m = /^(.+?) (.+) on `(.+?)` and could not start a fallback harness: ([\s\S]*)$/.exec(t);
   if (m)
     return { tone: 'error', title: `${m[1]} ${m[2]}`, source: m[3], why: m[4], next: 'No other model could start.' };
+  m = /^(.+?) waits for a model: ([\s\S]*?)\. (The message is kept and goes out by itself[\s\S]*)$/.exec(t);
+  if (m) return { tone: 'warn', title: `${m[1]} waits for a model`, why: m[2], next: m[3] };
   m = /^Could not reach (.+?): ([\s\S]*)$/.exec(t);
   if (m) return { tone: 'error', title: `Could not reach ${m[1]}`, why: m[2] };
   m = /^(.+? stopped before the work was finished, also after \d+ reminders)\. (.+)$/.exec(t);

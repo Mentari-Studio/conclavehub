@@ -325,6 +325,25 @@ input.st-toggle:disabled {
   font-weight: 600;
   cursor: pointer;
 }
+.connect-device {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+  align-items: center;
+}
+.connect-device > .stack {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.connect-device select {
+  width: 100%;
+}
+/* Always black on white, also in the dark theme: cameras need the contrast. */
+.connect-qr {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
 .st-steps {
   display: grid;
   gap: var(--ui-space-2);

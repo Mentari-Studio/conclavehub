@@ -1,17 +1,17 @@
 /**
- * @fileoverview The behaviour judge of a plan step: another agent than its maker writes the tests from what the plan
- * promises, before the code exists. The server takes them only while they fail, keeps them as a commit, puts them back
+ * @fileoverview The behaviour judge of a plan: the reviewer (or the Lead, when the team has none) writes the tests from
+ * what the checklist promises, before the code exists and before the user approves it. The server takes them only while they fail, keeps them as a commit, puts them back
  * when the maker touched them, and breaks them on purpose once to see that the green run really runs them.
  */
 import { execFile } from 'node:child_process';
-import { readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { access, readFile, writeFile } from 'node:fs/promises';
+import { join, posix } from 'node:path';
 import { promisify } from 'node:util';
 import { AgentStoreError, getAgent } from './agent-store.js';
 import { getDoc, putDoc } from './conclavehub-db.js';
 import { isQaRole } from './final-gate.js';
 import { judge, NOT_SET_UP, TEST_CODE, verifyStep } from './project-checks.js';
-import type { Task } from './task-store.js';
+import type { Task, TaskOrigin, TaskResult } from './task-store.js';
 import {
   changedInWorktree,
   resolveVerifyRecipe,
@@ -76,13 +76,20 @@ export const LOSE_ANSWER = {
 /** Without what a formatter, a type checker or Playwright's async Python changes. */
 const bare = (code: string) => code.replace(/\b(async|await)\b|: any\b|(#|\/\/) .*|[\s"'`;,()]/g, '');
 
+/** What tests share (see TEST_RULES): it belongs to no number, and is fixed for every one. */
+const isShared = (f: string) => /(^|\/)support\//.test(f) && !/\.(test|spec)\.|(^|\/)test_|_test\./.test(f);
+
+/** Lock names that are no step: everything the writer made, and what waits for the end of the project. */
+const WHOLE_PLAN = 'plan';
+const FINAL = 'final';
+
 interface StepTests {
   commit: string;
   files: string[];
   at: number;
 }
 type Locks = Record<string, StepTests>;
-const locksOf = (task: Task): Locks => {
+const locksOf = (task: Pick<Task, 'origin'>): Locks => {
   try {
     return (task.origin && getDoc<Locks>('step-tests', task.origin.thread)) || {};
   } catch {
@@ -93,6 +100,15 @@ const locksOf = (task: Task): Locks => {
 /** The tests this step must meet, written by somebody else. */
 export const testsOf = (task: Task): StepTests | undefined =>
   task.planStepId ? locksOf(task)[task.planStepId] : undefined;
+
+/** Where a task starts from besides the main branch: its step's tests, or for their writer what was written before. */
+export const startsFrom = (task: Task): string | undefined =>
+  task.testsFor ? locksOf(task)[task.testsFor]?.commit : testsOf(task)?.commit;
+
+/** Forgets the tests of a thread's plan. */
+export function clearTests(thread: string): void {
+  putDoc('step-tests', thread, {}, Date.now());
+}
 
 /** The Lead found a test that asks for something the plan never promised: its maker may change it now. */
 export function unlockTests(task: Task): void {
@@ -114,19 +130,67 @@ async function git(cwd: string, ...args: string[]): Promise<string> {
 }
 
 /**
- * Who writes a step's tests: reviewers first, then anybody but the Lead. `none` = makers whose steps get no tests
+ * Who writes the tests: the team's reviewer, else the Lead; never the maker. `none` = makers whose steps get no tests
  * beforehand: a reviewer's step is a test itself, and a design or a text has no behaviour to run.
  */
-export async function testWriters(members: string[], leadId?: string): Promise<{ ids: string[]; none: Set<string> }> {
+export async function testWriter(
+  members: string[],
+  leadId?: string
+): Promise<{ id: string | undefined; none: Set<string> }> {
   const all = await Promise.all(members.filter((id) => id !== leadId).map((id) => getAgent(id)));
   const team = all.filter((a) => a !== undefined);
   const qa = team.filter((a) => isQaRole(a.role));
   // The role's name, not its description: a frontend developer "turns designs into code".
   const noCode = team.filter((a) => /design|\bux\b|writer|research/i.test((a.role ?? '').split(':')[0]));
-  return {
-    ids: [...qa, ...team.filter((a) => !qa.includes(a))].map((a) => a.id),
-    none: new Set([...qa, ...noCode].map((a) => a.id)),
-  };
+  return { id: qa[0]?.id ?? leadId, none: new Set([...qa, ...noCode].map((a) => a.id)) };
+}
+
+const DRILL_LINES = Object.entries(DRILLS)
+  .map(([id, what]) => `- drill:${id}: ${what}`)
+  .join('\n');
+const DRILL_NOTE =
+  DRILL_LINES +
+  '\nFor drill:resend on a page, copy one of these two functions unchanged (Playwright) and call it: `address` is ' +
+  'the address the new button sends to, written out in the call (such as "**/api/orders/*/refunds"), and `press` ' +
+  'only presses the button; type before you call it. Then check that it counted once.\n' +
+  `\n${LOSE_ANSWER.py}\n\n${LOSE_ANSWER.js}\n` +
+  '\nOne that cannot happen in this product goes in `skipped_drills` of report_result as "id: why".\n';
+const TEST_RULES =
+  '- Test what a user or caller sees (the page, the address, the command, the function), not how it is built.\n' +
+  '- Where the plan leaves a name, address or format open, choose it, and say it in a comment at the top of the test ' +
+  'file: the maker builds exactly that.\n' +
+  '- A test sets up its own data and picks a free port. It fails now for one reason only: what must hold does not hold yet.\n' +
+  '- Change only tests, what they share (under test/support/), and the files that make them run (packages, test configuration). Packages that only tests need, a browser too, are always allowed. When the project cannot run tests yet, setting that up is part of this task, whoever the plan names for that file. Never skip a test. Build nothing of the step.\n';
+const RED_NOTE =
+  '\nRed is what they must be, so do not run them all to look at it: every button that is not there yet waits out its ' +
+  'time limit. Let a browser test wait at most 2 seconds for an element, and run only a test you doubt. Work out every ' +
+  'expected number from the data of that test, step by step. ' +
+  'ConclaveHub runs your tests when you call report_result and refuses them when they pass already.';
+
+/** The task text of the agent that writes the tests of a whole checklist, or corrects them after `correction`. */
+export function planTestsBrief(points: string, asked: string, correction?: string): string {
+  return (
+    (correction
+      ? 'The tests you find in this worktree were written for the checklist below, and the user wants something in them ' +
+        `corrected before the work starts:\n${correction}\n\nCorrect exactly that and leave the other tests as they are.\n\n`
+      : 'Write the automated tests of the whole checklist below before any code of it exists. The user reads what they ' +
+        'expect and approves them; after that others build the work and cannot change your tests.\n\n') +
+    `The checklist (number, what, what must hold):\n${points}\n\n${asked ? `${asked}\n\n` : ''}` +
+    TEST_RULES +
+    '- Every number needs its own test files, but for those marked "no tests": a file belongs to one number only, and may use only what that number and ' +
+    'the numbers it waits for bring.\n' +
+    '- A test that needs a browser runs at the end of the project, because it is slow. Put it in files of its own and ' +
+    'report those under "final". Test pages below that level (the address, the function) under their number.\n' +
+    '\nThe finished work must also survive these. Write each one that this product can meet under "final", with its mark ' +
+    'in the name of the test (`drill:kill`, or `drill_kill` in a function name). When there is a page, resend, typing and ' +
+    'phone go through that page in a real browser, the way a person uses it:\n' +
+    DRILL_NOTE +
+    RED_NOTE +
+    '\n\nIn report_result give `test_files`: for every number, and for "final", its `files` and in `expects` one short ' +
+    "plain sentence per test of what must happen, in the user's language and without code words, so that somebody who " +
+    'does not program can say whether it is right.' +
+    (correction ? ' Leave out the numbers you did not touch; give the others in full.' : '')
+  );
 }
 
 /** The task text of the agent that writes a step's tests; `fault` = the step is done, and this was found wrong in it. */
@@ -144,28 +208,14 @@ export function testsBrief(
         'cannot change your tests.\n\n') +
     `The step: ${step.title}${step.detail ? `\n${step.detail}` : ''}\n` +
     `What must hold: ${step.tests}\n\nThe whole plan:\n${plan}\n\n` +
-    '- Test what a user or caller sees (the page, the address, the command, the function), not how it is built.\n' +
-    '- Where the plan leaves a name, address or format open, choose it, and say it in a comment at the top of the test ' +
-    'file: the maker builds exactly that.\n' +
-    '- A test sets up its own data and picks a free port. It fails now for one reason only: what must hold does not hold yet.\n' +
-    '- Change only tests, and the files that make them run (packages, test configuration). Packages that only tests need, a browser too, are always allowed. Never skip a test. Build nothing of the step.\n' +
+    TEST_RULES +
     (drills
       ? '\nThis is the last step with tests, so the whole plan must have survived these by now. Write each one that ' +
         'this product can meet, with its mark in the name of the test (`drill:kill`, or `drill_kill` in a function name). When there is a page, resend, typing and phone go through ' +
         'that page in a real browser, the way a person uses it:\n' +
-        Object.entries(DRILLS)
-          .map(([id, what]) => `- drill:${id}: ${what}`)
-          .join('\n') +
-        '\nFor drill:resend on a page, copy one of these two functions unchanged (Playwright) and call it: `address` is ' +
-        'the address the new button sends to, written out in the call (such as "**/api/orders/*/refunds"), and `press` ' +
-        'only presses the button; type before you call it. Then check that it counted once.\n' +
-        `\n${LOSE_ANSWER.py}\n\n${LOSE_ANSWER.js}\n` +
-        '\nOne that cannot happen in this product goes in `skipped_drills` of report_result as "id: why".\n'
+        DRILL_NOTE
       : '') +
-    '\nRed is what they must be, so do not run them all to look at it: every button that is not there yet waits out its ' +
-    'time limit. Let a browser test wait at most 2 seconds for an element, and run only a test you doubt. Work out every ' +
-    'expected number from the data of that test, step by step. ' +
-    'ConclaveHub runs your tests when you call report_result and refuses them when they pass already.'
+    RED_NOTE
   );
 }
 
@@ -220,25 +270,67 @@ const refuse = (why: string): never => {
   throw new AgentStoreError(`[TESTS_REFUSED] ${why} Then call report_result again.`, 'conflict');
 };
 
-/** Takes the finished tests of `task.testsFor`, or refuses them with the reason. */
-export async function lockTests(task: Task, skipped: string[] = []): Promise<void> {
+interface Written {
+  dir: string;
+  /** Every file the writer changed, and those of them that are tests, with their text. */
+  files: string[];
+  tests: Map<string, string>;
+  faults: string[];
+}
+
+/**
+ * Imports of the writer's own files by a wrong path. Such a test is red like one whose feature is missing, but no work
+ * would ever turn it green. shortcut: JavaScript and TypeScript only, add Python when that happens there.
+ */
+async function lostImports(dir: string, file: string, text: string, own: string[]): Promise<string[]> {
+  const lost: string[] = [];
+  // Nothing quoted before it on the line: code that a test only hands on as text is not its own import.
+  const imports = /^[^'"`\n]*\b(?:from|import|require)\s*\(?\s*['"](\.{1,2}\/[^'"]+)['"]/gm;
+  for (const [, path] of text.matchAll(imports)) {
+    const target = posix.join(posix.dirname(file), path);
+    const stem = (f: string) => posix.basename(f).replace(/\.\w+$/, '');
+    const meant = own.find((f) => f !== file && stem(f) === stem(target));
+    if (!meant || own.some((f) => f.replace(/\.\w+$/, '') === target.replace(/\.\w+$/, ''))) continue;
+    if (
+      await access(join(dir, target)).then(
+        () => true,
+        () => false
+      )
+    )
+      continue;
+    lost.push(`${file} imports ${path}, the file is ${meant}`);
+  }
+  return lost;
+}
+
+/** What the writer of tests left in its worktree, with everything wrong in it but how the tests run. */
+async function readWritten(task: Task, skipped: string[]): Promise<Written> {
   const dir = task.worktreePath;
   if (!dir || !task.caseName || !task.origin || !task.testsFor) throw new Error('no worktree to take tests from');
   const files = await changedInWorktree(task);
   if (!files) throw new Error('the changed files could not be read');
-  const tests = files.filter((f) => TEST_CODE.test(f));
-  if (!tests.length) refuse('No test file was added.');
+  const names = files.filter((f) => TEST_CODE.test(f));
+  if (!names.length) refuse('No test file was added.');
   const other = files.filter((f) => !TEST_CODE.test(f) && !TEST_FILES.test(f) && !SETUP_FILES.test(f));
-  if (other.length) refuse(`Only tests belong here; take these back out: ${other.slice(0, 10).join(', ')}.`);
-  const texts = await Promise.all(tests.map((f) => readFile(join(dir, f), 'utf8').catch(() => '')));
+  const texts = await Promise.all(names.map((f) => readFile(join(dir, f), 'utf8').catch(() => '')));
   if (!texts.some((x) => ASSERTS.test(x))) refuse('The tests check nothing: no assertion in them.');
-  // All at once: only a few refusals are left before the step goes on without these tests.
+  // All at once: only a few refusals are left before another model takes over.
   const faults: string[] = [];
-  const skips = tests.filter((_, i) => SKIPS.test(texts[i]));
+  if (other.length)
+    faults.push(
+      `Only tests belong here; take these back out, or put what tests share under test/support/: ${other.slice(0, 10).join(', ')}.`
+    );
+  const skips = names.filter((_, i) => SKIPS.test(texts[i]));
   if (skips.length)
     faults.push(
       `Tests in ${skips.join(', ')} can be skipped, and a skipped test proves nothing. Make them run: add what they need ` +
         '(a browser for a page, for example) to the test packages of the project.'
+    );
+
+  const lost = (await Promise.all(names.map((f, i) => lostImports(dir, f, texts[i], files)))).flat();
+  if (lost.length)
+    faults.push(
+      `These tests can never pass, they import a file from the wrong place: ${lost.slice(0, 10).join('; ')}.`
     );
 
   if (task.drills) {
@@ -247,54 +339,196 @@ export async function lockTests(task: Task, skipped: string[] = []): Promise<voi
     const inName = (id: string) =>
       new RegExp(`\\w*drill_${id}\\w*\\s*\\(|(['"\`])(?:(?!\\1).)*drill:${id}\\b`, 'i').test(lines);
     const excused = (id: string) => skipped.some((s) => new RegExp(`^(drill:)?${id}\\s*:.{10,}`).test(s));
-    const open = Object.keys(DRILLS).filter((id) => !inName(id) && !excused(id));
+    // A correction starts from tests that were taken, with the reasons given then.
+    const taken = !!locksOf(task)[WHOLE_PLAN];
+    const open = taken ? [] : Object.keys(DRILLS).filter((id) => !inName(id) && !excused(id));
     if (open.length)
       faults.push(
         `No test and no reason for: ${open.map((id) => `drill:${id} (${DRILLS[id]})`).join('; ')}. ` +
           'Write the test with that mark in its name, or give the reason in skipped_drills.'
       );
     // A test for a phone's width means there is a page.
-    if (inName('phone') && !excused('resend')) {
+    if (!taken && inName('phone') && !excused('resend')) {
       const first = Object.values(locksOf(task)).sort((a, b) => a.at - b.at)[0];
-      const weak = await weakResend(dir, first?.commit ?? 'HEAD');
+      // Not HEAD: a refused try has committed its tests there already.
+      const main = await git(await resolveCasePath(task.caseName), 'rev-parse', 'HEAD');
+      const weak = await weakResend(dir, first?.commit ?? (await git(dir, 'merge-base', 'HEAD', main)));
       if (weak) faults.push(weak);
     }
   }
-  if (faults.length) refuse(faults.join('\n'));
+  return { dir, files, tests: new Map(names.map((f, i) => [f, texts[i]])), faults };
+}
 
+/** Refuses tests that pass already, or are red for another reason than the missing work. */
+async function mustBeRed(caseName: string, dir: string, which: string): Promise<void> {
   // shortcut: a suite that was red before counts as red here; compare with the main checkout if that ever happens.
-  const res = await runTests(task.caseName, dir);
-  if (res?.ok) refuse('They all pass although the work is not done yet, so they prove nothing. Test what is missing.');
+  const res = await runTests(caseName, dir);
+  if (res?.ok)
+    refuse(`${which} all pass although the work is not done yet, so they prove nothing. Test what is missing.`);
   if (
     res &&
     (NO_TOOL.test(res.outputTail) ||
       res.outputTail.includes(NOT_SET_UP) ||
       res.outputTail.includes('without running a single test'))
   )
-    refuse(`The tests could not run. Set the test tool up as part of this task.\n${res.outputTail}\n`);
-  if (res && BROKEN.test(res.outputTail)) refuse(`A test file is not valid code:\n${res.outputTail}\n`);
+    refuse(`${which} could not run. Set the test tool up as part of this task.\n${res.outputTail}\n`);
+  if (res && BROKEN.test(res.outputTail)) refuse(`${which}: a test file is not valid code:\n${res.outputTail}\n`);
+}
 
+/** Commits what the writer left; returns the commit. */
+async function commitWritten(task: Task, dir: string, files: string[]): Promise<string> {
   await git(dir, 'add', '-A', '--', ...files);
   await git(dir, 'commit', '--no-verify', '--allow-empty', '-m', task.title);
-  const commit = await git(dir, 'rev-parse', 'HEAD');
-  const earlier = locksOf(task)[task.testsFor];
-  // Kept by this ref: the branch was never merged by itself, so nothing else would ever remove it.
-  await git(dir, 'update-ref', `refs/conclavehub/tests/${task.id}`, commit);
+  return git(dir, 'rev-parse', 'HEAD');
+}
+
+/** The commits stay by their refs; the branch was never merged by itself, so nothing else would ever remove it. */
+async function dropBranch(dir: string, branch: string): Promise<void> {
+  await git(dir, 'checkout', '-q', '--detach');
+  if (branch) await git(dir, 'branch', '-D', branch);
+}
+
+/** Takes the finished tests of the step `task.testsFor`, or refuses them with the reason. */
+export async function lockTests(task: Task, skipped: string[] = []): Promise<void> {
+  const { dir, files, faults } = await readWritten(task, skipped);
+  if (faults.length) refuse(faults.join('\n'));
+  await mustBeRed(task.caseName!, dir, 'The tests');
   const branch = await git(dir, 'branch', '--show-current');
-  if (branch) {
-    await git(dir, 'checkout', '-q', '--detach');
-    await git(dir, 'branch', '-D', branch);
-  }
+  const commit = await commitWritten(task, dir, files);
+  const earlier = locksOf(task)[task.testsFor!];
+  await git(dir, 'update-ref', `refs/conclavehub/tests/${task.id}`, commit);
+  await dropBranch(dir, branch);
   putDoc(
     'step-tests',
-    task.origin.thread,
+    task.origin!.thread,
     {
       ...locksOf(task),
       // The new commit holds the step's earlier tests too: they stay fixed.
-      [task.testsFor]: { commit, files: [...new Set([...(earlier?.files ?? []), ...files])], at: Date.now() },
+      [task.testsFor!]: { commit, files: [...new Set([...(earlier?.files ?? []), ...files])], at: Date.now() },
     },
     Date.now()
   );
+}
+
+/** Drives a real browser: too slow to run after every sub-point. */
+const BROWSER = /playwright|puppeteer|selenium|webdriver|cypress|page\.goto\(/i;
+
+/**
+ * Takes the tests of a whole checklist, or refuses them with the reason. Every number gets a commit of its own on top
+ * of the shared test setup, so its maker meets the tests of that number and not those of work that comes later.
+ */
+export async function lockPlanTests(
+  task: Task,
+  groups: NonNullable<TaskResult['test_files']> = [],
+  skipped: string[] = []
+): Promise<void> {
+  // Set while the tests are being split up. Still there = ConclaveHub stopped in between: start from the branch again.
+  const taking = `refs/conclavehub/taking-${task.id}`;
+  if (task.worktreePath && !(await git(task.worktreePath, 'branch', '--show-current').catch(() => 'unknown'))) {
+    const from = await git(task.worktreePath, 'symbolic-ref', '--short', taking).catch(() => '');
+    if (from) await git(task.worktreePath, 'checkout', '-q', from);
+  }
+  const { dir, files, tests, faults } = await readWritten(task, skipped);
+  const steps = task.testSteps ?? {};
+  const owner = new Map<string, string>();
+  // A design or a review has no code to test on its own: what was written for it is checked at the end.
+  const late = groups.filter((g) => g.step !== FINAL && !steps[g.step]);
+  if (late.length) {
+    const end = groups.find((g) => g.step === FINAL) ?? { step: FINAL, files: [], expects: [] };
+    for (const g of late) {
+      end.files.push(...g.files);
+      end.expects.push(...g.expects);
+    }
+    groups.splice(0, groups.length, ...groups.filter((g) => !late.includes(g) && g !== end), end);
+  }
+  for (const g of groups) g.files = g.files.filter((f) => !isShared(f));
+  // A correction names what it changed; every other test stays with its number.
+  const before = locksOf(task);
+  const lost = (before[WHOLE_PLAN]?.files ?? []).filter((f) => TEST_CODE.test(f) && !tests.get(f));
+  if (lost.length) faults.push(`These tests are gone, put them back: ${lost.slice(0, 10).join(', ')}.`);
+  if (before[WHOLE_PLAN])
+    for (const [no, key] of [...Object.entries(steps), [FINAL, FINAL]]) {
+      const kept = (before[key]?.files ?? []).filter(
+        (f) => files.includes(f) && !isShared(f) && !groups.some((g) => g.files.includes(f))
+      );
+      const group = groups.find((g) => g.step === no);
+      if (group) group.files.push(...kept);
+      else if (kept.length) groups.push({ step: no, files: kept, expects: [] });
+    }
+  for (const g of groups) {
+    for (const f of g.files) {
+      if (!files.includes(f))
+        faults.push(`${f} in test_files is no file you added (paths start at the project folder).`);
+      else if (owner.has(f)) faults.push(`${f} is listed under ${owner.get(f)} and ${g.step}: split it.`);
+      else owner.set(f, g.step);
+    }
+  }
+  const has = (no: string) => [...owner].some(([f, step]) => step === no && tests.has(f));
+  const without = Object.keys(steps).filter((no) => !has(no));
+  if (without.length) faults.push(`No test file in test_files for: ${without.join(', ')}.`);
+  const loose = [...tests].filter(([f, text]) => !owner.has(f) && !isShared(f) && ASSERTS.test(text)).map(([f]) => f);
+  if (loose.length) faults.push(`Say in test_files which number these belong to: ${loose.slice(0, 10).join(', ')}.`);
+  const slow = [...tests]
+    .filter(([f, text]) => (owner.get(f) ?? FINAL) !== FINAL && BROWSER.test(text))
+    .map(([f]) => f);
+  if (slow.length)
+    faults.push(
+      `These need a browser, which runs at the end of the project: move them to "final": ${slow.join(', ')}.`
+    );
+  if (faults.length) refuse([...new Set(faults)].join('\n'));
+
+  const branch = await git(dir, 'branch', '--show-current');
+  const whole = await commitWritten(task, dir, files);
+  const kept = new Set((await git(dir, 'ls-tree', '-r', '--name-only', whole)).split('\n'));
+  const take = async (names: string[], message: string): Promise<string> => {
+    const here = names.filter((f) => kept.has(f));
+    if (here.length) await git(dir, 'checkout', whole, '--', ...here);
+    await git(dir, 'commit', '--no-verify', '--allow-empty', '-m', message);
+    return git(dir, 'rev-parse', 'HEAD');
+  };
+  const at = Date.now();
+  const locks: Locks = { [WHOLE_PLAN]: { commit: whole, files, at } };
+  if (branch) await git(dir, 'symbolic-ref', taking, `refs/heads/${branch}`);
+  try {
+    const main = await git(await resolveCasePath(task.caseName!), 'rev-parse', 'HEAD');
+    await git(dir, 'checkout', '-q', '--detach', await git(dir, 'merge-base', whole, main));
+    const setup = await take(
+      files.filter((f) => !owner.has(f)),
+      'Set up the tests'
+    );
+    // shortcut: one run of the project's tests per number; group them when a plan's tests take too long to take in.
+    for (const no of [...Object.keys(steps), ...(has(FINAL) ? [FINAL] : [])]) {
+      const mine = [...owner].filter(([, step]) => step === no).map(([f]) => f);
+      await git(dir, 'checkout', '-q', '--detach', setup);
+      const commit = await take(mine, no === FINAL ? 'Tests of the finished work' : `Tests of ${no}`);
+      await mustBeRed(task.caseName!, dir, `The tests of ${no}`);
+      locks[no === FINAL ? FINAL : steps[no]] = { commit, files: [...mine, ...files.filter(isShared)], at };
+    }
+  } catch (err) {
+    await git(dir, 'checkout', '-q', '-f', branch || whole);
+    throw err;
+  }
+  for (const [name, l] of Object.entries(locks))
+    await git(dir, 'update-ref', `refs/conclavehub/tests/${task.id}-${name}`, l.commit);
+  await dropBranch(dir, branch);
+  await git(dir, 'symbolic-ref', '--delete', taking).catch(() => {});
+  putDoc('step-tests', task.origin!.thread, locks, Date.now());
+}
+
+/** Puts the tests that waited for the end of the project on the main branch. Throws when git cannot. */
+export async function addFinalTests(origin: TaskOrigin, caseName: string): Promise<void> {
+  const final = locksOf({ origin })[FINAL];
+  if (!final) return;
+  const dir = await resolveCasePath(caseName);
+  const there = await git(dir, 'merge-base', '--is-ancestor', final.commit, 'HEAD').then(
+    () => true,
+    () => false
+  );
+  if (there) return;
+  await git(dir, 'merge', '--no-edit', '--no-verify', final.commit).catch(async (err: Error) => {
+    await git(dir, 'merge', '--abort').catch(() => undefined);
+    throw err;
+  });
 }
 
 /** Test files whose content is fixed for this step: its own, and those of steps already on the main branch. */
@@ -367,7 +601,7 @@ export function testsNote(task: Task): string {
   const files = testsOf(task)?.files.filter((f) => TEST_CODE.test(f)) ?? [];
   if (!files.length) return '';
   return (
-    `The tests of this step are already in your worktree, written by a teammate: ${files.slice(0, 10).join(', ')}. Read them ` +
+    `The tests of this step are already in your worktree, written before the work started: ${files.slice(0, 10).join(', ')}. Read them ` +
     'first and build what they ask for. ConclaveHub puts them back as they were before it checks your result. When one ' +
     'asks for something the plan does not promise, report "blocked" and say which one and why.'
   );

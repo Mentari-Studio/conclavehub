@@ -1,6 +1,7 @@
 /**
  * @fileoverview List, make, link, rename, order, read and delete cases.
  */
+import { FIRST_GITIGNORE } from '../../../agents/verify-gate.js';
 import {
   adminOnly,
   type CaseRouteContext,
@@ -148,7 +149,7 @@ function initCaseGitRepo(casePath: string): void {
     }
     const gitignorePath = join(casePath, '.gitignore');
     if (!existsSync(gitignorePath)) {
-      writeFileSync(gitignorePath, '.claude/worktrees/\n.conclavehub/\nnode_modules/\n', 'utf-8');
+      writeFileSync(gitignorePath, FIRST_GITIGNORE, 'utf-8');
     }
     execFileSync('git', ['add', 'CLAUDE.md', '.gitignore'], { cwd: casePath, stdio: 'ignore', timeout: 5_000 });
     execFileSync(

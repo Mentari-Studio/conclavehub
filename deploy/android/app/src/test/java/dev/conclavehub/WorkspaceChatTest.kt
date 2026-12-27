@@ -8,6 +8,14 @@ import org.junit.Test
 
 class WorkspaceChatTest {
     @Test
+    fun sendingKeepsWhatWasTypedMeanwhile() {
+        assertEquals("", typedSince("hello", "hello"))
+        assertEquals("next", typedSince("hello next", "hello"))
+        assertEquals("changed", typedSince("changed", "hello"))
+        assertEquals("", typedSince("", "hello"))
+    }
+
+    @Test
     fun markdownKeepsCodeAndHtmlAsText() {
         val blocks = chatBlocks("# Title\n> <b>literal</b>\n1. First\n" +
             "\u0060\u0060\u0060Kotlin\nval n = 1\n  println(n)\n\u0060\u0060\u0060")

@@ -13,6 +13,7 @@ import { isTrustDialogScreen } from '../session-trust-dialog.js';
 import { type AgentProfile, recordAgentSession } from './agent-store.js';
 import { buildAgentHome } from './agent-home.js';
 import { agentServers, buildSnapshot, firstPromptText, writeMcpConfig, writeSnapshot } from './snapshot.js';
+import { fileMap } from './project-checks.js';
 import { skillIndex } from './skill-store.js';
 import { ensureTurnEndHook } from './turn-end-hooks.js';
 
@@ -42,13 +43,17 @@ export async function prepareAgentLaunch(
     workingDir: launch.workingDir,
   });
   const skills = await skillIndex(agent.id).catch(() => [] as string[]);
+  const files = launch.local === false ? [] : await fileMap(launch.workingDir);
   await writeSnapshot(
     sessionId,
     await buildSnapshot({
       agent,
       caseName: launch.caseName,
       freeTier: launch.freeTier,
-      extra: [{ title: 'Your skills (load one with skill_view before using it)', items: skills }],
+      extra: [
+        { title: 'Your skills (load one with skill_view before using it)', items: skills },
+        { title: 'Files in your working folder when you started', items: files },
+      ],
     })
   );
   const servers = await agentServers(agent.mcpServers);

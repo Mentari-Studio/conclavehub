@@ -39,27 +39,33 @@ export function LiveCard({ summary, workflow, agents, onAgent, onWatch, onThread
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  // Pre-task Lead Workflow states (Clarify / Thinking / Pending Plan Approval)
-  if (!summary && workflow && workflow.stage !== 'goal') {
+  // Lead Workflow before the user's approval. The task that writes the tests is no finished work yet.
+  const preparing = ['clarify', 'researching', 'thinking', 'plan'].includes(workflow?.stage);
+  if (workflow && workflow.stage !== 'goal' && (!summary || preparing)) {
     const isPlan = workflow.stage === 'plan';
-    const isThinking = workflow.stage === 'thinking';
+    const testsBy = isPlan && workflow.testing?.status === 'writing' ? workflow.testing.by || 'An agent' : '';
+    const isThinking = workflow.stage === 'thinking' || !!testsBy;
     const qCount = workflow.questions?.length || 0;
     const stepCount = workflow.plan?.steps?.length || 0;
     const p = workflow.planning;
-    const meta = isThinking
-      ? p
-        ? `· Round ${p.round}/${p.maxRounds} · #${p.channel}`
-        : '· Lead is drafting plan…'
-      : isPlan
-        ? `· Plan ready · ${stepCount} todos`
-        : `· Clarify · ${qCount} ${qCount === 1 ? 'question' : 'questions'} waiting`;
-    const note = isThinking
-      ? p
-        ? `All ${p.participants?.length || 0} workspace agents are planning in #${p.channel}.`
-        : `Drafting execution plan for ${workflow.title}…`
-      : isPlan
-        ? `${workflow.title} — review and approve the plan in thread.`
-        : `${workflow.title} — answer Lead's questions in thread to unlock the plan.`;
+    const meta = testsBy
+      ? `· ${stepCount} todos`
+      : isThinking
+        ? p
+          ? `· Round ${p.round}/${p.maxRounds} · #${p.channel}`
+          : '· Lead is drafting plan…'
+        : isPlan
+          ? `· Plan ready · ${stepCount} todos`
+          : `· Clarify · ${qCount} ${qCount === 1 ? 'question' : 'questions'} waiting`;
+    const note = testsBy
+      ? `${testsBy} writes the tests for ${workflow.title}. You approve the checklist and its tests together.`
+      : isThinking
+        ? p
+          ? `All ${p.participants?.length || 0} workspace agents are planning in #${p.channel}.`
+          : `Drafting execution plan for ${workflow.title}…`
+        : isPlan
+          ? `${workflow.title} — review and approve the plan in thread.`
+          : `${workflow.title} — answer Lead's questions in thread to unlock the plan.`;
     return html`<section
       class=${'live-card ' + (isThinking ? 'st-live' : 'st-needs')}
       aria-label="Lead workflow in this thread"
@@ -68,7 +74,7 @@ export function LiveCard({ summary, workflow, agents, onAgent, onWatch, onThread
         ${isThinking
           ? html`<span class="live-badge" aria-hidden="true">●</span>`
           : html`<span class="live-amber-dot" aria-hidden="true"></span>`}
-        <strong>${isThinking ? 'Drafting plan' : 'Needs you'}</strong>
+        <strong>${testsBy ? 'Writing the tests' : isThinking ? 'Drafting plan' : 'Needs you'}</strong>
         <span class="meta">${meta}</span>
         <span class="live-space"></span>
         ${onThread && html`<button type="button" class="btn small primary" onClick=${onThread}>Open thread</button>`}

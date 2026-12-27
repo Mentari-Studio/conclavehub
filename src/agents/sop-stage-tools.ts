@@ -19,7 +19,7 @@ export const STAGE_ALLOWED_TOOLS: Record<SopStage, readonly string[]> = {
     'web_fetch',
     'post_message',
   ],
-  plan: ['post_message'],
+  plan: ['lead_propose_plan', 'post_message'],
   goal: [
     'delegate_task',
     'task_status',

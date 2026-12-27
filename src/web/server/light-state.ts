@@ -24,6 +24,7 @@ type Host = Pick<
   | 'cachedLightState'
   | 'cachedSessionsList'
   | 'chatIdleListener'
+  | 'chatWorkingListener'
   | 'deriveSseHint'
   | 'discordBridge'
   | 'getLightSessionsState'
@@ -189,6 +190,7 @@ export function broadcast(server: Host, event: string, data: unknown): void {
   ) {
     server.chatIdleListener?.((data as { id: string }).id);
   }
+  if (event === SseEvent.SessionWorking) server.chatWorkingListener?.((data as { id: string }).id);
   server.bridgeSessionEvent(event, data);
   if (
     data !== null &&

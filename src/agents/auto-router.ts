@@ -128,6 +128,17 @@ export type TierContextResolver = (
   agent: AgentProfile
 ) => Promise<{ isLead: boolean; allowFreeFallback: boolean; freeChoices: CliChoice[] }>;
 
+/** No model can take the task now. */
+export interface Hold {
+  hold: string;
+  /** What it waits for; it goes on by itself. */
+  waiting?: 'provider' | 'quota';
+  /** Every entry was tried and failed. */
+  exhausted?: boolean;
+  /** When the first resting entry of the chain is back, when that is known. */
+  until?: number;
+}
+
 export function createPickCli(
   readings: () => Map<string, UsageReading>,
   now: () => number = Date.now,
@@ -136,12 +147,12 @@ export function createPickCli(
   pool?: () => Promise<((c: CliChoice) => boolean) | undefined>,
   /** Role-aware tier & free-fallback resolver (Lead flagship vs Worker fast/free + free tail). */
   tierContext?: TierContextResolver,
-  /** Returns a reason string if the harness is currently leased by another agent. */
+  /** Returns a reason string if the harness is currently leased by another agent. Not asked for chat. */
   harnessBusy?: (c: CliChoice, task: Task, agent: AgentProfile) => string | undefined
 ) {
   let poolTurn = 0;
   // exhausted: every entry was tried (none waits on a bench, quota or free mode), so holding cannot help.
-  return async (task: Task, agent: AgentProfile): Promise<CliChoice | { hold: string; exhausted?: boolean }> => {
+  return async (task: Task, agent: AgentProfile): Promise<CliChoice | Hold> => {
     const tried = new Set(task.triedClis ?? []);
     const quota = await readQuota();
     const limit = await choiceLimit?.(task, agent);
@@ -172,18 +183,19 @@ export function createPickCli(
         why.push(`${src}: ${no}`);
         continue;
       }
-      const busy = harnessBusy?.(c, task, agent);
-      if (busy) {
-        why.push(`${src}: ${busy}`);
-        if (!inPool?.(c)) waitFor ??= busy;
-        continue;
-      }
       const blocked =
         sourceBlocked(src, readings(), quota, now()) ??
         (key !== src ? sourceBlocked(key, readings(), quota, now()) : undefined);
-      // Big work waits for the busy model: a free cloud model often fails at it, and the work starts over anyway.
-      if (!blocked && waitFor && complexity === 'deep' && inPool?.(c))
-        return { hold: `waiting for its turn: ${waitFor}` };
+      // Answering in chat is short and never waits behind a task; only tasks take turns on a provider.
+      const busy = blocked || task.id.startsWith('chat-') ? undefined : harnessBusy?.(c, task, agent);
+      waitFor ??= busy;
+      // Its model has quota but another task uses that provider: it waits its turn. Pooled free entries stand in for
+      // each other, so only when all of them are taken.
+      if (!blocked && waitFor && !inPool?.(c)) return { hold: `waiting for its turn: ${waitFor}`, waiting: 'provider' };
+      if (busy) {
+        why.push(`${src}: ${busy}`);
+        continue;
+      }
       if (!blocked) {
         if (inPool?.(c)) poolTurn += 1;
         recordFlightEvent({
@@ -223,7 +235,15 @@ export function createPickCli(
       summary: holdMsg,
       data: { complexity, isLead: tier?.isLead, why },
     });
-    if (!why.length) return { hold: 'every CLI in the chain was tried', exhausted: true };
-    return { hold: holdMsg };
+    if (!why.length) {
+      const resets = chain.flatMap((c) =>
+        [sourceOf(c), `${sourceOf(c)}#${c.model}`].flatMap((k) => {
+          const until = quota.bench[k]?.until ?? 0;
+          return until > now() ? [until] : [];
+        })
+      );
+      return { hold: holdMsg, exhausted: true, ...(resets.length ? { until: Math.min(...resets) } : {}) };
+    }
+    return { hold: holdMsg, waiting: waitFor ? 'provider' : 'quota' };
   };
 }

@@ -272,6 +272,28 @@ describe('agent meeting characters', () => {
   });
 });
 
+describe('your own meeting character', () => {
+  it('is stored per user, beside the saved avatar, and refuses bad input', async () => {
+    const { getUserCharacter, getUserMeetingCharacter, getUserMeetingCharacterImage, saveUserMeetingCharacter } =
+      await import('../src/agents/character-store.js');
+    const body = {
+      key: '0123456789abcdef',
+      recipe: recipeForId('user:sam'),
+      layout: { ...layout, scale: 0.375 },
+      sheet: extendedWebp.toString('base64'),
+      room: pixel,
+    };
+    expect(await getUserMeetingCharacter('sam')).toBeNull();
+    await expect(saveUserMeetingCharacter('sam', { ...body, key: 'short' })).rejects.toThrow();
+    const saved = await saveUserMeetingCharacter('sam', body);
+    expect(await getUserMeetingCharacter('sam')).toEqual(saved);
+    expect(await getUserMeetingCharacterImage('sam', 'room', saved.assets.room)).toEqual(Buffer.from(pixel, 'base64'));
+    await expect(getUserMeetingCharacterImage('sam', 'room', '0'.repeat(64))).rejects.toThrow('not found');
+    expect(await getUserMeetingCharacter('alex')).toBeNull();
+    expect(await getUserCharacter('sam')).toBeNull();
+  });
+});
+
 describe('stored meeting avatars', () => {
   it('are drawn again when the drawing code changes', async () => {
     const dir = new URL('../src/web/public/conclavehub/', import.meta.url);

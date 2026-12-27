@@ -19,9 +19,21 @@ export function Avatar({ author, agents, size = 36 }) {
 }
 
 /** Agent state as a dot: working (amber, pulsing), session open (green), offline (hollow). */
-export const STATUS_LABEL = { working: 'Working', idle: 'Idle', offline: 'Offline' };
+/** What an agent does right now (server: session-pulse.ts Activity). */
+export const STATUS_LABEL = {
+  free: 'Free',
+  working: 'Working',
+  running_command: 'Running a command or test',
+  slow: 'Slow, but still working',
+  waiting_step: 'Waiting for another step',
+  waiting_provider: 'Waiting for a free provider',
+  waiting_quota: 'Waiting for quota',
+  waiting_answer: 'Waiting for an answer',
+  silent: 'Silent, was reminded',
+  stuck: 'Stuck, changing model',
+};
 
-export const statusOf = (s) => (s?.working ? 'working' : s?.alive ? 'idle' : 'offline');
+export const statusOf = (s) => s?.activity ?? (s?.working ? 'working' : 'free');
 
 export function StatusDot({ state }) {
   return html`<span

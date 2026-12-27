@@ -56,7 +56,7 @@ describe('free mode', () => {
       { cli: 'opencode', endpoint: 'openrouter', model: 'openrouter/free' },
     ]);
 
-    const task = { triedClis: [] } as unknown as Task;
+    const task = { id: 't-1', triedClis: [] } as unknown as Task;
     const limited = createPickCli(
       () => new Map(),
       () => 0,

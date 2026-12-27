@@ -199,6 +199,7 @@
   background: transparent;
   border-top: 0;
   padding: 8px 0 0;
+  flex-wrap: wrap;
   justify-content: flex-end;
 }
 .lw-foot-left,
@@ -209,6 +210,7 @@
 }
 .lw-btn {
   height: 26px;
+  white-space: nowrap;
   padding: 0 9px;
   font-size: 12px;
 }
@@ -247,6 +249,39 @@
 .lw-plan-step strong {
   font-size: 12.5px;
   color: var(--ui-text);
+}
+.lw-point {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ui-text-2);
+}
+.lw-tests {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--ui-text);
+}
+.lw-tests summary {
+  cursor: pointer;
+}
+.lw-tests ul {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+.lw-tests .lw-sub {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.lw-fix {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 12px;
+}
+.lw-fix .lw-foot-actions {
+  justify-content: flex-end;
+}
+.lw-plan-body > .lw-auto-approve {
+  margin-top: 8px;
 }
 .lw-progress-track {
   height: 5px;

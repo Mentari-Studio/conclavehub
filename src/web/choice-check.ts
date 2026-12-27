@@ -32,7 +32,7 @@ const POLL_MS = 2_000;
 const MAX_POLLS = 30;
 const RECHECK_MS = 6 * 60 * 60_000;
 /** Says something about the model or its provider. A start-up question or a slow answer is no reason to rest a model. */
-const RESTS = new Set(['usage', 'login', 'provider', 'model']);
+const RESTS = new Set(['usage', 'billing', 'login', 'provider', 'model']);
 
 export function createChoiceChecker(d: CheckerDeps) {
   const running = new Map<string, Promise<ChoiceCheck>>();

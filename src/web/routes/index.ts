@@ -30,6 +30,7 @@ export { registerSearchRoutes } from './search-routes.js';
 export { registerMeRoutes } from './me-routes.js';
 export { registerSsoRoutes } from './sso-routes.js';
 export { registerDeviceTokenRoutes } from './device-token-routes.js';
+export { registerDevicePairRoutes } from './device-pair-routes.js';
 export { registerAdminRoutes } from './admin-routes.js';
 export { registerWsRoutes } from './ws-routes.js';
 export { registerVoiceRoutes } from './voice-routes.js';

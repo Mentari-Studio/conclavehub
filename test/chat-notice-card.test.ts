@@ -77,6 +77,8 @@ describe('notice cards', () => {
       " couldn't finish: ",
       ' and could not start a fallback harness: ',
       'Could not reach ',
+      ' waits for a model: ',
+      '. The message is kept and goes out by itself',
       ' stopped before the work was finished, also after ',
       'is still waiting on a CLI prompt',
       'is paused on a terminal-only CLI prompt',

@@ -166,7 +166,7 @@ describe('auto-router', () => {
       () => readings,
       () => 1000
     );
-    const task = { triedClis: [] } as unknown as Task;
+    const task = { id: 't-1', triedClis: [] } as unknown as Task;
     expect(await pick(task, agent)).toEqual({ cli: 'copilot', skipped: expect.stringMatching(/^claude has 5% left/) });
     await benchSource('copilot', 5000, 'limit');
     expect(await pick(task, agent)).toMatchObject({ endpoint: 'openrouter' });
@@ -213,6 +213,8 @@ describe('limit rules (9router-style)', () => {
   it('says why an agent is silent: quota, login, start-up question, provider, or a CLI that stopped', async () => {
     const { diagnoseSilence } = await import('../src/agents/limit-rules.js');
     expect(diagnoseSilence("You've hit your usage limit", false)).toMatchObject({ backoff: true });
+    // The Lead writes about our own refusal of its call: no provider said that.
+    expect(diagnoseSilence('accept_task: HTTP 409: the task is still in review', false).kind).toBe('unknown');
     expect(diagnoseSilence('Error: User not found.', false).reason).toMatch(/refused the login/);
     expect(diagnoseSilence('Trust this repository?\nPane is dead', true).reason).toMatch(/start-up question/);
     expect(diagnoseSilence('fetch failed', false)).toMatchObject({
@@ -223,6 +225,10 @@ describe('limit rules (9router-style)', () => {
     expect(diagnoseSilence('Trust this repository?', true).kind).toBe('harness');
     expect(diagnoseSilence('', true)).toMatchObject({ reason: 'the CLI stopped by itself' });
     expect(diagnoseSilence('> ', false).kind).toBe('unknown');
+    // ConclaveHub refused the report: the provider did nothing wrong.
+    expect(
+      diagnoseSilence('CONFLICT: [TESTS_REFUSED] No test file. Then call report_result again. (HTTP 409)', false).kind
+    ).toBe('unknown');
   });
 
   it('does not take the words in the code an agent writes for its own limit', async () => {
@@ -239,7 +245,7 @@ describe('limit rules (9router-style)', () => {
     const retry = classifyLimit(
       '⬝⬝ Free usage exceeded, subscribe to Go [retrying in 1h 41m 4s attempt #1]   esc interrupt'
     );
-    expect(retry).toMatchObject({ kind: 'usage', cooldownMs: 101 * 60_000 });
+    expect(retry).toMatchObject({ kind: 'usage', cooldownMs: 101 * 60_000 + 4_000 });
     expect(retry!.backoff).toBeUndefined();
     expect(watch('w2', retry, true, 0)).toBe(retry);
     expect(classifyLimit("There's an issue with the selected model (x)")).toMatchObject({ kind: 'model' });
@@ -272,7 +278,7 @@ describe('limit rules (9router-style)', () => {
       ],
     });
     const agent = (await getAgent('coder'))!;
-    const task = { triedClis: [] } as unknown as Task;
+    const task = { id: 't-1', triedClis: [] } as unknown as Task;
     const rr = createPickCli(
       () => new Map(),
       () => 1000,

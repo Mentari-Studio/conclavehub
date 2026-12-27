@@ -65,7 +65,8 @@ private suspend fun metadata(api: Api, path: String): JSONObject? = try {
 /** The meeting character, else the saved one; null when the agent has neither. */
 private suspend fun loadCharacter(api: Api, agent: Agent): CharacterArt? = characterLoads.withPermit {
     try {
-        val base = "api/agents/${enc(agent.id)}/character"
+        // Your own tile: the web stores what it drew for you beside your profile.
+        val base = if (agent.id.startsWith("user:")) "api/conclavehub/profile/character" else "api/agents/${enc(agent.id)}/character"
         var meeting = metadata(api, "$base/meeting")
         val saved = if (!agent.avatar.startsWith("character:")) null else metadata(api, base)
             ?.takeIf { agent.avatar == "character:" + it.getJSONObject("assets").str("still") }

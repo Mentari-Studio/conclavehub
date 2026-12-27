@@ -223,25 +223,26 @@ describe('delegation', () => {
     expect(c.task.origin).toBeUndefined();
   });
 
-  it('caps workers, then the watcher fails timeouts and lost workers, starts the queue, and e-stop cancels', async () => {
+  it('caps workers, lets slow ones go on, moves a lost one to the next model, and e-stop cancels', async () => {
     const f = fakeDeps();
-    for (let i = 0; i < 6; i++)
+    for (let i = 0; i < 6; i++) {
+      f.advance(1); // the queue goes by age
       await delegate({ from: 'human', to: 'coder', title: `t${i}`, brief: `b${i}`, deadlineMinutes: 1 }, f.deps);
+    }
     let all = await listTasks();
     expect(all.filter((t) => t.state === 'running')).toHaveLength(4);
     expect(all.filter((t) => t.state === 'queued')).toHaveLength(2);
     f.alive.delete('w-1');
     f.advance(61_000);
     const changed = await tick(f.deps);
-    expect(changed).toHaveLength(4);
+    expect(changed).toHaveLength(1);
     all = await listTasks();
-    expect(all.filter((t) => t.reason === 'timeout')).toHaveLength(3);
     // A lost worker is rerouted to the next chain entry (empty-output failover), not failed.
     expect(all.filter((t) => t.triedClis?.length === 1 && t.state === 'running')).toHaveLength(1);
-    expect(all.filter((t) => t.state === 'running')).toHaveLength(3);
+    expect(all.filter((t) => t.state === 'running')).toHaveLength(4);
     await setEstop(true);
     await tick(f.deps);
-    expect((await listTasks()).filter((t) => t.reason === 'estop')).toHaveLength(3);
+    expect((await listTasks()).filter((t) => t.reason === 'estop')).toHaveLength(6);
     await expect(delegate({ from: 'human', to: 'coder', title: 'n', brief: 'n' }, f.deps)).rejects.toThrow(/Emergency/);
   });
 

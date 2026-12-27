@@ -13,7 +13,7 @@
  * port 0 and reads `address().port`.
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import type { AddressInfo } from 'node:net';
@@ -311,12 +311,59 @@ describe('protocol: both eras', () => {
     expect(result.content[0].text).toContain('CONCLAVEHUB_API_URL');
   });
 
+  it('a call during a restart waits until ConclaveHub is back', async () => {
+    const fake = fakeConclaveHub();
+    let down = 2;
+    const request: ApiRequest = async (...args) => {
+      if (down-- > 0) throw Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
+      return fake.request(...args);
+    };
+    const { out, send } = server(config(), { ...fake, request });
+    vi.useFakeTimers();
+    const sent = send({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'list_sessions', arguments: {} },
+    });
+    await vi.advanceTimersByTimeAsync(4000);
+    await sent;
+    vi.useRealTimers();
+    expect((out[0] as { result: { isError?: boolean } }).result.isError).toBeFalsy();
+  });
+
+  it('a small task carries the budget and deadline the user named', async () => {
+    const fake = fakeConclaveHub(undefined, { 'POST /api/agents/self/*': () => ok({}) });
+    const { send } = server(config({ selfId: SELF }), fake);
+    const text = { channel: 'general', thread: 'm-1', to: 'coder', title: 'T', brief: 'B', scope: 'S' };
+    await send({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'lead_quick_task',
+        arguments: { ...text, acceptance_criteria: 'A', deadline_minutes: 5, budget_usd: 0.5 },
+      },
+    });
+    const call = fake.calls.find((c) => c.path.endsWith('/self/delegate'));
+    expect(call?.body).toMatchObject({ deadlineMinutes: 5, budgetUsd: 0.5 });
+  });
+
   it('a refused connection with an empty AggregateError still names the error code', async () => {
     const refused: ApiRequest = async () => {
       throw Object.assign(new AggregateError([new Error('connect ECONNREFUSED ::1:9')], ''), { code: 'ECONNREFUSED' });
     };
     const { out, send } = server(config(), { request: refused, calls: [] });
-    await send({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_sessions', arguments: {} } });
+    vi.useFakeTimers();
+    const sent = send({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'list_sessions', arguments: {} },
+    });
+    await vi.advanceTimersByTimeAsync(20_000);
+    await sent;
+    vi.useRealTimers();
     const result = (out[0] as { result: { isError: boolean; content: Array<{ text: string }> } }).result;
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain('Cannot reach ConclaveHub at http://127.0.0.1:9: ECONNREFUSED.');

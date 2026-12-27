@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { describe, it, expect, vi } from 'vitest';
 import Fastify from 'fastify';
 import { registerHookEventRoutes } from '../src/web/routes/hook-event-routes.js';
@@ -24,6 +25,20 @@ describe('agent turn-end hooks', () => {
     expect(c).toContain('"event":"stop"');
     expect(c).toContain('$CONCLAVEHUB_API_URL/api/hook-event');
     expect(c.endsWith("echo '{}'")).toBe(true);
+  });
+
+  it('says when the turn ended without a word (codex sends its last words)', () => {
+    const sent = (payload: string) => {
+      const body = agentStopHookCommand(true).split(' | curl')[0];
+      const env = { ...process.env, CONCLAVEHUB_SESSION_ID: 's1' };
+      return JSON.parse(execFileSync('sh', ['-c', body], { input: payload, env, encoding: 'utf8' }));
+    };
+    expect(sent('{"last_assistant_message": null}').data).toHaveProperty('last_assistant_message', '');
+    expect(sent('{"last_assistant_message":"done"}')).toEqual({
+      event: 'stop',
+      sessionId: 's1',
+      data: { source: 'agent-stop-hook' },
+    });
   });
 
   it('codex: bypass flag and Stop hook only for agent sessions', () => {

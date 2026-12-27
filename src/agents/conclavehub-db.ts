@@ -135,6 +135,7 @@ export type DocKind =
   | 'scheduled-post'
   | 'chat-session'
   | 'chat-deferred'
+  | 'chat-waiting'
   | 'task-plan-relay'
   | 'chat-turn'
   | 'thread-discussion'
@@ -146,7 +147,8 @@ export type DocKind =
   | 'thread-token-session'
   | 'deleted-workspace'
   | 'project-checks'
-  | 'step-tests';
+  | 'step-tests'
+  | 'model-speed';
 
 export function getDoc<T>(kind: DocKind, id: string): T | undefined {
   const row = db().prepare('SELECT doc FROM docs WHERE kind = ? AND id = ?').get(kind, id);

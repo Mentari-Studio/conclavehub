@@ -89,7 +89,7 @@
   }
 }
 
-/* Status dots: working pulses amber, an open session is green, offline is a hollow ring. */
+/* Status dots: free is green, at work pulses, waiting is a hollow ring, silent or stuck is red. */
 
 .av-wrap {
   position: relative;
@@ -111,18 +111,22 @@
   vertical-align: middle;
 }
 
-.status-dot.idle {
+.status-dot.free {
   background: var(--ok);
 }
 
-.status-dot.working {
+.status-dot:is(.working, .running_command, .slow) {
   background: var(--accent);
   animation: dot-pulse 1.4s ease-in-out infinite;
 }
 
-.status-dot.offline {
+.status-dot:is(.waiting_step, .waiting_provider, .waiting_quota, .waiting_answer) {
   background: var(--surface-2);
   border: 1.5px solid var(--muted);
+}
+
+.status-dot:is(.silent, .stuck) {
+  background: var(--ui-error);
 }
 
 @keyframes dot-pulse {
@@ -132,7 +136,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .status-dot.working {
+  .status-dot:is(.working, .running_command, .slow) {
     animation: none;
   }
 }

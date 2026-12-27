@@ -4,8 +4,8 @@ import fs from 'node:fs/promises';
 import { agentsRoot, createAgent } from '../src/agents/agent-store.js';
 import { resetConclaveHubDbForTests } from '../src/agents/conclavehub-db.js';
 import { delegate, tick, type DelegationDeps } from '../src/agents/delegation.js';
-import { classifyReported, diagnoseSilence } from '../src/agents/limit-rules.js';
-import { clearSessionError, noteSessionError, sessionError } from '../src/agents/session-errors.js';
+import { classifyLimit, classifyReported, diagnoseSilence, worthRestart } from '../src/agents/limit-rules.js';
+import { clearSessionError, noteSessionError, noteTurnEnd, sessionError } from '../src/agents/session-errors.js';
 import { getTask } from '../src/agents/task-store.js';
 
 describe('a reported error', () => {
@@ -23,10 +23,16 @@ describe('a reported error', () => {
     [429, 'Provider returned error', 'usage'],
     [429, 'You exceeded your current quota, please check your plan', 'usage'],
     [400, 'Upstream request failed: Model is unavailable.', 'request'],
-    [402, 'Payment required', 'usage'],
+    [402, 'Payment required', 'billing'],
+    [402, '', 'billing'],
+    [406, 'Not acceptable', 'model'],
+    [400, 'invalid_grant', 'login'],
+    [400, 'refresh_token_reused', 'login'],
+    [400, 'The response was filtered: content_filter', 'refused'],
+    [undefined, 'finish_reason: length', 'truncated'],
     [500, 'boom', 'provider'],
-    [400, "This model's maximum context length is 8192 tokens", 'request'],
-  ])('%i %s is %s', (status, message, kind) => {
+    [400, "This model's maximum context length is 8192 tokens", 'context'],
+  ])('%s %s is %s', (status, message, kind) => {
     expect(classifyReported(status, message)).toMatchObject({ kind });
   });
 
@@ -48,22 +54,78 @@ describe('a reported error', () => {
   });
 });
 
+describe('what an agent said, or did not', () => {
+  const now = new Date(2026, 11, 27, 15, 0).getTime();
+  const min = 60_000;
+
+  it.each([
+    ['Individual quota reached. Resets in 1h56m', 116],
+    ['Your quota will reset after 2h7m; quota exceeded', undefined], // the limit is named after the time
+    ["You've hit your usage limit. Upgrade to Pro\n  or try again at 5:02 PM.", 122],
+    ["You've hit your usage limit. Try again at Dec 29th, 2026 3:00 PM.", 2 * 24 * 60],
+    ['Usage limit. Try again in 3 days 4 hours 5 minutes', 3 * 24 * 60 + 245],
+    ["You've hit your usage limit. Try again at 2:00 PM.", undefined], // already over: an old screen
+    ['Rate limit. Please try again in 500ms', undefined],
+    ['Rate limit. Please try again in 20s', undefined],
+  ])('%s', (text, minutes) => {
+    const v = classifyLimit(text, now)!;
+    expect(v.kind).toBe('usage');
+    expect(v.cooldownMs).toBe(minutes && minutes * min);
+    expect(v.backoff).toBe(minutes ? undefined : true);
+  });
+
+  it('tells an empty balance from a full quota', () => {
+    const v = classifyLimit('Your credit balance is too low')!;
+    expect(v).toMatchObject({ kind: 'billing', cooldownMs: 60 * min });
+    expect(v.backoff).toBeUndefined();
+  });
+
+  it('reads a refusal, a cut answer and a dead login only from an agent that failed to answer', () => {
+    for (const [text, kind] of [
+      ['finishReason: PROHIBITED_CONTENT', 'refused'],
+      ["API Error: Claude's response exceeded the 32000 output token maximum.", 'truncated'],
+      ['refresh_token_reused', 'login'],
+    ]) {
+      expect(classifyLimit(text)).toBeNull();
+      expect(diagnoseSilence(text, false).kind).toBe(kind);
+    }
+  });
+
+  it('knows a turn that ended without a word, only from a CLI that sends its last words', () => {
+    clearSessionError('e');
+    noteTurnEnd('e', { source: 'agent-stop-hook' });
+    noteTurnEnd('e', { last_assistant_message: 'Done.' });
+    expect(sessionError('e')).toBeNull();
+    noteTurnEnd('e', { last_assistant_message: null });
+    expect(sessionError('e')).toMatchObject({ kind: 'empty' });
+    expect(worthRestart(sessionError('e')!)).toBe(true);
+    // The cause a CLI reported is worth more than the silence that follows it.
+    noteSessionError('e', { error: 'max_output_tokens', last_assistant_message: 'half a sente' });
+    noteTurnEnd('e', { last_assistant_message: '' });
+    expect(sessionError('e')).toMatchObject({ kind: 'truncated' });
+    clearSessionError('e');
+  });
+});
+
 describe('a worker that sits there without a word', () => {
   beforeEach(async () => {
     await fs.rm(agentsRoot(), { recursive: true, force: true });
     resetConclaveHubDbForTests();
   });
 
-  it('is replaced by the next model after five minutes, even when nothing explains it', async () => {
+  it('is reminded after two minutes, and replaced by the next model two minutes later', async () => {
     await createAgent({ id: 'w', name: 'W', role: 'Builder' });
     let clock = 1_700_000_000_000;
     let n = 0;
+    const began = clock;
+    const said: string[] = [];
     const deps: DelegationDeps = {
       startWorker: async () => ({ sessionId: `idle-${++n}` }),
       sessionAlive: () => true,
       sessionCostUsd: () => 0,
       stopSession: async () => {},
-      sessionBusy: async () => false,
+      pulse: async () => ({ state: 'quiet', still: clock - began }),
+      say: async (_id, text) => void said.push(text),
       whySilent: () => diagnoseSilence('a message in no list', false),
       pickCli: async (t) => ({ cli: 'opencode', model: `m${(t.triedClis ?? []).length + 1}` }),
       notify: () => {},
@@ -71,10 +133,16 @@ describe('a worker that sits there without a word', () => {
     };
     const { task } = await delegate({ from: 'human', to: 'w', title: 'T', brief: 'B' }, deps);
     await tick(deps);
-    clock += 4 * 60_000;
+    clock += 119_000;
     await tick(deps);
+    expect(said).toEqual([]);
+    clock += 2_000;
+    await tick(deps);
+    clock += 119_000;
+    await tick(deps);
+    expect(said).toHaveLength(1);
     expect(await getTask(task.id)).toMatchObject({ model: 'm1' });
-    clock += 61_000;
+    clock += 2_000;
     await tick(deps);
     expect(await getTask(task.id)).toMatchObject({ state: 'running', model: 'm2' });
   });

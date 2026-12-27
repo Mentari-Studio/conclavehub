@@ -11,9 +11,10 @@ import {
   chosenChecks,
   coverageOf,
   judge,
-  needsChoice,
   ranNoTests,
+  fileMap,
   saveChoice,
+  toolList,
   verifyStep,
 } from '../src/agents/project-checks.js';
 import { getTask } from '../src/agents/task-store.js';
@@ -44,19 +45,26 @@ beforeEach(async () => {
 });
 afterEach(() => fs.rm(dir, { recursive: true, force: true }));
 
+describe('what an agent is told about the files', () => {
+  it('names them, says when there are none, and sums up a big project', async () => {
+    expect(await fileMap(join(dir, 'nowhere'))).toEqual([]);
+    expect(await fileMap(dir)).toEqual(['Empty: no files yet.']);
+    await write({ 'src/a.js': '' });
+    expect(await fileMap(dir)).toEqual(['src/a.js']);
+    await write(Object.fromEntries(Array.from({ length: 70 }, (_, n) => [`src/f${n}.js`, ''])));
+    expect(await fileMap(dir)).toEqual(['71 files, most in: src/ (71)']);
+  });
+});
+
 describe('picking the tools', () => {
-  it('refuses nothing, unknown tools and a pick without tests; keeps a good one', async () => {
+  it('offers the tools of the project, with the plan command as one of them, and keeps the pick', async () => {
     await write({ 'package.json': PKG('node --test') });
-    expect(await needsChoice(CASE, dir)).toBe(true);
-    await expect(saveChoice(CASE, dir, undefined, 'rev')).rejects.toThrow('needs `checks`');
-    await expect(saveChoice(CASE, dir, ['js-test', 'magic'], 'rev')).rejects.toThrow('not in the list: magic');
-    await expect(saveChoice(CASE, dir, ['js-lint'], 'rev')).rejects.toThrow('tests are required');
-    expect(chosenChecks(CASE)).toBeUndefined();
-    await saveChoice(CASE, dir, ['js-test', 'js-lint'], 'rev');
+    const list = await toolList(dir, 'make check');
+    expect(list.kinds.get('js-test')).toBe('test');
+    expect(list.kinds.has('py-test')).toBe(false);
+    expect(list.text).toContain("- plan-test (test): the plan's own command, `make check`");
+    saveChoice(CASE, ['js-test', 'js-lint'], 'rev');
     expect(chosenChecks(CASE)?.ids).toEqual(['js-test', 'js-lint']);
-    expect(await needsChoice(CASE, dir)).toBe(false);
-    await write({ 'pyproject.toml': '' });
-    expect(await needsChoice(CASE, dir)).toBe(true);
   });
 });
 
@@ -65,14 +73,14 @@ describe('judging a result', () => {
 
   it('passes real tests, and nothing is judged when no code changed', async () => {
     await write({ 'package.json': PKG('node --test'), 'a.test.js': GOOD });
-    await saveChoice(CASE, dir, ['js-test'], 'rev');
+    saveChoice(CASE, ['js-test'], 'rev');
     expect(await run()).toMatchObject({ ok: true, passed: ['js-test'] });
     expect(await run({ changed: ['README.md'] })).toBeNull();
   });
 
   it('sends back code without tests, a test script that runs none, and red tests with their error', async () => {
     await write({ 'package.json': PKG('echo fine'), 'a.js': '' });
-    await saveChoice(CASE, dir, ['js-test'], 'rev');
+    saveChoice(CASE, ['js-test'], 'rev');
     expect((await run())?.outputTail).toContain('[TESTS_MISSING] The project has no automated tests');
     await write({ 'package.json': PKG('node --test nothing/'), 'a.test.js': GOOD });
     expect((await run({ testsExpected: 'the total' }))?.outputTail).toContain('The plan asks for tests of: the total');
@@ -87,7 +95,7 @@ describe('judging a result', () => {
 
   it('asks for a tool that was picked but never set up', async () => {
     await write({ 'package.json': PKG('node --test'), 'a.test.js': GOOD });
-    await saveChoice(CASE, dir, ['js-test', 'js-lint'], 'rev');
+    saveChoice(CASE, ['js-test', 'js-lint'], 'rev');
     expect(await run()).toMatchObject({ ok: false, passed: ['js-test'] });
     expect((await run())?.outputTail).toContain('[js-lint] is not set up');
   });
@@ -101,7 +109,7 @@ describe('judging a result', () => {
   it('does not blame a step for a build that was broken before it, but never excuses red tests', async () => {
     const pkg = JSON.stringify({ scripts: { test: 'node --test', build: 'exit 3' } });
     await write({ 'package.json': pkg, 'a.test.js': GOOD, 'step/package.json': pkg, 'step/a.test.js': GOOD });
-    await saveChoice(CASE, dir, ['js-test', 'js-build'], 'rev');
+    saveChoice(CASE, ['js-test', 'js-build'], 'rev');
     const step = join(dir, 'step');
     expect(await run({ dir: step, base: dir })).toMatchObject({ ok: true, known: ['js-build'] });
     await write({ 'a.test.js': 'throw 1', 'step/a.test.js': 'throw 1' });
@@ -117,7 +125,7 @@ describe('judging a result', () => {
         'a.test.js': GOOD,
       });
     await at(90);
-    await saveChoice(CASE, dir, ['js-test', 'js-coverage'], 'rev');
+    saveChoice(CASE, ['js-test', 'js-coverage'], 'rev');
     expect(await run()).toMatchObject({ ok: true });
     await at(70);
     expect((await run())?.outputTail).toContain('coverage fell from 90% to 70%');
@@ -155,7 +163,7 @@ describe('a step that fails its checks', () => {
   it('goes back to its maker in the same session, then to a new attempt, then to the lead', async () => {
     await write({ 'package.json': PKG('exit 1'), 'a.test.js': GOOD });
     await createAgent({ id: 'w', name: 'W', role: 'Builder' });
-    await saveChoice(CASE, dir, ['js-test'], 'rev');
+    saveChoice(CASE, ['js-test'], 'rev');
     let n = 0;
     const deps: DelegationDeps = {
       startWorker: async () => ({ sessionId: `s-${++n}` }),

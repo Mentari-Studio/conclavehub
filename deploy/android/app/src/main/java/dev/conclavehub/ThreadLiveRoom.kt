@@ -85,6 +85,7 @@ internal data class ThreadDiscussion(
     val summarizer: String?,
     val phase: String,
     val endedReason: String?,
+    val queue: List<String> = emptyList(),
 )
 
 internal fun threadKey(workspace: String, channel: String, thread: String): String = "$workspace:$channel:$thread"
@@ -231,9 +232,15 @@ internal fun parseThreadDiscussion(raw: String): ThreadDiscussion? {
             summarizer = o.str("summarizer"),
             phase = o.optString("phase", "ended"),
             endedReason = o.str("endedReason"),
+            queue = o.optJSONArray("queue").strings(),
         )
     }.getOrNull()
 }
+
+/** Stops every open task of the thread; returns how many could not be stopped. */
+internal suspend fun stopOpenTasks(api: Api, nav: Nav, summary: ThreadLiveSummary): Int =
+    summary.tasks.filter { it.optString("state") in OPEN_TASK_STATES }
+        .count { t -> apiAttempt(nav, {}) { api.post("api/tasks/${enc(t.id())}/cancel"); true } != true }
 
 @Composable
 internal fun rememberThreadLive(api: Api, nav: Nav, live: Live, enabled: Boolean): Map<String, ThreadLiveSummary> {
@@ -355,11 +362,7 @@ internal fun ThreadLiveCard(
                         busy = true
                         error = null
                         scope.launch {
-                            var failedStops = 0
-                            summary.tasks.filter { it.optString("state") in OPEN_TASK_STATES }.forEach { t ->
-                                val ok = apiAttempt(nav, {}) { api.post("api/tasks/${enc(t.id())}/cancel"); true }
-                                if (ok != true) failedStops++
-                            }
+                            val failedStops = stopOpenTasks(api, nav, summary)
                             busy = false
                             asking = false
                             if (failedStops > 0) error = "$failedStops task${if (failedStops == 1) "" else "s"} could not be stopped."
@@ -452,169 +455,7 @@ internal fun ThreadLiveCard(
 }
 
 @Composable
-internal fun ThreadLiveRoom(
-    api: Api,
-    nav: Nav,
-    live: Live,
-    origin: ThreadOrigin,
-    summary: ThreadLiveSummary,
-    agents: List<Agent>,
-    link: String,
-    title: String,
-    me: Account,
-    said: Message?,
-    compact: Boolean,
-    onThread: () -> Unit,
-    onClose: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val mid = origin.liveRoomId
-    val agentMap = remember(agents) { agents.associateBy(Agent::id) }
-    val participants = remember(summary.tasks) {
-        summary.tasks.sortedBy { it.optLong("createdAt") }
-            .flatMap { listOf(it.optString("from"), it.optString("to")) }
-            .filter { it.isNotBlank() && it != "human" }.distinct()
-    }
-    val stateByAgent = remember(summary.agents) { summary.agents.associateBy(ThreadAgentState::id) }
-    var chatSessions by remember(origin.key) { mutableStateOf<Map<String, SessionInfo>>(emptyMap()) }
-    var feed by remember(origin.key) { mutableStateOf(RoomActivityFeed()) }
-    var target by remember(origin.key) { mutableStateOf("") }
-    var watching by remember(origin.key) { mutableStateOf("") }
-    var focus by remember(origin.key) { mutableStateOf("") }
-    // A new reply is said out loud: its author's mouth moves for about as long as it takes to read.
-    var talker by remember(origin.key) { mutableStateOf("") }
-    LaunchedEffect(said?.id) {
-        talker = ""
-        if (said == null || said.authorKind != "agent" || System.currentTimeMillis() - said.ts > 10_000) return@LaunchedEffect
-        talker = said.authorId
-        delay((said.text.length * 50L).coerceIn(1500L, 8000L))
-        talker = ""
-    }
-    var speaker by remember { mutableStateOf(api.deviceInt("liveRoomSpeaker") == 1) }
-
-    fun name(id: String) = if (id == "human") "You" else agentMap[id]?.name ?: id
-
-    LaunchedEffect(mid, live.generation) {
-        live.events.collect { (event, data) ->
-            if (event == "agent:meetingActivity" && data.optString("mid") == mid) {
-                feed = feed.merge(data)
-            }
-        }
-    }
-    LaunchedEffect(mid, live.generation) {
-        if (live.generation == 0) return@LaunchedEffect
-        try {
-            while (true) {
-                val previous = feed
-                val result = apiAttempt(nav, {}) { api.roomActivity(mid, true) }
-                if (result != null && result != "null" && previous === feed) {
-                    feed = RoomActivityFeed().merge(JSONObject(result))
-                }
-                delay(15_000)
-            }
-        } finally {
-            withContext(NonCancellable) { runCatching { api.roomActivity(mid, false) } }
-        }
-    }
-    LaunchedEffect(origin.workspace, participants) {
-        if (participants.isEmpty()) return@LaunchedEffect
-        while (true) {
-            chatSessions = coroutineScope {
-                participants.map { id ->
-                    async {
-                        id to apiAttempt(nav, {}) {
-                            val d = JSONObject(api.get("api/workspaces/${enc(origin.workspace)}/agents/${enc(id)}/session"))
-                            SessionInfo(d.optString("sessionId"), name(id), "", "", d.optBoolean("working"), "")
-                        }
-                    }
-                }.awaitAll().mapNotNull { (id, s) -> s?.let { id to it } }.toMap()
-            }
-            delay(4000)
-        }
-    }
-
-    val sessions = remember(summary.tasks, chatSessions) { computeRoomSessions(summary.tasks, chatSessions) }
-    val stage = roomStageView(participants, feed, sessions, null)
-    val activeTarget = target.takeIf { it in participants }
-        ?: stage?.agent?.takeIf { it in participants }
-        ?: summary.agents.firstOrNull { it.state == "working" }?.id?.takeIf { it in participants }
-        ?: participants.firstOrNull().orEmpty()
-
-    val lines = remember(feed, summary.tasks) { participants.associateWith { id -> agentTile(feed.agents[id], stateByAgent[id]) } }
-    fun show(id: String) { focus = id; target = id; speaker = true; api.saveDeviceInt("liveRoomSpeaker", 1) }
-
-    Column(modifier.fillMaxSize().background(Web.chrome)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(if (summary.live) "LIVE" else "ENDED", Modifier.background(if (summary.live) Web.alert else Web.muted, Web.control).padding(horizontal = 8.dp, vertical = 2.dp),
-                color = Color.White, style = webText(12, FontWeight.Bold))
-            if (compact) Spacer(Modifier.weight(1f))
-            else Text(title, Modifier.weight(1f), color = Color.White, style = webHead(15, 20), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Segments(listOf("Grid", "Speaker"), if (speaker) "Speaker" else "Grid") {
-                speaker = it == "Speaker"
-                api.saveDeviceInt("liveRoomSpeaker", if (speaker) 1 else 0)
-            }
-            RoomButton(CHAT_ICON, "Thread", onThread)
-            RoomButton(LEAVE_ICON, "Leave", onClose)
-        }
-        if (compact) Text(title, Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp), color = Color.White, style = webHead(14, 19),
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (participants.isEmpty()) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text(if (summary.live || summary.needs) "Waiting for agents…" else "Work finished.", color = Web.sideText)
-            }
-        } else if (!speaker) BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp)) {
-            val everyone = participants + "human"
-            val columns = tileColumns(everyone.size, maxWidth.value, maxHeight.value, 10f, if (compact) 150f else 220f)
-            val fit = (maxHeight - 10.dp * (((everyone.size + columns - 1) / columns) - 1)) / ((everyone.size + columns - 1) / columns) * (16f / 9f)
-            val width = minOf((maxWidth - 10.dp * (columns - 1)) / columns, fit.coerceAtLeast(if (compact) 150.dp else 220.dp))
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally) {
-                everyone.chunked(columns).forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        row.forEach { id ->
-                            if (id == "human") MeTile(api, me, Modifier.width(width))
-                            else AgentTile(api, id, agentMap[id], lines[id], id == talker, Modifier.width(width)) { show(id) }
-                        }
-                    }
-                }
-            }
-        } else {
-            val shown = focus.takeIf { it in participants } ?: activeTarget
-            val session = sessions[shown]?.takeIf { it.id.isNotEmpty() }
-            val screen = computeCellStage(shown, feed.agents[shown], session, watching == shown)
-            val stageView: @Composable (Modifier) -> Unit = { mod ->
-                Column(mod, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (screen == null) AgentTile(api, shown, agentMap[shown], lines[shown], shown == talker, Modifier.weight(1f).fillMaxWidth(), wide = true) {}
-                    else if (screen.kind == "live" && session != null) Box(Modifier.weight(1f).fillMaxWidth()) {
-                        key(session.id) { TerminalScreen(api, session, null, nav::signedOut, showHeader = false) }
-                    } else RoomStageView(api, nav, screen, session, feed.tasks, ::name, Modifier.weight(1f).fillMaxWidth(), pinned = false, pin = {}, stop = {})
-                    if (session != null) RoomButton(SCREEN_ICON, if (watching == shown) "Show latest step" else "Watch ${name(shown)}'s terminal") {
-                        watching = if (watching == shown) "" else shown
-                    }
-                }
-            }
-            val others = participants.filterNot { it == shown }
-            if (compact) Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                stageView(Modifier.weight(1f).fillMaxWidth())
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    others.forEach { id -> AgentTile(api, id, agentMap[id], lines[id], id == talker, Modifier.width(140.dp)) { show(id) } }
-                }
-            } else Row(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                stageView(Modifier.weight(1f).fillMaxHeight())
-                Column(Modifier.width(200.dp).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    others.forEach { id -> AgentTile(api, id, agentMap[id], lines[id], id == talker, Modifier.fillMaxWidth()) { show(id) } }
-                }
-            }
-        }
-        if (activeTarget.isNotEmpty()) Box(Modifier.padding(top = 8.dp).background(Web.surface).padding(top = 10.dp)) {
-            LiveStepInBar(api, nav, origin, activeTarget, participants, ::name, { target = it }, link)
-        }
-    }
-}
-
-@Composable
-private fun LiveStepInBar(
+internal fun LiveStepInBar(
     api: Api,
     nav: Nav,
     origin: ThreadOrigin,
@@ -623,10 +464,11 @@ private fun LiveStepInBar(
     name: (String) -> String,
     setTarget: (String) -> Unit,
     link: String,
+    private: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     var text by remember { mutableStateOf("") }
-    var priv by remember { mutableStateOf(false) }
+    var priv by remember { mutableStateOf(private) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 

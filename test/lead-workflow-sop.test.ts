@@ -1,4 +1,5 @@
 /** Phase A SOP enforcement tests: Strict FSM, Hard Gates on delegate_task & checklist_done, and Hardened #agent-discussion. */
+import { createDecision, getDecision, noteAsking } from '../src/agents/decision-gate.js';
 import { describe, it, expect, beforeEach } from 'vitest';
 import fs from 'node:fs/promises';
 import { agentsRoot, createAgent } from '../src/agents/agent-store.js';
@@ -9,6 +10,7 @@ import { delegate, type DelegationDeps } from '../src/agents/delegation.js';
 import { setEstop } from '../src/agents/estop.js';
 import { discussionTurnId, nextTurn, startDiscussion } from '../src/agents/thread-discussion.js';
 import { buildThreadGoalSummary, createChatService, deliveryPrompt, type ChatDeps } from '../src/web/chat-service.js';
+import { full } from './utils/full-plan.js';
 import { resetConclaveHubDbForTests } from '../src/agents/conclavehub-db.js';
 import { resetResearchBudgetsForTests, webFetchMarkdown, webSearch } from '../src/agents/web-research.js';
 import { runFinalIntegrationGate } from '../src/agents/final-gate.js';
@@ -20,7 +22,7 @@ let ws: Workspace;
 let prompts: Array<{ agent: string; prompt: string }>;
 let clock: number;
 
-function makeChatService() {
+function makeChatService(over: Partial<ChatDeps> = {}) {
   const deps: ChatDeps = {
     start: async (_ws, agent, prompt) => {
       prompts.push({ agent: agent.id, prompt });
@@ -37,6 +39,7 @@ function makeChatService() {
       clock += ms;
     },
     persistSessions: false,
+    ...over,
   };
   return createChatService(deps);
 }
@@ -132,7 +135,7 @@ describe('Lead Delegation SOP — Phase A', () => {
         leadWorkflow: {
           title: 'Auth',
           stage: 'plan',
-          plan: { steps: [{ title: 'Build JWT', worker: 'Codex' }] },
+          plan: { steps: full([{ title: 'Build JWT', worker: 'Codex' }]) },
         },
       }
     );
@@ -153,7 +156,7 @@ describe('Lead Delegation SOP — Phase A', () => {
           leadWorkflow: {
             title: 'Auth',
             stage: 'plan',
-            plan: { steps: [{ title: 'Build JWT', worker: 'Codex' }] },
+            plan: { steps: full([{ title: 'Build JWT', worker: 'Codex' }]) },
           },
         }
       )
@@ -235,7 +238,7 @@ describe('Lead Delegation SOP — Phase A', () => {
             title: 'Payments',
             stage: 'plan',
             workflowMode: 'strict',
-            plan: { steps: [{ title: 'Integrate Stripe', worker: 'Codex' }] },
+            plan: { steps: full([{ title: 'Integrate Stripe', worker: 'Codex' }]) },
           },
         }
       )
@@ -268,7 +271,7 @@ describe('Lead Delegation SOP — Phase A', () => {
             title: 'NoPlan',
             stage: 'plan',
             workflowMode: 'strict',
-            plan: { steps: [{ title: 'Step 1', worker: 'Codex' }] },
+            plan: { steps: full([{ title: 'Step 1', worker: 'Codex' }]) },
           },
         }
       )
@@ -402,10 +405,10 @@ describe('Lead Delegation SOP — Phase A', () => {
             status: 'done',
           },
           plan: {
-            steps: [
+            steps: full([
               { title: 'Implement API', worker: 'Codex' },
               { title: 'Verify API', worker: 'Verifier' },
-            ],
+            ]),
           },
         },
       }
@@ -520,10 +523,10 @@ describe('Lead Delegation SOP — Phase A', () => {
           stage: 'plan',
           workflowMode: 'strict',
           plan: {
-            steps: [
+            steps: full([
               { title: 'Build UI', worker: 'Codex' },
               { title: 'QA check', worker: 'Verifier' },
-            ],
+            ]),
           },
         },
       }
@@ -674,7 +677,7 @@ describe('Lead Delegation SOP — Phase A', () => {
             title: 'Stripe v17',
             stage: 'plan',
             workflowMode: 'strict',
-            plan: { steps: [{ title: 'Integrate Stripe', worker: 'Codex' }] },
+            plan: { steps: full([{ title: 'Integrate Stripe', worker: 'Codex' }]) },
           },
         }
       )
@@ -692,7 +695,7 @@ describe('Lead Delegation SOP — Phase A', () => {
           stage: 'plan',
           workflowMode: 'strict',
           researchNotes: [{ source: 'https://docs.stripe.com/api', summary: 'Use paymentIntents.create' }],
-          plan: { steps: [{ title: 'Integrate Stripe', worker: 'Codex' }] },
+          plan: { steps: full([{ title: 'Integrate Stripe', worker: 'Codex' }]) },
         },
       }
     );
@@ -734,13 +737,40 @@ describe('Lead Delegation SOP — Phase A', () => {
           title: 'Watchdog Test',
           stage: 'plan',
           workflowMode: 'strict',
-          plan: { steps: [{ title: 'Implement X', worker: 'Codex' }] },
+          plan: { steps: full([{ title: 'Implement X', worker: 'Codex' }]) },
         },
       }
     );
     await chat.respondLeadWorkflow(ws, user, { channel: 'general', messageId: wfMsg.id, action: 'approve' });
     await settle();
     prompts.length = 0;
+
+    // 0. A Lead that asked the user something waits for them; it is neither reminded nor replaced.
+    const at = { workspaceId: ws.id, channel: 'general', thread: root.id };
+    const ask = () =>
+      createDecision({ ...at, sessionId: 's', agentId: 'lead', agentName: 'A', question: 'Which one?' });
+    const asked = await ask();
+    expect(await chat.checkLeadWatchdog(ws, 'general', root.id)).toEqual({ action: 'none' });
+    // A reply in the thread is the answer: the waiting call returns it, so it is not typed in as well.
+    noteAsking(asked);
+    const boss = { kind: 'human' as const, ...user };
+    await chat.postHuman(ws, { channel: 'general', thread: root.id, text: 'The blue one' }, boss);
+    await settle();
+    expect(await getDecision(asked.id)).toMatchObject({ status: 'answered', answer: 'The blue one' });
+    expect(prompts).toHaveLength(0);
+    // It stopped waiting long ago: then the reply reaches it as a message.
+    const late = await ask();
+    await chat.postHuman(ws, { channel: 'general', thread: root.id, text: 'The red one' }, boss);
+    await settle();
+    expect((await getDecision(late.id))?.status).toBe('answered');
+    expect(prompts.map((p) => p.prompt).join()).toContain('The red one');
+    prompts.length = 0;
+
+    // Asked in a plain post: it waits just the same, until somebody writes after it.
+    const lead = { id: 'lead', name: 'Architect' };
+    await chat.postAgent(ws, lead, { channel: 'general', thread: root.id, text: 'Red or blue, **which one?**' });
+    expect(await chat.checkLeadWatchdog(ws, 'general', root.id)).toEqual({ action: 'none' });
+    await chat.postAgent(ws, lead, { channel: 'general', thread: root.id, text: 'I take red.' });
 
     // 1. Execution stall: 2 nudges, 3rd escalates, 4th is no-op
     const r1 = await chat.checkLeadWatchdog(ws, 'general', root.id);
@@ -790,7 +820,7 @@ describe('Lead Delegation SOP — Phase A', () => {
     expect(rev1).toEqual({ action: 'nudged', kind: 'review_stall' });
   });
 
-  it('Final Integration & QA Gate blocks unmerged worktrees, missing QA task, and failing main verify, then passes', async () => {
+  it('Final Integration Gate blocks unmerged worktrees and failing main verify, then passes', async () => {
     const agents = await listAgents();
     const deps = makeDelegationDeps();
     const origin = { workspace: ws.id, channel: 'general', thread: 'm-root' };
@@ -824,17 +854,7 @@ describe('Lead Delegation SOP — Phase A', () => {
     });
     expect(g1).toMatchObject({ ok: false, code: 'UNMERGED_WORKTREES' });
 
-    // 2. Worktree merged, but workspace has QA agent ('qa') with no downstream QA task
-    const g2 = await runFinalIntegrationGate({
-      ws,
-      threadTasks: [coderWithWt],
-      agents,
-      listWorktreesFn: async () => [],
-      verifyMainFn: async () => ({ ok: true, command: 'npm test', exitCode: 0, outputTail: 'ok', durationMs: 10 }),
-    });
-    expect(g2).toMatchObject({ ok: false, code: 'QA_GATE_REQUIRED' });
-
-    // 3. Downstream QA task done, but main-branch verify fails
+    // 2. Everything is merged, but main-branch verify fails
     const tQa = await delegate(
       {
         from: 'lead',
@@ -853,7 +873,7 @@ describe('Lead Delegation SOP — Phase A', () => {
       now: clock + 1000,
     });
 
-    const g3 = await runFinalIntegrationGate({
+    const g2 = await runFinalIntegrationGate({
       ws,
       threadTasks: [coderWithWt, doneQa],
       agents,
@@ -866,17 +886,17 @@ describe('Lead Delegation SOP — Phase A', () => {
         durationMs: 10,
       }),
     });
-    expect(g3).toMatchObject({ ok: false, code: 'MAIN_VERIFY_FAILED' });
+    expect(g2).toMatchObject({ ok: false, code: 'MAIN_VERIFY_FAILED' });
 
-    // 4. All 3 pass
-    const g4 = await runFinalIntegrationGate({
+    // 3. All pass
+    const g3 = await runFinalIntegrationGate({
       ws,
       threadTasks: [coderWithWt, doneQa],
       agents,
       listWorktreesFn: async () => [],
       verifyMainFn: async () => ({ ok: true, command: 'npm test', exitCode: 0, outputTail: 'ok', durationMs: 10 }),
     });
-    expect(g4).toEqual({ ok: true });
+    expect(g3).toEqual({ ok: true });
   });
 
   it('enforces state-scoped tool surface and injects <sop-stage> banner into Lead deliveryPrompt', () => {
@@ -919,6 +939,44 @@ describe('Lead Delegation SOP — Phase A', () => {
       verifyMainFn: async () => null,
     });
     expect(gOverride).toEqual({ ok: true });
+  });
+
+  it('gives the model that takes over from a silent Lead time to start, and its own reminders', async () => {
+    const stopped: string[] = [];
+    const chat = makeChatService({
+      whySilent: () => ({ kind: 'unknown', reason: 'x', modelScoped: true }),
+      bench: async () => {},
+      stopSession: async (id) => void stopped.push(id),
+    });
+    const root = await chat.postHuman(ws, { channel: 'general', text: 'Go' }, { kind: 'human', id: 'boss', name: 'B' });
+    await settle();
+    const leadWorkflow = {
+      title: 'T',
+      stage: 'plan' as const,
+      workflowMode: 'strict' as const,
+      plan: { steps: full([{ title: 'Implement X', worker: 'Codex' }]) },
+    };
+    const card = await chat.postAgent(
+      ws,
+      { id: 'lead', name: 'Architect' },
+      { channel: 'general', thread: root.id, text: 'Plan:', leadWorkflow }
+    );
+    const user = { id: 'boss', name: 'B' };
+    await chat.respondLeadWorkflow(ws, user, { channel: 'general', messageId: card.id, action: 'approve' });
+    await settle();
+    const look = async () => {
+      const r = await chat.checkLeadWatchdog(ws, 'general', root.id);
+      await settle();
+      return r.action;
+    };
+    expect([await look(), await look()]).toEqual(['nudged', 'nudged']);
+    expect(stopped).toHaveLength(0);
+    expect(await look()).toBe('nudged');
+    expect(stopped).toHaveLength(1);
+    expect(await look()).toBe('none'); // it has only just started
+    clock += 121_000;
+    expect([await look(), await look()]).toEqual(['nudged', 'nudged']);
+    expect(stopped).toHaveLength(1);
   });
 
   it('records structured SOP Compliance Telemetry on FSM, delegation, and watchdog violations', async () => {
@@ -978,7 +1036,7 @@ describe('Lead Delegation SOP — Phase A', () => {
           title: 'Telemetry',
           stage: 'plan',
           workflowMode: 'strict',
-          plan: { steps: [{ title: 'Do work', worker: 'Codex' }] },
+          plan: { steps: full([{ title: 'Do work', worker: 'Codex' }]) },
         },
       }
     );
@@ -1035,7 +1093,7 @@ describe('Lead Delegation SOP — Phase A', () => {
             title: 'Bypass',
             stage: 'plan',
             workflowMode: 'strict',
-            plan: { steps: [{ title: 'Step 1', worker: 'Codex' }] },
+            plan: { steps: full([{ title: 'Step 1', worker: 'Codex' }]) },
           },
         }
       )
@@ -1075,7 +1133,7 @@ describe('Lead Delegation SOP — Phase A', () => {
             title: 'StrictTest',
             stage: 'plan',
             workflowMode: 'strict',
-            plan: { steps: [{ title: 'Do work', worker: 'ImaginaryAgent' }] },
+            plan: { steps: full([{ title: 'Do work', worker: 'ImaginaryAgent' }]) },
           },
         }
       )
@@ -1093,10 +1151,10 @@ describe('Lead Delegation SOP — Phase A', () => {
           stage: 'plan',
           workflowMode: 'strict',
           plan: {
-            steps: [
+            steps: full([
               { title: 'Code it', worker: 'Codex' },
               { title: 'QA it', worker: 'Verifier' },
-            ],
+            ]),
           },
         },
       }
@@ -1238,7 +1296,7 @@ describe('Lead Delegation SOP — Phase A', () => {
             title: 'SDK',
             stage: 'plan',
             workflowMode: 'strict',
-            plan: { steps: [{ title: 'Use SDK', worker: 'Codex' }] },
+            plan: { steps: full([{ title: 'Use SDK', worker: 'Codex' }]) },
           },
         }
       )

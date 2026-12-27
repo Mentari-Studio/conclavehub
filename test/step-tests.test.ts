@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { agentsRoot, createAgent } from '../src/agents/agent-store.js';
 import { putDoc, resetConclaveHubDbForTests } from '../src/agents/conclavehub-db.js';
 import { delegate, rejectTask, reportResult, type DelegationDeps, workerPrompt } from '../src/agents/delegation.js';
-import { LOSE_ANSWER, testsOf } from '../src/agents/step-tests.js';
+import { LOSE_ANSWER, startsFrom, testsOf } from '../src/agents/step-tests.js';
 import { getTask, type Task } from '../src/agents/task-store.js';
 import { updateWorktree } from '../src/agents/verify-gate.js';
 import { createWorkspace } from '../src/agents/workspace-store.js';
@@ -33,8 +33,8 @@ const deps: DelegationDeps = {
   startWorker: async (t) => {
     const path = join(trees, t.id);
     if (!(await fs.stat(path).catch(() => null))) git(dir, 'worktree', 'add', '-q', '-b', `b-${t.id}`, path);
-    const tests = testsOf(t);
-    if (tests) expect(await updateWorktree(path, dir, tests.commit)).toBe(true);
+    const tests = startsFrom(t);
+    if (tests) expect(await updateWorktree(path, dir, tests)).toBe(true);
     return { sessionId: `s-${++n}`, worktreePath: path };
   },
   hasRepository: async () => true,
@@ -102,10 +102,12 @@ it('refuses tests that prove nothing, and code among them', async () => {
   await put(wt, { 'test/sum.test.js': "require('node:test')('ok', () => require('node:assert').ok(1));\n" });
   await expect(report(writer)).rejects.toThrow('pass although the work is not done yet');
   await put(wt, { 'test/sum.test.js': TEST, 'sum.js': 'module.exports = (a, b) => a + b;\n' });
-  await expect(report(writer)).rejects.toThrow('take these back out: sum.js');
+  await expect(report(writer)).rejects.toThrow(/take these back out.*: sum\.js/);
   expect((await live(maker)).state).toBe('blocked');
-  // Still wrong the fourth time: the plan does not stop on it, the maker writes its own tests.
+  // Still wrong the fourth time: another model writes them, twice at most. Then the plan goes on without them.
   await report(writer);
+  expect(await live(writer)).toMatchObject({ state: 'running', model: 'm2' });
+  for (let i = 0; i < 8 && (await live(writer)).state === 'running'; i++) await report(writer).catch(() => {});
   expect(await live(writer)).toMatchObject({ state: 'failed' });
   expect(await live(maker)).toMatchObject({ state: 'running' });
   await expect(report(maker)).resolves.toBeDefined();
@@ -116,7 +118,9 @@ it('gives the maker red tests, and takes the step once they are green', async ()
   expect((await live(writer)).state).toBe('done');
   expect(git(dir, 'branch', '--list', `b-${writer.id}`)).toBe('');
   expect(await fs.readFile(join(maker.worktreePath!, 'test/sum.test.js'), 'utf8')).toBe(TEST);
-  expect(workerPrompt(maker, 'Lead')).toContain('already in your worktree, written by a teammate: test/sum.test.js');
+  expect(workerPrompt(maker, 'Lead')).toContain(
+    'already in your worktree, written before the work started: test/sum.test.js'
+  );
   await expect(report(maker)).rejects.toThrow('[CHECKS_FAILED]');
   await put(maker.worktreePath!, { 'sum.js': 'module.exports = (a, b) => a + b;\n' });
   await report(maker);
@@ -142,7 +146,8 @@ it('undoes a maker that empties, removes or bypasses the tests', async () => {
 });
 
 it('has a fault in a finished step shown by a test before anybody repairs it', async () => {
-  await createWorkspace({ id: 'ws', name: 'W', caseName: CASE, agents: ['rev', 'dev'] });
+  await createAgent({ id: 'qa', name: 'qa', role: 'Reviewer' });
+  await createWorkspace({ id: 'ws', name: 'W', caseName: CASE, agents: ['qa', 'dev'] });
   const { maker } = await started();
   await put(maker.worktreePath!, { 'sum.js': 'module.exports = (a, b) => a + b;\n' });
   await expect(report(maker)).resolves.toMatchObject({ state: 'done' });
@@ -151,7 +156,7 @@ it('has a fault in a finished step shown by a test before anybody repairs it', a
   const { task } = await delegate({ ...fix, origin, planStepId: 'step-1', worktree: true }, deps);
   expect(task.state).toBe('blocked');
   const shown = await live({ id: task.dependsOn![0] } as Task);
-  expect(shown).toMatchObject({ to: 'rev', testsFor: 'step-1', state: 'running' });
+  expect(shown).toMatchObject({ to: 'qa', testsFor: 'step-1', state: 'running' });
   const more = TEST.replace('adds', 'adds text').replace('(1, 2)', "('1', 2)");
   await put(shown.worktreePath!, { 'test/text.test.js': more });
   await report(shown);
@@ -185,7 +190,7 @@ it('asks for every drill: a test with its mark, or the reason why not', async ()
   );
   const why = ['many', 'kill', 'resend', 'typing', 'together', 'phone'].map((d) => `${d}: it is one pure function`);
   const good = await fs.readFile(join(wt, 'test/sum.test.js'), 'utf8');
-  await put(wt, { 'test/sum.test.js': `require('playwright');\n${good}` });
+  await put(wt, { 'test/sum.test.js': `require('${'playwright'}');\n${good}` });
   await expect(report(writer, { skipped_drills: why })).rejects.toThrow('The tests could not run');
   await put(wt, { 'test/sum.test.js': good });
   await report(writer, { skipped_drills: why });
@@ -213,6 +218,87 @@ it('takes the resend drill of a page only when it loses the answer of something 
   await write(`${LOSE_ANSWER.js}\n${call("'**/api/debts/*/paid'")}`);
   await expect(report(writer, { skipped_drills })).rejects.toThrow('was there before this work');
   await write(`${LOSE_ANSWER.js.replaceAll("'", '"')}\n${call('`**/api/debts/${1}/payments`')}`);
+  // A try that was refused later on left its tests as a commit: the address is new all the same.
+  await put(writer.worktreePath!, { 'test/support/http.js': "exports.pay = '/api/debts/1/payments';\n" });
+  git(writer.worktreePath!, 'add', '-A');
+  git(writer.worktreePath!, 'commit', '-q', '-m', 'earlier try');
   await report(writer, { skipped_drills });
   expect((await live(writer)).state).toBe('done');
+});
+
+it('takes the tests of a whole checklist; those of a number without code wait for the end', async () => {
+  const { task } = await delegate(
+    {
+      from: 'human',
+      to: 'rev',
+      caseName: CASE,
+      origin,
+      worktree: true,
+      title: 'T',
+      brief: 'tests',
+      testsFor: 'plan',
+      testSteps: { '1.2': 'step-2' },
+    },
+    deps
+  );
+  const wt = (await live(task)).worktreePath!;
+  const group = (step: string, file: string) => ({ step, files: [`test/${file}.test.js`], expects: [`${file} works`] });
+  await put(wt, { 'helpers/x.js': '1;\n', 'test/sum.test.js': TEST, 'test/doc.test.js': TEST });
+  // Every fault at once: a refusal is dear.
+  const early = report(task, { test_files: [group('1.1', 'doc')] });
+  await expect(early).rejects.toThrow(/test\/support\/: helpers\/x\.js[^]*No test file in test_files for: 1\.2/);
+  await fs.rm(join(wt, 'helpers'), { recursive: true });
+  await report(task, { test_files: [group('1.1', 'doc'), group('1.2', 'sum'), group('final', 'end')] }).catch(() => {});
+  await put(wt, {
+    'test/support/http.js': 'exports.assert = 1;\n',
+    'test/end.test.js': `require('../support/http.js');\n${TEST}`,
+  });
+  await expect(
+    report(task, { test_files: [group('1.1', 'doc'), group('1.2', 'sum'), group('final', 'end')] })
+  ).rejects.toThrow('test/end.test.js imports ../support/http.js, the file is test/support/http.js');
+  await put(wt, { 'test/end.test.js': `require('./support/http.js');\nconst code = "require('./http.js')";\n${TEST}` });
+  // ConclaveHub stopped while it split the tests up: half of them are out of sight.
+  git(wt, 'add', '-A');
+  git(wt, 'commit', '-q', '-m', 'whole');
+  git(wt, 'symbolic-ref', `refs/conclavehub/taking-${task.id}`, `refs/heads/${git(wt, 'branch', '--show-current')}`);
+  git(wt, 'checkout', '-q', '--detach', 'HEAD~1');
+  const shared = (g: ReturnType<typeof group>) => ({ ...g, files: [...g.files, 'test/support/http.js'] });
+  await report(task, { test_files: [group('1.1', 'doc'), shared(group('1.2', 'sum')), shared(group('final', 'end'))] });
+  const taken = await live(task);
+  expect(taken.state).toBe('done');
+  expect(taken.result!.test_files).toEqual([
+    group('1.2', 'sum'),
+    { step: 'final', files: ['test/end.test.js', 'test/doc.test.js'], expects: ['end works', 'doc works'] },
+  ]);
+  // What tests share is no number's own, and no maker may change it.
+  expect(testsOf({ ...taken, testsFor: undefined, planStepId: 'step-2' })!.files).toEqual([
+    'test/sum.test.js',
+    'test/support/http.js',
+  ]);
+
+  // The user corrects one test: only that one is named, the rest stays as it was taken.
+  const { task: again } = await delegate(
+    {
+      from: 'human',
+      to: 'rev',
+      caseName: CASE,
+      origin,
+      worktree: true,
+      title: 'C',
+      brief: 'fix',
+      drills: true,
+      testsFor: 'plan',
+      testSteps: { '1.2': 'step-2' },
+    },
+    deps
+  );
+  const wt2 = (await live(again)).worktreePath!;
+  await fs.rm(join(wt2, 'test/sum.test.js'));
+  await expect(report(again)).rejects.toThrow('These tests are gone, put them back: test/sum.test.js');
+  await put(wt2, { 'test/sum.test.js': TEST.replace('3)', '3, "sum")') });
+  await report(again, { test_files: [{ ...group('1.2', 'sum'), expects: ['adds, with a reason'] }] });
+  expect((await live(again)).result!.test_files).toEqual([
+    { step: '1.2', files: ['test/sum.test.js'], expects: ['adds, with a reason'] },
+    { step: 'final', files: ['test/end.test.js', 'test/doc.test.js'], expects: [] },
+  ]);
 });

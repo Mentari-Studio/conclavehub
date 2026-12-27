@@ -70,6 +70,7 @@ import {
   delegate,
   rejectTask,
   reportResult,
+  resumeTask,
   switchToRaised,
   tick,
   type DelegationDeps,
@@ -88,7 +89,7 @@ import {
   WORKSPACE_ID_PATTERN,
 } from '../../agents/workspace-store.js';
 import { imageLogoType, WorkspaceLogoHashSchema, workspaceLogoPath } from '../../agents/workspace-logo.js';
-import { applyTaskEvent, getTask, listTasks, type Task } from '../../agents/task-store.js';
+import { applyTaskEvent, getTask, listTasks, type Task, type TaskOrigin } from '../../agents/task-store.js';
 import { CliChoiceSchema, readQuota, writeQuota, type UsageMonitor } from '../../agents/usage-monitor.js';
 import { agentErrorReply, agentGate } from './agent-routes.js';
 import { withoutSensitive } from '../../agents/sensitive-data.js';
@@ -97,10 +98,13 @@ import { chatTurnOrigin } from '../chat-service.js';
 import {
   answerDecision,
   createDecision,
+  type DecisionItem,
   dismissDecision,
   escalateDecision,
   getDecision,
   listDecisions,
+  noteAsking,
+  stillAsking,
 } from '../../agents/decision-gate.js';
 import { SseEvent } from '../sse-events.js';
 import { repositoryOfCase } from '../../agents/final-gate.js';
@@ -147,7 +151,7 @@ export function registerAgentOrgRoutes(
   deps: DelegationDeps,
   monitor?: UsageMonitor,
   broadcast?: (event: string, data: unknown) => void,
-  notifyLead?: (workspaceId: string, leadAgentId: string, prompt: string) => Promise<void>,
+  wakeAgent?: (workspaceId: string, agentId: string, prompt: string, origin?: TaskOrigin) => Promise<void>,
   checkChatFailovers?: () => Promise<string[]>,
   checkChoice?: (c: CliChoice) => Promise<ChoiceCheck>,
   endWorkspace?: (ws: Workspace) => Promise<void>
@@ -468,6 +472,7 @@ export function registerAgentOrgRoutes(
     try {
       humanOnly(req, 'changes quota floors');
       const pct = z.number().min(0).max(100);
+      const count = z.number().int().min(1).max(10).optional();
       const b = z
         .object({
           minRemainingPct: pct.optional(),
@@ -476,6 +481,10 @@ export function registerAgentOrgRoutes(
           defaultWorkerCliChain: z.array(CliChoiceSchema).max(16).optional(),
           autoAppendFreeFallback: z.boolean().optional(),
           unbench: z.array(z.string().max(200)).max(50).optional(),
+          tasksPerProvider: count,
+          maxHandedOn: count,
+          maxRevisions: count,
+          afterRevisions: z.enum(['user', 'lead']).optional(),
         })
         .strict()
         .parse(req.body ?? {});
@@ -780,7 +789,7 @@ export function registerAgentOrgRoutes(
       const who = await asker(req);
       const b = z
         .object({
-          reason: z.string().trim().min(1).max(1000).default('Result needs revision'),
+          reason: z.string().trim().min(1).max(4000).default('Result needs revision'),
           testsWrong: z.boolean().optional(),
         })
         .strict()
@@ -795,6 +804,8 @@ export function registerAgentOrgRoutes(
     if (!agentGate(req, reply)) return;
     try {
       humanOnly(req, 'retries a task');
+      if ((await getTask(req.params.id))?.waiting === 'budget')
+        return { success: true, data: await resumeTask(req.params.id, deps) };
       const t = await applyTaskEvent(req.params.id, { type: 'retry', now: Date.now() });
       deps.notify(t, 'retried');
       void tick(deps).catch(() => {});
@@ -857,6 +868,19 @@ export function registerAgentOrgRoutes(
       return agentErrorReply(reply, err);
     }
   });
+
+  /** The agent stopped waiting: the answer goes to it as a message, else nobody would act on it. */
+  async function lateAnswer(d: DecisionItem): Promise<void> {
+    if (stillAsking(d.id)) return;
+    const text = `[ConclaveHub] Answer to your earlier question "${d.question}": ${d.answer}\nGo on with it now.`;
+    const task = (await listTasks()).find((t) => t.workerSessionId === d.sessionId);
+    if (task) {
+      if (task.state === 'running') await deps.say?.(d.sessionId, text).catch(() => {});
+    } else if (d.workspaceId && d.agentId) {
+      const at = d.channel && d.thread ? { workspace: d.workspaceId, channel: d.channel, thread: d.thread } : undefined;
+      await wakeAgent?.(d.workspaceId, d.agentId, text, at).catch((e) => console.warn('[decision] late answer:', e));
+    }
+  }
 
   // Blocking decision gates (`ask_user` MCP tool + Lead-first routing + Activity/Thread UI).
   app.get('/api/decisions', async (req, reply) => {
@@ -933,12 +957,12 @@ export function registerAgentOrgRoutes(
         approver,
         leadAgentId,
       });
-      if (approver === 'lead' && ws?.id && leadAgentId && notifyLead) {
+      if (approver === 'lead' && ws?.id && leadAgentId && wakeAgent) {
         const optsText = item.options.length ? ` Options: ${item.options.join(' | ')}.` : '';
         const leadPrompt =
           `[ConclaveHub · Worker Decision (${item.id})] ${item.agentName} needs a technical approval: "${item.question}".${optsText} ` +
           `Use resolve_decision(decision_id="${item.id}", answer="...") to unblock them directly, or call escalate_decision(decision_id="${item.id}", reason="...") if the human user must decide.`;
-        void notifyLead(ws.id, leadAgentId, leadPrompt).catch(() => undefined);
+        void wakeAgent(ws.id, leadAgentId, leadPrompt).catch(() => undefined);
       } else {
         broadcast?.(SseEvent.ApprovalPending, {
           item: {
@@ -973,6 +997,7 @@ export function registerAgentOrgRoutes(
         .strict()
         .parse(req.body ?? {});
       const item = await answerDecision(req.params.id, answer, who.id === ORG_ROOT ? 'human' : `lead:${who.id}`);
+      void lateAnswer(item);
       broadcast?.(SseEvent.ApprovalResolved, { id: item.id, status: item.status });
       return { success: true, data: item };
     } catch (err) {
@@ -1018,6 +1043,7 @@ export function registerAgentOrgRoutes(
     try {
       const item = await getDecision(req.params.id);
       if (!item) throw new AgentStoreError(`Decision "${req.params.id}" not found`, 'not_found');
+      noteAsking(item);
       return { success: true, data: item };
     } catch (err) {
       return agentErrorReply(reply, err);
@@ -1033,6 +1059,7 @@ export function registerAgentOrgRoutes(
         .strict()
         .parse(req.body ?? {});
       const item = await answerDecision(req.params.id, answer, 'human');
+      void lateAnswer(item);
       broadcast?.(SseEvent.ApprovalResolved, { id: item.id, status: item.status });
       return { success: true, data: item };
     } catch (err) {

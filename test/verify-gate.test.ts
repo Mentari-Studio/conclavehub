@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,7 +8,50 @@ import { resetConclaveHubDbForTests } from '../src/agents/conclavehub-db.js';
 import { setEstop } from '../src/agents/estop.js';
 import { writeOrg, ORG_ROOT } from '../src/agents/org-store.js';
 import { delegate, reportResult, workerPrompt, type DelegationDeps } from '../src/agents/delegation.js';
-import { runVerifyCommand } from '../src/agents/verify-gate.js';
+import { getTask } from '../src/agents/task-store.js';
+import {
+  firstCommit,
+  ProjectNotReady,
+  redTests,
+  runVerifyCommand,
+  startRepository,
+} from '../src/agents/verify-gate.js';
+
+describe('names of red tests', () => {
+  it('reads them from the common runners', () => {
+    expect(redTests('ok 1 - fine\nnot ok 2 - greets by name\n  ---\nnot ok 3 - later # TODO')).toEqual([
+      'greets by name',
+      'later',
+    ]);
+    expect(redTests('✔ fine (1ms)\n✖ greets by name (0.42ms)\n✖ failing tests:')).toEqual(['greets by name']);
+    expect(redTests('FAILED test/test_a.py::test_x - assert 1')).toEqual(['test/test_a.py::test_x']);
+    expect(redTests('--- FAIL: TestSum (0.00s)')).toEqual(['TestSum']);
+    expect(redTests('all good, 0 failed')).toEqual([]);
+  });
+
+  it('puts them first, however long the output after them is', async () => {
+    const res = await runVerifyCommand('echo "not ok 1 - early"; seq 1 5000; exit 1', process.cwd());
+    expect(res.failed).toEqual(['early']);
+    expect(res.outputTail.startsWith('Red: early\n')).toBe(true);
+  });
+});
+
+describe('a project folder without git', () => {
+  it('gets a repository when it is empty, and is left alone when it has files', async () => {
+    const dir = await fs.mkdtemp(join(tmpdir(), 'no-git-'));
+    try {
+      await fs.writeFile(join(dir, 'notes.txt'), 'mine');
+      await expect(startRepository(dir)).rejects.toThrow('not a git repository');
+      expect(await fs.readdir(dir)).toEqual(['notes.txt']);
+      await fs.rm(join(dir, 'notes.txt'));
+      await fs.mkdir(join(dir, '.claude'));
+      await startRepository(dir);
+      expect(execFileSync('git', ['ls-files'], { cwd: dir, encoding: 'utf8' }).trim()).toBe('.gitignore');
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('verify-gate harness', () => {
   let dir: string;
@@ -22,6 +66,37 @@ describe('verify-gate harness', () => {
   afterEach(async () => {
     resetConclaveHubDbForTests();
     await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it('an empty project gets a first commit; uncommitted files are left to the user, and no model is blamed', async () => {
+    const git = (...a: string[]) => execFileSync('git', a, { cwd: dir }).toString().trim();
+    git('init', '-q');
+    await fs.writeFile(join(dir, '.env'), 'SECRET=1');
+    await expect(firstCommit(dir)).rejects.toThrow('Commit them once');
+    await fs.rm(join(dir, '.env'));
+    await firstCommit(dir);
+    await firstCommit(dir);
+    expect(git('rev-list', '--count', 'HEAD')).toBe('1');
+    expect(git('ls-files')).toBe('.gitignore');
+
+    await createAgent({ id: 'worker', name: 'Worker', role: 'w' });
+    let tries = 0;
+    const { task } = await delegate(
+      { from: ORG_ROOT, to: 'worker', title: 'T', brief: 'b' },
+      {
+        startWorker: async () => {
+          tries++;
+          throw new ProjectNotReady('Commit them once');
+        },
+        sessionAlive: () => true,
+        sessionCostUsd: () => 0,
+        stopSession: async () => {},
+        pickCli: async () => ({ cli: 'claude' }),
+        notify: () => {},
+      }
+    );
+    expect(await getTask(task.id)).toMatchObject({ state: 'failed', reason: 'Commit them once' });
+    expect(tries).toBe(1);
   });
 
   it('runVerifyCommand captures exit code and output tail', async () => {
@@ -75,12 +150,12 @@ describe('verify-gate harness', () => {
     expect(task.state).toBe('running');
     expect(task.workerSessionId).toBe('sess-1');
 
-    // Attempt 1 fails verification -> auto-requeued and restarted as sess-2 with error feedback
-    const afterFirst = await reportResult(
-      'sess-1',
-      { status: 'done', summary: 'Updated foo', files: ['src/foo.ts'], evidence: [] },
-      deps
-    );
+    // The first failure goes back to the same worker, the second restarts it as sess-2 with the error.
+    const first = () =>
+      reportResult('sess-1', { status: 'done', summary: 'Updated foo', files: ['src/foo.ts'], evidence: [] }, deps);
+    await expect(first()).rejects.toThrow('FAIL src/foo.ts: expected 2 got 1');
+    expect((await getTask(task.id))?.workerSessionId).toBe('sess-1');
+    const afterFirst = await first();
     expect(afterFirst.state).toBe('queued');
     expect(afterFirst.verifyFeedback).toContain('FAIL src/foo.ts: expected 2 got 1');
     expect(prompts.length).toBe(2);
@@ -105,7 +180,9 @@ describe('verify-gate harness', () => {
       deps
     );
     expect(task2.workerSessionId).toBe('sess-3');
-    await reportResult('sess-3', { status: 'done', summary: 'Try 1', files: [], evidence: [] }, deps);
+    const tryOne = () => reportResult('sess-3', { status: 'done', summary: 'Try 1', files: [], evidence: [] }, deps);
+    await expect(tryOne()).rejects.toThrow('[CHECKS_FAILED]');
+    await tryOne();
     const finalFail = await reportResult('sess-4', { status: 'done', summary: 'Try 2', files: [], evidence: [] }, deps);
     expect(finalFail.state).toBe('failed');
     expect(finalFail.reason).toContain('verify failed after 2 attempts');

@@ -38,10 +38,15 @@ import { readWorkspaceHooksEnabled } from './settings-readers.js';
  * plugin). Same POST as claude's `stop` hook, stdout discarded, then `{}` printed: codex and agy parse a
  * hook's stdout as JSON and `{}` means "let the turn end".
  */
-export function agentStopHookCommand(): string {
+export function agentStopHookCommand(lastWords = false): string {
+  const post = (data: string) =>
+    `printf '{"event":"stop","sessionId":"%s","data":{"source":"agent-stop-hook"${data}}}' "$CONCLAVEHUB_SESSION_ID"`;
   return (
-    `cat >/dev/null 2>&1; ` + // drain the CLI's payload; only the session id matters
-    `printf '{"event":"stop","sessionId":"%s","data":{"source":"agent-stop-hook"}}' "$CONCLAVEHUB_SESSION_ID" | ` +
+    // Drain the CLI's payload. Only the session id matters and, for a CLI that sends its last words, that there were none.
+    (lastWords
+      ? `case "$(cat 2>/dev/null | tr -d ' \\n')" in *'"last_assistant_message":null'*|*'"last_assistant_message":""'*) ` +
+        `${post(',"last_assistant_message":""')};; *) ${post('')};; esac | `
+      : `cat >/dev/null 2>&1; ${post('')} | `) +
     `curl -sk -o /dev/null -X POST "$CONCLAVEHUB_API_URL/api/hook-event" ` +
     `-H 'Content-Type: application/json' ` +
     `-H "X-ConclaveHub-Hook-Secret: $(cat "$CONCLAVEHUB_HOOK_SECRET_FILE" 2>/dev/null)" ` +

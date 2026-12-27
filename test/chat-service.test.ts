@@ -1,6 +1,8 @@
 /** ConclaveHub chat delivery: who gets a message, one session + queue per agent, and #agent-chat threads. */
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
+import { join } from 'node:path';
 import { dataPath } from '../src/config/instance.js';
 import { agentsRoot, createAgent } from '../src/agents/agent-store.js';
 import { createWorkspace, type Workspace } from '../src/agents/workspace-store.js';
@@ -9,11 +11,14 @@ import {
   chatTurnOrigin,
   createChatService,
   deliveryPrompt,
+  NoModelNow,
   resetTurnOriginCacheForTests,
   type ChatDeps,
 } from '../src/web/chat-service.js';
+import { correctedExpects, saysTheSame } from '../src/web/chat/messages.js';
 import type { Task } from '../src/agents/task-store.js';
 import { resetConclaveHubDbForTests } from '../src/agents/conclavehub-db.js';
+import { CASES_DIR } from '../src/web/route-helpers.js';
 
 const boss = { kind: 'human' as const, id: 'boss', name: 'Boss' };
 let ws: Workspace;
@@ -86,10 +91,12 @@ describe('who gets a message', () => {
     expect(log).toEqual([]);
   });
 
-  it('DM to that agent; plain channel message to the lead; mentions to the named', async () => {
+  it('DM to that agent; a plain channel message to nobody; @lead and names to those named', async () => {
     const chat = service();
     expect((await chat.postHuman(ws, { channel: 'dm-coder', text: 'hi' }, boss)).to).toEqual(['coder']);
-    expect((await chat.postHuman(ws, { channel: 'general', text: 'status?' }, boss)).to).toEqual(['mira']);
+    expect((await chat.postHuman(ws, { channel: 'general', text: 'status?' }, boss)).to).toEqual([]);
+    for (const text of ['@lead status?', '@Leader status?', '@Mira status?'])
+      expect((await chat.postHuman(ws, { channel: 'general', text }, boss)).to).toEqual(['mira']);
     expect((await chat.postHuman(ws, { channel: 'general', text: '@Analyst @coder look' }, boss)).to).toEqual([
       'analyst',
       'coder',
@@ -149,7 +156,7 @@ describe('turn origin (Live Room: the thread a chat turn answers)', () => {
         return 's-mira';
       },
     });
-    const root = await chat.postHuman(ws, { channel: 'general', text: 'build the site' }, boss);
+    const root = await chat.postHuman(ws, { channel: 'general', text: '@lead build the site' }, boss);
     await settle();
     expect(prompts[0]).toContain('one short sentence stating the outcome');
     expect(prompts[0]).toContain('Markdown bullets');
@@ -158,7 +165,7 @@ describe('turn origin (Live Room: the thread a chat turn answers)', () => {
     );
     const id = chat.sessionOf(ws.id, 'mira')!;
     expect(chatTurnOrigin(id)).toEqual({ workspace: ws.id, channel: 'general', thread: root.id });
-    const other = await chat.postHuman(ws, { channel: 'general', text: 'and the logo' }, boss);
+    const other = await chat.postHuman(ws, { channel: 'general', text: '@lead and the logo' }, boss);
     await settle();
     expect(chatTurnOrigin(id)).toEqual({ workspace: ws.id, channel: 'general', thread: other.id });
     await chat.postAgent(ws, { id: 'mira', name: 'Mira' }, { channel: 'general', thread: root.id, text: 'on it' });
@@ -170,7 +177,7 @@ describe('turn origin (Live Room: the thread a chat turn answers)', () => {
 
   it('survives a server restart: a fresh service reads the stored mark', async () => {
     const chat = service();
-    const root = await chat.postHuman(ws, { channel: 'general', text: 'build the site' }, boss);
+    const root = await chat.postHuman(ws, { channel: 'general', text: '@lead build the site' }, boss);
     await settle();
     const id = chat.sessionOf(ws.id, 'mira');
     resetTurnOriginCacheForTests(); // what a restart loses: the in-memory map
@@ -184,17 +191,17 @@ describe('turn origin (Live Room: the thread a chat turn answers)', () => {
         clock += ms; // the agent never finishes
       },
     });
-    await chat.postHuman(ws, { channel: 'general', text: 'first' }, boss);
+    await chat.postHuman(ws, { channel: 'general', text: '@lead first' }, boss);
     await settle();
     const id = chat.sessionOf(ws.id, 'mira')!;
     expect(chatTurnOrigin(id)).toBeDefined();
     working.add(id);
-    await chat.postHuman(ws, { channel: 'general', text: 'second' }, boss);
+    await chat.postHuman(ws, { channel: 'general', text: '@lead second' }, boss);
     await settle();
     expect(chatTurnOrigin(id)).toBeUndefined();
     working.clear();
     clock += 100_000; // past the 90 s a just-prompted session gets to show it started working
-    await chat.postHuman(ws, { channel: 'general', text: 'third' }, boss);
+    await chat.postHuman(ws, { channel: 'general', text: '@lead third' }, boss);
     await settle();
     expect(chatTurnOrigin(id)).toBeDefined();
     await chat.deliver(ws, 'mira', 'meeting turn');
@@ -223,10 +230,126 @@ describe('sessions and queue', () => {
   it('a failed start is posted back in the thread', async () => {
     failStart = true;
     const chat = service();
-    const m = await chat.postHuman(ws, { channel: 'general', text: 'hello' }, boss);
+    const m = await chat.postHuman(ws, { channel: 'general', text: '@lead hello' }, boss);
     await settle();
     const thread = await readThread(ws.id, 'general', m.id);
     expect(thread[1]).toMatchObject({ author: { kind: 'system' }, text: expect.stringContaining('no quota') });
+  });
+});
+
+describe('the same answer in other words', () => {
+  it('is known from real answers, and a correction is not one', () => {
+    const file =
+      'Tampilan halaman diatur di src/server.js (baris 10-12), karena HTML-nya ditulis langsung di dalam kode.';
+    const shorter = 'Tampilan halaman diatur di `src/server.js` (baris 10), karena HTML-nya ditulis langsung di kode.';
+    expect(saysTheSame(shorter, file)).toBe(true);
+    const menu = 'Ada 2 menu di aplikasi ini: Kopi susu (Rp 18.000) dan Teh manis (Rp 6.000), sesuai `src/server.js`.';
+    const same =
+      'Ada 2 menu di aplikasi ini, yaitu Kopi susu (Rp18.000) dan Teh manis (Rp6.000), sesuai `src/server.js`.';
+    expect(saysTheSame(same, menu)).toBe(true);
+    expect(saysTheSame(same.replace('Rp6.000', 'Rp7.000'), menu)).toBe(false);
+    expect(saysTheSame('Halaman ini tidak perlu login', 'Halaman ini perlu login')).toBe(false);
+    expect(saysTheSame('Noted, saya cek dulu setelah tugas ini', file)).toBe(false);
+  });
+});
+
+describe('no model has quota', () => {
+  it('keeps the messages over a restart, says so once, and sends them in order when a model is back', async () => {
+    let quota = false;
+    const prompts: string[] = [];
+    const over: Partial<ChatDeps> = {
+      start: async (_ws, agent, prompt) => {
+        if (!quota) throw new NoModelNow('quota: claude has 3% left (floor 10%)');
+        prompts.push(prompt);
+        return `s-${agent.id}`;
+      },
+      send: async (_id, prompt) => void prompts.push(prompt),
+    };
+    const chat = service(over);
+    const root = await chat.postHuman(ws, { channel: 'general', text: '@coder first' }, boss);
+    await settle();
+    await chat.postHuman(ws, { channel: 'general', thread: root.id, text: '@coder second' }, boss);
+    await settle();
+    await chat.sendWaiting(); // still none: nothing lost, nothing said again
+    const notes = async () =>
+      (await readThread(ws.id, 'general', root.id)).filter((m) => m.author.kind === 'system').map((m) => m.text);
+    expect(await notes()).toEqual([expect.stringMatching(/^Coder waits for a model: .+ The message is kept/)]);
+
+    quota = true;
+    const restarted = service(over);
+    await restarted.sendWaiting();
+    expect(prompts).toHaveLength(2);
+    expect(prompts[0]).toContain('first');
+    expect(prompts[1]).toContain('second');
+    await restarted.sendWaiting();
+    expect(prompts).toHaveLength(2);
+    expect(await notes()).toHaveLength(1);
+  });
+});
+
+describe('a chat session that saw the project before a task changed it', () => {
+  it('is told which files changed since its last message, once', async () => {
+    const dir = join(CASES_DIR, 'shop');
+    await fs.mkdir(dir, { recursive: true });
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: dir });
+    git('init', '-q');
+    git('commit', '-q', '--allow-empty', '-m', 'start');
+    const prompts: string[] = [];
+    const chat = service({
+      start: async (_ws, _agent, prompt) => (prompts.push(prompt), 's-1'),
+      send: async (_id, prompt) => void prompts.push(prompt),
+    });
+    const say = async (text: string) => {
+      await chat.postHuman(ws, { channel: 'dm-coder', text }, boss);
+      await vi.waitFor(() => expect(prompts.at(-1)).toContain(text));
+    };
+    try {
+      await say('one');
+      await fs.writeFile(join(dir, 'index.html'), 'hi');
+      git('add', '.');
+      git('commit', '-q', '-m', 'page');
+      await say('two');
+      await say('three');
+      expect(prompts.map((p) => p.includes('A\tindex.html'))).toEqual([false, true, false]);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('a corrected test', () => {
+  it('replaces the line it corrects and leaves the others to read', () => {
+    const old = [
+      'Mengubah stok di halaman laporan langsung terlihat di layar pesanan dalam 2 detik.',
+      'Pesanan bisa dibuat hanya dengan keyboard.',
+      'Jumlah minus ditolak.',
+    ];
+    const fixed = 'Mengubah stok di halaman laporan terlihat di layar pesanan paling lama dalam 5 detik.';
+    expect(correctedExpects(old, [fixed])).toEqual([fixed, old[1], old[2]]);
+    expect(correctedExpects(old, ['Server menolak kiriman kosong.'])).toEqual([
+      ...old,
+      'Server menolak kiriman kosong.',
+    ]);
+    expect(correctedExpects(old, [])).toEqual(old);
+    expect(correctedExpects([], old)).toEqual(old);
+  });
+});
+
+describe('an agent that finished before the next message came', () => {
+  it('gets it at once when it was seen at work, and after the wait when it was not', async () => {
+    for (const seen of [true, false]) {
+      const chat = service({ sleep: async (ms) => void (clock += ms) });
+      await chat.postHuman(ws, { channel: 'dm-coder', text: 'one' }, boss);
+      await settle();
+      const id = chat.sessionOf(ws.id, 'coder')!;
+      if (seen) chat.notifyWorking(id);
+      const before = clock;
+      log = [];
+      await chat.postHuman(ws, { channel: 'dm-coder', text: 'two' }, boss);
+      await vi.waitFor(() => expect(log).toHaveLength(1));
+      expect(clock - before > 60_000).toBe(!seen);
+    }
   });
 });
 
@@ -304,10 +427,10 @@ describe('#agent-chat threads', () => {
       ['coder', 'Fixed\n\n📎 1 file: `a.ts`'],
       ['mira', 'Checked, looks good 👍'],
     ]);
-    await chat.taskChanged({ ...task, state: 'failed', reason: 'timeout' }, 'failed');
+    await chat.taskChanged({ ...task, state: 'failed', reason: 'by user' }, 'failed');
     expect((await readThread(ws.id, 'agent-chat', root.id)).at(-1)).toMatchObject({
       author: { kind: 'system' },
-      text: "Coder couldn't finish: it ran past its deadline.",
+      text: "Coder couldn't finish: by user.",
     });
   });
 });
@@ -361,9 +484,12 @@ describe('talking in a task thread', () => {
     expect((await readChannel(ws.id, 'agent-chat')).messages[0].task?.waiting).toBe(0);
   });
 
-  it('a worker on an approved plan step wakes the lead with a question, not with its plan', async () => {
+  it.each([
+    ['on an approved plan step', { planStepId: 'step-1' }],
+    ['writing the tests', { testsFor: 'plan' }],
+  ])('a worker %s wakes the lead with a question, not with its plan', async (_what, over) => {
     const chat = service();
-    const t = await running({ planStepId: 'step-1' });
+    const t = await running(over);
     await chat.taskChanged(t, 'started');
     const coder = { id: 'coder', name: 'Coder', sessionId: 'w-coder' };
     await chat.postAgent(ws, coder, { channel: 'agent-chat', thread: t.id, text: 'Rencana: cek handler' });
@@ -375,13 +501,23 @@ describe('talking in a task thread', () => {
   });
 
   it('a ping for a busy agent goes to its task session now and its chat session after the task', async () => {
-    const chat = service();
+    const given: string[] = [];
+    const chat = service({
+      start: async (_ws, agent, prompt) => {
+        given.push(prompt);
+        log.push(`start s-${agent.id}-1 prompt`);
+        return `s-${agent.id}-1`;
+      },
+    });
     const t = await running();
     await chat.taskChanged(t, 'started');
     const m = await chat.postHuman(ws, { channel: 'general', text: '@coder ide baru: dark mode' }, boss);
     await settle();
     expect(m.to).toEqual(['coder']);
     expect(log).toEqual(['send w-coder [ConclaveHub] While you work on task "Fi']);
+    // It answered there from its task session: it is told so, not asked twice.
+    const coder = { id: 'coder', name: 'Coder', sessionId: 'w-coder' };
+    await chat.postAgent(ws, coder, { channel: 'general', thread: m.id, text: 'Bisa, dua warna saja' });
     const { applyTaskEvent } = await import('../src/agents/task-store.js');
     const done = await applyTaskEvent(t.id, {
       type: 'result',
@@ -391,6 +527,17 @@ describe('talking in a task thread', () => {
     await chat.taskChanged(done, 'done');
     await settle();
     expect(log.at(-1)).toMatch(/^start s-coder-\d+ prompt$/);
+    expect(given.at(-1)).toMatch(
+      /already answered in that thread[^\n]*\n- Bisa, dua warna saja\n.*WITHOUT calling post_message/
+    );
+    const again = { ...coder, sessionId: 's-coder-1' };
+    const post = (text: string) => chat.postAgent(ws, again, { channel: 'general', thread: m.id, text });
+    const count = async () => (await readThread(ws.id, 'general', m.id)).length;
+    const before = await count();
+    await post('Bisa: dua warna saja.');
+    expect(await count()).toBe(before);
+    await post('Bisa: dua warna saja.'); // held back once, never for good
+    expect(await count()).toBe(before + 1);
   });
 
   it('a worker post in #agent-chat with no thread lands in its task thread', async () => {

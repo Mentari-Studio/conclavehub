@@ -1,5 +1,5 @@
 /** Lead rules the server keeps by itself: who plans, when a round repeats, small tasks, closing, escalation, tool lists. */
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import { join } from 'node:path';
@@ -11,7 +11,6 @@ import { resetConclaveHubDbForTests } from '../src/agents/conclavehub-db.js';
 import {
   acceptTask,
   delegate,
-  nudgeIdleWorker,
   rejectTask,
   tick,
   reportResult,
@@ -19,7 +18,9 @@ import {
   type DelegationDeps,
 } from '../src/agents/delegation.js';
 import { repositoryOfCase, runFinalIntegrationGate } from '../src/agents/final-gate.js';
-import { getTask, type Task } from '../src/agents/task-store.js';
+import { applyTaskEvent, getTask, type Task } from '../src/agents/task-store.js';
+import { readQuota, writeQuota } from '../src/agents/usage-monitor.js';
+import { full } from './utils/full-plan.js';
 import {
   discussionTurnId,
   hasConflict,
@@ -32,7 +33,7 @@ import { diagnoseSilence } from '../src/agents/limit-rules.js';
 import { HarnessLeaseManager } from '../src/agents/harness-lease.js';
 import { getCasesDir } from '../src/config/cases-dir.js';
 import { createWorkspace, DISCUSSION_CHANNEL, type Workspace } from '../src/agents/workspace-store.js';
-import { changedInWorktree, detectTestCommand, leadMustCheck, updateWorktree } from '../src/agents/verify-gate.js';
+import { changedInWorktree, detectTestCommand, updateWorktree } from '../src/agents/verify-gate.js';
 import { buildToolDefinitions, toolsForRole } from '../src/mcp-server.js';
 import { TOOL_GROUPS, toolGroupsOf } from '../src/mcp/tool-definitions.js';
 import {
@@ -87,6 +88,18 @@ function workers(overrides: Partial<DelegationDeps> = {}): DelegationDeps {
   };
 }
 
+/** Reports as done until the server takes the answer: a first red check comes back in the same session. */
+async function reportDone(id: string, deps: DelegationDeps, times = 1, extra: object = {}): Promise<Task> {
+  for (let i = 0; i < times; i++) {
+    const t = (await getTask(id))!;
+    if (t.state !== 'running') break;
+    await reportResult(t.workerSessionId!, { status: 'done', summary: 's', evidence: ['e'], ...extra }, deps).catch(
+      (err: Error) => expect(err.message).toContain('[CHECKS_FAILED]')
+    );
+  }
+  return (await getTask(id))!;
+}
+
 beforeEach(async () => {
   await fs.rm(agentsRoot(), { recursive: true, force: true });
   resetConclaveHubDbForTests();
@@ -130,6 +143,9 @@ describe('adaptive planning rounds', () => {
     d = nextTurn(planning(['coder', 'design', 'lead']), 2, { text: 'owned_files: src/a.ts, src/b.ts' });
     d = nextTurn(d, 3, { text: 'owned_files: `src/b.ts`' });
     expect(d).toMatchObject({ phase: 'turns', round: 2 });
+    // The second round settles it: one of them lets go.
+    d = nextTurn(d, 4, { text: 'owned_files: src/a.ts, src/b.ts' });
+    expect(nextTurn(d, 5, { text: 'owned_files: none' })).toMatchObject({ phase: 'summary', round: 2 });
   });
 
   it('reads the marker lines', () => {
@@ -139,6 +155,8 @@ describe('adaptive planning rounds', () => {
     expect(ownedFilesOf('owned_files: calc.test.js')).toEqual(['calc.test.js']);
     expect(hasConflict('There is no conflict here')).toBe(false);
     expect(ownedFilesOf('owned_files: src/a.ts, lib/x/, README.md')).toEqual(['src/a.ts', 'lib/x/', 'README.md']);
+    expect(ownedFilesOf('owned_files: tidak ada. Nanti docs/x.md, tanpa mengubah index.html.')).toEqual([]);
+    expect(ownedFilesOf('owned_files: src/no.ts (baru), b.js. Not a.js')).toEqual(['src/no.ts', 'b.js']);
     const absent = [
       { id: 'data', name: 'Miner' },
       { id: 'qa', name: 'Verifier' },
@@ -173,25 +191,33 @@ describe('who takes part in planning', () => {
   }
   const workflow = async (id: string) => (await findMessage(ws.id, 'general', id))!.leadWorkflow!;
 
-  it('goes on without a speaker who stays silent after two reminders', async () => {
+  it('tells the team that skipped questions are answered by the recommended choices', async () => {
+    const said = () => prompts.find((x) => x.to.endsWith('coder') && /Discussion in workspace/.test(x.prompt))!.prompt;
+    const chat = chatService();
+    await clarify(chat, ['coder']);
+    expect(said()).toMatch(/skipped the questions, so the recommended choices are their answer[^]*Which\?/);
+    prompts.length = 0;
+    await clarify(chat, ['coder'], { action: 'answer', answers: { q1: { selected: ['A'] } } });
+    expect(said()).toMatch(/What the user answered:\n- Which\? -> A/);
+  });
+
+  it('goes on without a speaker who stays silent after its reminder', async () => {
     const chat = chatService();
     const p = (await workflow(await clarify(chat, ['coder']))).planning!;
     const o = { workspace: ws.id, channel: DISCUSSION_CHANNEL, thread: p.thread };
     const session = 'sess-coder';
     const reminders = () => prompts.filter((x) => x.prompt.includes('without posting your discussion reply')).length;
-    for (const n of [1, 2]) {
-      chat.notifyIdle(session);
-      await settle();
-      expect(reminders()).toBe(n);
-      expect(chat.discussion(o)?.current).toBe('coder');
-    }
     chat.notifyIdle(session);
     await settle();
-    expect(reminders()).toBe(2);
+    expect(reminders()).toBe(1);
+    expect(chat.discussion(o)?.current).toBe('coder');
+    chat.notifyIdle(session);
+    await settle();
+    expect(reminders()).toBe(1);
     const last = (await readThread(ws.id, DISCUSSION_CHANNEL, p.thread)).at(-1)!;
     expect(last.text).toMatch(/goes on without Codex: none of the models/);
     // Nobody else was asked, so the plan is next.
-    expect(prompts.at(-1)!.prompt).toMatch(/Compile the solid/);
+    await vi.waitFor(() => expect(prompts.at(-1)!.prompt).toMatch(/Compile the checklist/));
   });
 
   it('finds out why a speaker is silent and gives its turn to the next model, twice at most', async () => {
@@ -211,7 +237,7 @@ describe('who takes part in planning', () => {
     const o = { workspace: ws.id, channel: DISCUSSION_CHANNEL, thread: p.thread };
     const turns = () => prompts.filter((x) => x.to === 'coder' && /Discussion in workspace/.test(x.prompt)).length;
     for (const round of [1, 2]) {
-      for (let i = 0; i < 3; i++) {
+      for (let i = 0; i < 2; i++) {
         chat.notifyIdle(chat.sessionOf(ws.id, 'coder')!);
         await settle();
       }
@@ -222,11 +248,22 @@ describe('who takes part in planning', () => {
     expect(benched[0]).toMatch(/^opencode#m/);
     const said = (await readThread(ws.id, DISCUSSION_CHANNEL, p.thread)).map((m) => m.text).join('\n');
     expect(said).toContain('the provider refused the login ("Error: User not found.")');
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 2; i++) {
       chat.notifyIdle(chat.sessionOf(ws.id, 'coder')!);
       await settle();
     }
-    expect(prompts.at(-1)!.prompt).toMatch(/Compile the solid/);
+    await vi.waitFor(() => expect(prompts.at(-1)!.prompt).toMatch(/Compile the checklist/));
+  });
+
+  it('hands the next message over soon after a turn too short to be seen at work', async () => {
+    const chat = chatService({ pulse: async () => ({ state: 'quiet', still: 15_000 }) });
+    const say = (text: string) => chat.postHuman(ws, { channel: 'general', text: `@lead ${text}` }, BOSS);
+    await say('one');
+    await vi.waitFor(() => expect(prompts).toHaveLength(1));
+    const from = clock;
+    await say('two');
+    await vi.waitFor(() => expect(prompts).toHaveLength(2));
+    expect(clock - from).toBeLessThan(40_000);
   });
 
   it('moves a speaker whose refusal came too fast to be seen at work', async () => {
@@ -318,7 +355,7 @@ describe('who takes part in planning', () => {
       });
     }
     expect((await workflow(id)).planning?.status).toBe('done');
-    expect(prompts.at(-1)!.prompt).toMatch(/Compile the solid/);
+    await vi.waitFor(() => expect(prompts.at(-1)!.prompt).toMatch(/Compile the checklist/));
     expect(prompts.at(-1)!.prompt).toMatch(brief);
     expect(await chatService({ persistSessions: true }).resumeWorkflows()).toBe(0);
   });
@@ -352,10 +389,10 @@ describe('who takes part in planning', () => {
       title: 'Report',
       stage: 'plan',
       plan: {
-        steps: [
+        steps: full([
           { title: 'API', worker: 'Codex' },
           { title: 'Look', worker: 'Painter' },
-        ],
+        ]),
       },
     };
     const propose = () => chat.editAgentMessage(ws, LEAD, { channel: 'general', messageId: id, leadWorkflow: plan });
@@ -416,15 +453,11 @@ describe('small tasks and closing', () => {
       },
       deps
     );
-    let done = (await getTask(task.id))!;
-    // A failed check sends the step round once more before the lead decides.
-    for (let i = 0; i < 2 && done.state === 'running'; i++) {
-      await reportResult(done.workerSessionId!, { status: 'done', summary: 'Fixed', evidence: ['ok'] }, deps);
-      done = (await getTask(task.id))!;
-    }
+    let done = await reportDone(task.id, deps, 3);
     if (done.state === 'review') {
-      const { applyTaskEvent } = await import('../src/agents/task-store.js');
-      done = await applyTaskEvent(task.id, { type: 'accept', by: 'lead', now: ++clock });
+      // Only the user can take red work; the lead sends it back.
+      await expect(acceptTask(task.id, 'lead', undefined, deps)).rejects.toThrow('[CHECKS_RED]');
+      done = await acceptTask(task.id, 'human', undefined, deps);
     }
     prompts = [];
     await chat.taskChanged(done, 'done');
@@ -479,6 +512,8 @@ describe('small tasks and closing', () => {
     expect((await check()).action).toBe('nudged');
     expect((await check()).action).toBe('none');
     expect(looksLikeQuestion('Can this page load faster?')).toBe(true);
+    expect(looksLikeQuestion('Proyek ini tentang apa? Jawab satu kalimat.')).toBe(true);
+    expect(looksLikeQuestion('Open /report?day=1 and add a chart.')).toBe(false);
   });
 
   it('blames the lead only for changes made after approval', async () => {
@@ -502,8 +537,7 @@ describe('a worker that fails its check', () => {
     leadChain = [{ cli: 'claude', model: 'top' }]
   ) {
     await createAgent({ id: 'w', name: 'W', role: 'Builder', cliChain: chain } as Parameters<typeof createAgent>[0]);
-    const { writeQuota } = await import('../src/agents/usage-monitor.js');
-    const quota = await (await import('../src/agents/usage-monitor.js')).readQuota();
+    const quota = await readQuota();
     await writeQuota({ ...quota, defaultCliChain: leadChain } as Parameters<typeof writeQuota>[0]);
     const used: string[] = [];
     const base = workers();
@@ -518,12 +552,7 @@ describe('a worker that fails its check', () => {
       stopSession: base.stopSession,
     });
     const { task } = await delegate({ from: 'human', to: 'w', title: 'T', brief: 'B' }, deps);
-    for (let i = 0; i < 3; i++) {
-      const t = (await getTask(task.id))!;
-      if (t.state !== 'running') break;
-      await reportResult(t.workerSessionId!, { status: 'done', summary: 's', evidence: ['e'] }, deps);
-    }
-    expect((await getTask(task.id))!.state).toBe('failed');
+    expect((await reportDone(task.id, deps, 4)).state).toBe('failed');
     return used;
   }
 
@@ -533,7 +562,7 @@ describe('a worker that fails its check', () => {
         { cli: 'opencode', model: 'free-a' },
         { cli: 'opencode', model: 'free-b' },
       ])
-    ).toEqual(['free-a', 'free-b', 'free-b']);
+    ).toEqual(['free-a', 'free-b', 'free-a']);
   });
 
   it('stays on its only free model and never takes the lead chain', async () => {
@@ -598,24 +627,26 @@ describe('merging a finished plan step', () => {
     expect((await getTask(two.id))!.state).toBe('running');
   });
 
-  it('keeps the step in review when git refuses, and accepting says why until it works', async () => {
+  it('goes back to its worker when git refuses, then to review, and accepting says why until it works', async () => {
     let broken = true;
     const r = await run(async () => {
       if (broken) throw new Error('CONFLICT in a.ts');
     });
-    expect((await getTask(r.one))!.state).toBe('review');
+    const sent = (await getTask(r.one))!;
+    expect(sent).toMatchObject({ state: 'running', handedOn: 1 });
+    expect(workerPrompt(sent, 'Ada')).toContain('CONFLICT in a.ts');
     expect((await getTask(r.two))!.state).toBe('blocked');
+    expect((await reportDone(r.one, r.deps, 2)).state).toBe('running');
+    expect((await reportDone(r.one, r.deps)).state).toBe('review');
     await expect(acceptTask(r.one, 'lead', undefined, r.deps)).rejects.toThrow(/MERGE_FAILED.*CONFLICT in a.ts/);
     broken = false;
     await acceptTask(r.one, 'lead', undefined, r.deps);
     expect((await getTask(r.two))!.state).toBe('running');
   });
 
-  it('leaves free-model work unmerged until it is accepted', async () => {
+  it('takes the work of a free model like any other', async () => {
     const r = await run(async () => {}, true);
-    expect((await getTask(r.one))!.state).toBe('review');
-    expect(r.order).toEqual(['start one']);
-    await acceptTask(r.one, 'lead', undefined, r.deps);
+    expect((await getTask(r.one))!.state).toBe('done');
     expect(r.order).toEqual(['start one', 'merge one', 'start two']);
   });
 });
@@ -635,10 +666,10 @@ describe('a step that needs the lead', () => {
       { status: 'blocked', summary: 'stats.js fails on big input', evidence: ['e'] },
       deps
     );
-    expect(stuck).toMatchObject({ state: 'review', reason: 'the worker reports it as blocked' });
+    expect(stuck).toMatchObject({ state: 'review', reason: 'the worker is stuck' });
     await chat.taskChanged({ ...stuck, origin: origin() }, 'review');
     await settle();
-    const asked = prompts.filter((p) => p.prompt.includes('needs your check'));
+    const asked = prompts.filter((p) => p.prompt.includes('needs a task revision'));
     expect(asked).toHaveLength(1);
     expect(asked[0]).toMatchObject({ to: 'lead' });
     expect(asked[0].prompt).toContain('stats.js fails on big input');
@@ -650,20 +681,60 @@ describe('a step that needs the lead', () => {
       'failed'
     );
     await settle();
-    expect(prompts.filter((p) => /needs your check|failed:/.test(p.prompt))).toHaveLength(1);
+    expect(prompts.filter((p) => /needs a task revision|failed:/.test(p.prompt))).toHaveLength(1);
+  });
+
+  it('goes on from the same files when it is half done, as often as the setting says', async () => {
+    await writeQuota({ ...(await readQuota()), maxHandedOn: 1 });
+    const deps = workers({});
+    const { task } = await delegate({ ...step, title: 'Half' }, deps);
+    const half = { status: 'partial', summary: 'the export is missing', evidence: ['e'] } as const;
+    await reportResult(task.workerSessionId!, half, deps);
+    const next = (await getTask(task.id))!;
+    expect(next).toMatchObject({ state: 'running', handedOn: 1 });
+    expect(next.sentBack ?? 0).toBe(0);
+    expect(workerPrompt(next, 'Ada')).toContain('the export is missing');
+    const end = await reportResult(next.workerSessionId!, half, deps);
+    expect(end).toMatchObject({ state: 'review', reason: 'it is still partial after 2 tries' });
   });
 
   it('stays open when the check itself is done but found faults, until the lead sends it round again', async () => {
     const deps = workers({});
+    const done = { status: 'done', summary: 'Built', evidence: ['e'] } as const;
+    const build = (await delegate({ ...step, planStepId: 'step-1', title: 'Build' }, deps)).task;
+    await reportResult(build.workerSessionId!, done, deps);
     const { task } = await delegate({ ...step, title: 'Check all' }, deps);
     const found = await reportResult(
       task.workerSessionId!,
-      { status: 'done', summary: 'Checked', evidence: ['e'], needs_fix: ['wrong total in report.js (coder)'] },
+      // "partial" too: another model would only repeat the whole check and find the same.
+      { status: 'partial', summary: 'Checked', evidence: ['e'], needs_fix: ['wrong total in report.js (coder)'] },
       deps
     );
     expect(found.state).toBe('review');
     expect(found.reason).toContain('(1) wrong total in report.js (coder)');
-    expect((await rejectTask(task.id, 'lead', 'fixed, check again', deps)).state).not.toBe('failed');
+    // Run again before the fault is fixed, it would only find it once more.
+    await expect(rejectTask(task.id, 'lead', 'check again', deps)).rejects.toThrow('[FIX_FIRST]');
+    const fix = (await delegate({ ...step, planStepId: 'step-1', title: 'Fix the total', brief: 'F' }, deps)).task;
+    expect((await rejectTask(task.id, 'lead', 'check again', deps)).state).toBe('blocked');
+    await reportResult(fix.workerSessionId!, done, deps);
+    expect((await getTask(task.id))!.state).toBe('running');
+  });
+
+  it('is not accepted by the lead while its tests are red, also when the worker reported faults instead', async () => {
+    const red = {
+      ok: false,
+      command: 'js-test',
+      exitCode: 1,
+      outputTail: 'x',
+      durationMs: 1,
+      failed: ['greets by name'],
+    };
+    const deps = workers({ verifyResult: async () => red });
+    const { task } = await delegate({ ...step, title: 'Greeting' }, deps);
+    const report = { status: 'done', summary: 'S', evidence: ['e'], needs_fix: ['the test is wrong'] } as const;
+    await reportResult(task.workerSessionId!, report, deps);
+    await expect(acceptTask(task.id, 'lead', undefined, deps)).rejects.toThrow(/CHECKS_RED.*greets by name/);
+    expect((await acceptTask(task.id, 'human', undefined, deps)).state).toBe('done');
   });
 
   it('brings what was merged meanwhile into the worktree of a step that runs again', async () => {
@@ -693,7 +764,7 @@ describe('a step that needs the lead', () => {
   });
 });
 
-describe('a free worker whose tests pass', () => {
+describe('a worker whose tests pass', () => {
   async function report(changed: string[] | null, ok = true, attempts = 1) {
     const merged: string[] = [];
     const deps = workers({
@@ -723,45 +794,38 @@ describe('a free worker whose tests pass', () => {
       },
       deps
     );
-    let done = task;
-    for (let i = 0; i < attempts; i++)
-      done = await reportResult(
-        (await getTask(task.id))!.workerSessionId!,
-        { status: 'done', summary: 's', evidence: ['e'], files: ['/gone/worktree/a.js'] },
-        deps
-      );
-    const { state, reason, result, check } = (await getTask(done.id))!;
-    return { id: done.id, check, state, reason, files: result?.files, merged };
+    const done = await reportDone(task.id, deps, attempts, { files: ['/gone/worktree/a.js'] });
+    const { state, reason, result, check, sentBack, verifyFeedback: feedback } = (await getTask(done.id))!;
+    return {
+      id: done.id,
+      check,
+      state,
+      reason,
+      files: result?.files,
+      merged,
+      sentBack,
+      feedback,
+      session: done.workerSessionId,
+    };
   }
 
-  it('is merged without the lead, unless it touched the tests or nothing at all', async () => {
-    expect(await report(['src/a.js'])).toMatchObject({
-      state: 'done',
-      files: ['src/a.js'],
-      merged: [expect.any(String)],
-    });
-    for (const files of [['src/a.js', 'a.test.js'], [], null]) {
-      const r = await report(files);
-      expect(r).toMatchObject({ state: 'review', merged: [] });
-      expect(r.reason).toContain('the tests passed, but');
-    }
+  it('is merged without the lead, with the files git names', async () => {
+    for (const files of [['src/a.js'], ['src/a.js', 'a.test.js']])
+      expect(await report(files)).toMatchObject({ state: 'done', files, merged: [expect.any(String)] });
   });
 
-  it('tries failing plan tests once more, then asks the lead', async () => {
-    expect((await report(['src/a.js'], false)).state).toBe('running');
-    const r = await report(['src/a.js'], false, 2);
-    expect(r).toMatchObject({ state: 'review', merged: [] });
+  it('gets red tests back in its session, then another one tries, then the lead is asked', async () => {
+    const [first, second] = [await report(['src/a.js'], false), await report(['src/a.js'], false, 2)];
+    expect([first.state, second.state]).toEqual(['running', 'running']);
+    expect([first.sentBack ?? 0, second.sentBack]).toEqual([0, 1]);
+    expect(second.session).not.toBe(first.session);
+    expect(second.feedback).toContain('Verification failed (npm test, exit 1)');
+    const r = await report(['src/a.js'], false, 3);
+    expect(r).toMatchObject({ state: 'review', merged: [], check: { ok: false, what: 'npm test' } });
     expect(r.reason).toContain('the tests still fail (npm test)');
-    expect(r.check).toEqual({ ok: false, what: 'npm test' });
-    // Accepting it does not wash the red check away.
-    expect((await acceptTask(r.id, 'lead', 'fine', workers())).check?.ok).toBe(false);
-  });
-
-  it('knows a test file, and what decides which tests run', () => {
-    for (const f of ['test/a.js', 'src/a.spec.ts', 'pkg/test_a.py', 'a_test.go', 'package.json', 'vitest.config.ts'])
-      expect(leadMustCheck([f]), f).toBeTruthy();
-    for (const f of ['src/latest.js', 'README.md', 'src/contest/a.js', 'src/testimonials.js'])
-      expect(leadMustCheck([f]), f).toBeUndefined();
+    await expect(acceptTask(r.id, 'lead', 'fine', workers())).rejects.toThrow('[CHECKS_RED]');
+    // The user may take it, but that does not wash the red check away.
+    expect((await acceptTask(r.id, 'human', 'fine', workers())).check?.ok).toBe(false);
   });
 
   it('reads the changed files from git: committed, edited and new ones', async () => {
@@ -793,20 +857,14 @@ describe('a free worker whose tests pass', () => {
 });
 
 describe('an approved plan', () => {
-  async function approve(steps: Array<{ title: string; worker?: string; parallel?: boolean; tests?: string }>) {
-    const given: Array<{
-      to: string;
-      step?: string;
-      dependsOn?: string[];
-      brief: string;
-      testsFor?: string;
-      drills?: boolean;
-    }> = [];
+  type Given = Parameters<NonNullable<ChatDeps['delegateStep']>>[1];
+  async function propose(steps: Parameters<typeof full>[0], over: Partial<LeadWorkflow> = {}, refuse?: string) {
+    const given: Given[] = [];
     const chat = chatService({
       delegateStep: async (_ws, s) => {
-        const { to, planStepId: step, dependsOn, brief, testsFor, drills } = s;
-        given.push({ to, step, dependsOn, brief, testsFor, drills });
-        return `t-${given.length}`;
+        if (s.planStepId && s.planStepId === refuse) throw new Error('no slot');
+        given.push(s);
+        return `t-given000${given.length}`;
       },
     });
     const root = await chat.postHuman(ws, { channel: 'general', text: 'Build the report page' }, BOSS);
@@ -814,68 +872,100 @@ describe('an approved plan', () => {
       channel: 'general',
       thread: root.id,
       text: 'Plan',
-      leadWorkflow: {
-        title: 'Report',
-        stage: 'plan',
-        plan: { steps },
-        tasks: steps.map((s, i) => ({ id: `step-${i + 1}`, label: s.title, status: 'pending' as const })),
-      },
+      leadWorkflow: { title: 'Report', stage: 'plan', plan: { steps: full(steps) }, ...over },
     });
     await settle();
     prompts = [];
-    await chat.respondLeadWorkflow(ws, BOSS, { channel: 'general', messageId: wf.id, action: 'approve' });
-    await settle();
-    return given;
+    const approve = () =>
+      chat.respondLeadWorkflow(ws, BOSS, { channel: 'general', messageId: wf.id, action: 'approve' });
+    const now = async () => (await findMessage(ws.id, 'general', wf.id))!.leadWorkflow!;
+    return { given, chat, approve, now, thread: root.id };
   }
 
-  it('is handed out by the server in order, with parallel steps side by side and no lead turn', async () => {
-    const given = await approve([
+  it('is handed out by the server: each step after the ones it waits for, with no lead turn', async () => {
+    const p = await propose([
       { title: 'API', worker: 'Codex' },
       { title: 'Look', worker: 'design' },
-      { title: 'Data', worker: 'data', parallel: true },
-      { title: 'Join', worker: 'coder' },
+      { title: 'Data', worker: 'data', waitsFor: ['1'] },
+      { title: 'Join', worker: 'coder', waitsFor: ['2', '3'] },
     ]);
-    expect(given.map((g) => [g.to, g.step, g.dependsOn])).toEqual([
-      ['coder', undefined, undefined], // picks the plan's checks first
-      ['coder', 'step-1', ['t-1']],
-      ['design', 'step-2', ['t-2']],
-      ['data', 'step-3', ['t-2']],
-      ['coder', 'step-4', ['t-3', 't-4']],
+    expect(p.given).toEqual([]);
+    await p.approve();
+    await settle();
+    expect(p.given.map((g) => [g.to, g.planStepId, g.dependsOn])).toEqual([
+      ['coder', 'step-1', []],
+      ['design', 'step-2', ['t-given0001']],
+      ['data', 'step-3', ['t-given0001']],
+      ['coder', 'step-4', ['t-given0002', 't-given0003']],
     ]);
-    expect(given[0].brief).toContain('- js-test (test, JavaScript / TypeScript)');
-    expect(given[1].brief).toContain('Build the report page');
-    expect(given.map((g) => g.brief.includes(ACCEPTANCE_CHECK))).toEqual([false, false, false, false, true]);
+    expect(p.given[0].brief).toContain('Build the report page');
+    expect(p.given.map((g) => g.brief.includes(ACCEPTANCE_CHECK))).toEqual([false, false, false, true]);
     expect(prompts).toEqual([]);
   });
 
-  it('has the tests of each code step written by somebody else before it, and the drills once', async () => {
-    const given = await approve([
-      { title: 'Look', worker: 'design', tests: 'clear' },
-      { title: 'API', worker: 'coder', tests: 'adds up' },
-      { title: 'Data', worker: 'data', tests: 'kept', parallel: true },
-      { title: 'Text', worker: 'coder' },
-    ]);
-    expect(given.map((g) => [g.to === 'coder', g.step ?? g.testsFor, !!g.testsFor, !!g.drills, g.dependsOn])).toEqual([
-      [true, undefined, false, false, undefined],
-      [false, 'step-1', false, false, ['t-1']],
-      [false, 'step-2', true, false, ['t-2']],
-      [true, 'step-2', false, false, ['t-2', 't-3']],
-      [true, 'step-3', true, true, ['t-2']],
-      [false, 'step-3', false, false, ['t-2', 't-5']],
-      [true, 'step-4', false, false, ['t-4', 't-6']],
-    ]);
-    expect(given[2].brief).not.toContain('drill:');
-    expect(given[4].brief).toContain('drill:kill');
+  it.each([false, true])('gets its tests first, and only then the approval (auto-approve %s)', async (autoApprove) => {
+    const dir = join(getCasesDir(), 'enf-case');
+    await fs.mkdir(dir, { recursive: true });
+    execFileSync('git', ['init', '-q', dir]);
+    try {
+      const steps = [
+        { title: 'Look', worker: 'design', tests: 'clear' },
+        { title: 'API', worker: 'coder', tests: 'adds up' },
+      ];
+      const p = await propose(steps, { autoApprove });
+      expect(p.given).toHaveLength(1);
+      // No reviewer in this team: the lead writes them. A design has no test to write.
+      expect(p.given[0]).toMatchObject({ to: 'lead', testsFor: 'plan', testSteps: { '2': 'step-2' }, drills: true });
+      expect(await p.now()).toMatchObject({ stage: 'plan', testing: { status: 'writing', task: 't-given0001' } });
+      await expect(p.approve()).rejects.toThrow('tests are not ready yet');
+
+      await p.chat.taskChanged(
+        {
+          id: 't-given0001',
+          caseName: 'enf-case',
+          title: 'Tests',
+          brief: '',
+          from: 'lead',
+          to: 'lead',
+          state: 'done',
+          testsFor: 'plan',
+          origin: { workspace: ws.id, channel: 'general', thread: p.thread },
+          result: { status: 'done', summary: 'ok', files: [], evidence: [] },
+        } as unknown as Task,
+        'done'
+      );
+      await settle();
+      if (!autoApprove) {
+        expect(await p.now()).toMatchObject({ stage: 'plan', testing: { status: 'ready' } });
+        await p.approve();
+      }
+      expect((await p.now()).stage).toBe('goal');
+      expect(p.given.slice(1).map((g) => g.planStepId)).toEqual(['step-1', 'step-2']);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('is refused when it names somebody who is not here', async () => {
+    await expect(propose([{ title: 'Mystery', worker: 'ghost' }])).rejects.toThrow(
+      /PLAN_INVALID[\s\S]*ghost is no worker/
+    );
   });
 
   it('leaves the rest to the lead from the first step it cannot hand out', async () => {
-    const given = await approve([
-      { title: 'API', worker: 'coder' },
-      { title: 'Mystery', worker: 'ghost' },
-    ]);
-    expect(given.map((g) => g.step)).toEqual([undefined, 'step-1']);
+    const p = await propose(
+      [
+        { title: 'API', worker: 'coder' },
+        { title: 'Data', worker: 'data' },
+      ],
+      {},
+      'step-2'
+    );
+    await p.approve();
+    await settle();
+    expect(p.given.map((g) => g.planStepId)).toEqual(['step-1']);
     expect(prompts).toHaveLength(1);
-    expect(prompts[0].prompt).toContain('[step-2] Mystery');
+    expect(prompts[0].prompt).toMatch(/\[step-2\].*Data[\s\S]*no slot/);
     expect(prompts[0].prompt).not.toContain('[step-1]');
   });
 });
@@ -884,7 +974,7 @@ describe('a request for one agent', () => {
   it('refuses a plan, runs on the strong models, and is still tested by somebody else first', async () => {
     const deps = workers({ hasRepository: async () => true });
     const chat = chatService();
-    const root = await chat.postHuman(ws, { channel: 'general', text: 'Add instalments', oneAgent: true }, BOSS);
+    const root = await chat.postHuman(ws, { channel: 'general', text: '@lead Add instalments', oneAgent: true }, BOSS);
     await settle();
     expect(prompts.at(-1)!.prompt).toContain('The user chose one agent for this');
     const post = { channel: 'general', thread: root.id, text: 'P' };
@@ -908,7 +998,7 @@ describe('a request for one agent', () => {
 
   it('is off unless asked for', async () => {
     const chat = chatService();
-    await chat.postHuman(ws, { channel: 'general', text: 'Add instalments' }, BOSS);
+    await chat.postHuman(ws, { channel: 'general', text: '@lead Add instalments' }, BOSS);
     await settle();
     expect(prompts.at(-1)!.prompt).toContain('lead_propose_plan');
   });
@@ -952,13 +1042,14 @@ describe('a plan step that is done', () => {
     const redo = await delegate({ ...step, brief: 'B, but fix the header' }, deps);
     expect(redo.task.id).not.toBe(task.id);
     await reportResult(redo.task.workerSessionId!, { status: 'done', summary: 'ok' }, deps);
-    // A step that fails is the lead's to hand out again: nothing is finished, and the end does not count it.
+    // A step reported as failed goes on in the same task: nothing is finished yet.
     const bad = await delegate({ ...step, brief: 'X', planStepId: 'step-2' }, deps);
-    const failed = await reportResult(bad.task.workerSessionId!, { status: 'failed', summary: 'no' }, deps);
-    await chat.taskChanged(failed, 'failed');
+    await reportResult(bad.task.workerSessionId!, { status: 'failed', summary: 'no' }, deps);
+    const again = (await getTask(bad.task.id))!;
+    expect(again).toMatchObject({ id: bad.task.id, state: 'running' });
+    await chat.taskChanged(again, 'rerouted');
     expect(await recaps()).toHaveLength(0);
-    const last = await delegate({ ...step, brief: 'C', planStepId: 'step-2' }, deps);
-    const end = await reportResult(last.task.workerSessionId!, { status: 'done', summary: 'ok' }, deps);
+    const end = await reportResult(again.workerSessionId!, { status: 'done', summary: 'ok' }, deps);
     await chat.taskChanged(end, 'done');
     expect(await recaps()).toHaveLength(1);
     // The server closed the plan: the lead writes the closing message, the recap only says who did what.
@@ -1024,95 +1115,88 @@ describe('the watchdog on a result in review', () => {
   });
 });
 
-describe('the QA rule of the final gate', () => {
-  it('counts QA work that started after the other work ended, even without depends_on', async () => {
-    const team = { ...ws, agents: ['lead', 'coder', 'qa'] };
-    const agents = [
-      { id: 'coder', name: 'Codex', role: 'Builder' },
-      { id: 'qa', name: 'Verifier', role: 'QA' },
-    ] as never;
-    const gate = (qaStart: number) =>
-      runFinalIntegrationGate({
-        ws: team,
-        agents,
-        threadTasks: [
-          { to: 'coder', state: 'done', startedAt: 10, endedAt: 20 },
-          { to: 'qa', state: 'done', startedAt: qaStart, endedAt: 40 },
-        ] as never,
-        listWorktreesFn: async () => [],
-        verifyMainFn: async () => null,
-        checkDirtyMainFn: async () => [],
-      });
-    expect(await gate(21)).toEqual({ ok: true });
-    expect(await gate(15)).toMatchObject({ code: 'QA_GATE_REQUIRED' });
-  });
-});
-
 describe('a worker that stalls', () => {
-  it('gets a rejected plan step back with the reason, then fails after the limit', async () => {
-    const deps = workers({ pickCli: async () => ({ cli: 'opencode', model: 'opencode/x-free' }) });
+  it.each(['user', 'lead'] as const)('is sent back with the reason; past the limit the %s decides', async (who) => {
+    await writeQuota({ ...(await readQuota()), afterRevisions: who });
+    const chat = chatService();
+    const root = await chat.postHuman(ws, { channel: 'general', text: 'Build it' }, BOSS);
+    const deps = workers({ now: () => Date.now() }); // chat messages carry the real time
     const { task } = await delegate(
-      { from: 'lead', to: 'coder', title: 'T', brief: 'B', caseName: 'enf-case', planStepId: 'step-1' },
+      {
+        from: 'lead',
+        to: 'coder',
+        title: 'T',
+        brief: 'B',
+        caseName: 'enf-case',
+        planStepId: 'step-1',
+        origin: { workspace: ws.id, channel: 'general', thread: root.id },
+      },
       deps
     );
-    const states: string[] = [];
-    for (let i = 0; i < 3; i++) {
-      await reportResult(
-        (await getTask(task.id))!.workerSessionId!,
-        { status: 'done', summary: 's', evidence: [] },
-        deps
-      );
-      states.push((await rejectTask(task.id, 'lead', 'median is missing', deps)).state);
-      if (i === 0) expect(workerPrompt((await getTask(task.id))!, 'Ada')).toContain('median is missing');
+    const stuck = async () =>
+      reportResult((await getTask(task.id))!.workerSessionId!, { status: 'blocked', summary: '?' }, deps);
+    const sendBack = () => rejectTask(task.id, 'lead', 'median is missing', deps);
+    for (const n of [1, 2]) {
+      await stuck();
+      expect(await sendBack()).toMatchObject({ revisions: n });
+      const again = workerPrompt((await getTask(task.id))!, 'Ada');
+      expect(again).toContain('median is missing');
+      expect(again).toContain('where the two disagree, this counts');
     }
-    expect(states.at(-1)).toBe('failed');
-    expect(states[0]).not.toBe('failed');
+    await stuck();
+    if (who === 'user') {
+      await expect(sendBack()).rejects.toThrow('[ASK_USER]');
+      await settle();
+      const asks = async () =>
+        (await readThread(ws.id, 'general', root.id)).filter((m) => m.text.includes('What should happen?'));
+      const step = (await getTask(task.id))!;
+      await chat.taskChanged(step, 'review');
+      expect((await asks()).map((m) => m.text)).toEqual([expect.stringContaining('sent back 2 times')]);
+      // A restart does not ask again, and the Lead is left alone meanwhile.
+      await chat.resumeWorkflows();
+      expect(await asks()).toHaveLength(1);
+      expect(await chat.checkLeadWatchdog(ws, 'general', root.id)).toEqual({ action: 'none' });
+      await chat.postHuman(ws, { channel: 'general', thread: root.id, text: 'Try it with a table' }, BOSS);
+    }
+    expect(await sendBack()).toMatchObject({ revisions: 3 });
   });
 
   const quiet = (why: string, exited = false) => {
     const benched: string[] = [];
+    const clock = { at: Date.now() };
     const deps = workers({
-      now: () => Date.now() + 70_000,
+      now: () => clock.at,
       pickCli: async (t) => ({ cli: 'opencode', model: `m${(t.triedClis ?? []).length + 1}` }),
       whySilent: () => diagnoseSilence(why, exited),
-      sessionBusy: async () => false,
+      pulse: async (t) => ({ state: 'quiet', still: clock.at - t.startedAt! }),
       bench: async (key) => void benched.push(key),
     });
-    return { deps, benched };
+    return { deps, benched, clock };
   };
 
-  it('moves to the next model when it stays silent after two reminders, with the cause', async () => {
-    const { deps, benched } = quiet('fetch failed: ECONNREFUSED');
+  it('starts the same model once more after a lost connection, then the next one takes over', async () => {
+    const { deps, benched, clock } = quiet('fetch failed: ECONNREFUSED');
     const { task } = await delegate({ from: 'human', to: 'coder', title: 'T', brief: 'B' }, deps);
     const id = (await getTask(task.id))!.workerSessionId!;
+    clock.at += 29_000; // its CLI may still be drawing
     await tick(deps);
     expect((await getTask(task.id))!.workerSessionId).toBe(id);
-    const silent = async () => {
-      const sid = (await getTask(task.id))!.workerSessionId!;
-      // Idle right after its start: the CLI has just booted and the task text is still on its way.
-      expect(await nudgeIdleWorker(sid, async () => {})).toBe(false);
-      const later = Date.now() + 120_000;
-      await nudgeIdleWorker(sid, async () => {}, later);
-      await nudgeIdleWorker(sid, async () => {}, later);
-      await tick(deps);
-    };
-    // A lost connection may be a one-off: the same model starts once more before the next one takes over.
-    await silent();
+    clock.at += 2_000;
+    await tick(deps);
     expect(await getTask(task.id)).toMatchObject({ state: 'running', model: 'm1', restarted: ['opencode#m1'] });
     expect(benched).toEqual([]);
-    await silent();
+    clock.at += 31_000;
+    await tick(deps);
     expect(await getTask(task.id)).toMatchObject({ state: 'running', model: 'm2', triedClis: ['opencode#m1'] });
     expect(benched).toEqual(['opencode#m1']);
   });
 
   it('does not wait for a reminder when the refusal is on its screen', async () => {
-    const { deps } = quiet('Error: User not found.');
-    let at = Date.now();
-    deps.now = () => at;
+    const { deps, clock } = quiet('Error: User not found.');
     const { task } = await delegate({ from: 'human', to: 'coder', title: 'T', brief: 'B' }, deps);
     await tick(deps);
     expect((await getTask(task.id))!.model).toBe('m1');
-    at += 61_000;
+    clock.at += 31_000;
     await tick(deps);
     expect(await getTask(task.id)).toMatchObject({ state: 'running', model: 'm2' });
   });
@@ -1154,7 +1238,7 @@ describe('a worker that stalls', () => {
       );
     const { task: one } = await step(1, 'first');
     const { task: two } = await step(2, 'second', [one.id]);
-    await reportResult(one.workerSessionId!, { status: 'failed', summary: 'no', evidence: [] }, deps);
+    await applyTaskEvent(one.id, { type: 'fail', reason: 'refused', now: ++clock });
     await tick(deps);
     expect((await getTask(two.id))!.state).toBe('blocked');
     const { task: redo } = await step(1, 'first, differently');
@@ -1167,20 +1251,24 @@ describe('a worker that stalls', () => {
     expect((await getTask(two.id))!.state).toBe('running');
   });
 
-  it('starts the priority list over when every entry failed for a technical reason, twice at most', async () => {
-    const { deps } = quiet('Error: User not found.');
+  it('rests when every model failed, tells the user once, and then goes on by itself', async () => {
+    const { deps, clock } = quiet('Error: User not found.');
     deps.pickCli = async (t) =>
       t.triedClis?.length
         ? { hold: 'every CLI in the chain was tried', exhausted: true }
         : { cli: 'opencode', model: 'm' };
+    const told: string[] = [];
+    deps.tell = async (_t, text) => void told.push(text);
     const { task } = await delegate({ from: 'human', to: 'coder', title: 'T', brief: 'B' }, deps);
-    const states: string[] = [];
-    for (let i = 0; i < 3; i++) {
+    for (const round of [1, 2, 3]) {
       await deps.stopSession((await getTask(task.id))!.workerSessionId!);
       await tick(deps);
-      states.push((await getTask(task.id))!.state);
+      expect(await getTask(task.id)).toMatchObject({ state: 'queued', waiting: 'quota', rounds: round });
+      clock.at = (await getTask(task.id))!.restUntil! + 1;
+      await tick(deps);
+      expect((await getTask(task.id))!.state).toBe('running');
     }
-    expect(states).toEqual(['running', 'running', 'failed']);
+    expect(told.filter((t) => t.startsWith('No model is left'))).toHaveLength(1);
   });
 
   it('counts what already runs as in use before it starts more, also after a restart', async () => {
@@ -1193,16 +1281,6 @@ describe('a worker that stalls', () => {
     held.clear(); // the Host restarted
     const { task } = await delegate({ from: 'human', to: 'design', title: 'B', brief: 'B' }, deps);
     expect(await getTask(task.id)).toMatchObject({ state: 'queued', reason: 'provider in use' });
-  });
-
-  it('is told twice at most to report, and only while its task is open', async () => {
-    const deps = workers();
-    const { task } = await delegate({ from: 'human', to: 'coder', title: 'T', brief: 'B' }, deps);
-    const id = (await getTask(task.id))!.workerSessionId!;
-    const said: string[] = [];
-    const nudge = (s = id) => nudgeIdleWorker(s, async (_id, p) => void said.push(p));
-    expect([await nudge(), await nudge(), await nudge(), await nudge('other')]).toEqual([true, true, false, false]);
-    expect(said[0]).toContain('report_result');
   });
 });
 

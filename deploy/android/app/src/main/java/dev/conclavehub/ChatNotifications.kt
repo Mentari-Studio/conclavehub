@@ -182,7 +182,7 @@ internal fun NotificationSettings(api: Api, nav: Nav, focused: Boolean) {
     Text("These follow you on every device. Do not disturb (your status menu) silences everything.", color = Web.muted)
     WorkBox {
         Text("Notifications on this device", style = MaterialTheme.typography.titleLarge)
-        Text(if (allowed) "Allowed on this device." else "Blocked on this device.")
+        Text(if (allowed) "Allowed on this device. Messages reach you while ConclaveHub is open or in the background. After you close it from the recent apps, open it again to get them." else "Blocked on this device.")
         Row(Modifier.fillMaxWidth()) {
             if (!allowed && Build.VERSION.SDK_INT >= 33) QuietButton({ permission.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
                 Text("Allow notifications")

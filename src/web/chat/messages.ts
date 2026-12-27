@@ -2,10 +2,12 @@
  * @fileoverview The texts chat hands to agents and people, and the checks around them.
  */
 import { type Task } from '../../agents/task-store.js';
+import { needsUser } from '../../agents/delegation.js';
 import { type ChatMessage, type LeadWorkflow, MAX_MESSAGE_CHARS } from '../../agents/chat-store.js';
 import { type Workspace } from '../../agents/workspace-store.js';
 import { type ApprovalItem } from '../approval-inbox.js';
 import { isSensitiveFreeTierFile, sanitizeTextForFreeTier } from '../../agents/free-providers.js';
+import { jaccardSimilarity } from '../../agents/memory-dreaming.js';
 import { formatStageBanner } from '../../agents/sop-stage-tools.js';
 
 export interface TypingActor {
@@ -35,7 +37,6 @@ export const TASK_ID = /^t-[a-z0-9-]{8,40}$/;
 
 /** Why a task stopped, in words for the chat. */
 export const FAIL_WORDS: Record<string, string> = {
-  timeout: 'it ran past its deadline',
   budget: 'it went over its budget',
   estop: 'the emergency stop is on',
 };
@@ -216,7 +217,7 @@ export function buildThreadGoalSummary(opts: {
 
 const LEAD_WORKFLOW_GUIDANCE =
   'Lead workflow, pick one: a question -> just answer it. One small change to what exists, with nothing left for you to decide -> lead_quick_task (one worker). Work with ' +
-  'several steps, people or open choices (features, look, behaviour, data) -> lead_clarify, naming in `agents` everyone whose area it touches, then lead_propose_plan. ' +
+  'several steps, people or open choices (features, look, behaviour, data) -> lead_clarify, naming in `agents` everyone whose area it touches, then lead_propose_plan with a checklist of numbered sub-points. ' +
   'Finished steps are crossed off for you. When notified that a worker CLI ' +
   'is paused on a prompt, handle routine questions with answer_worker_prompt or set escalate_to_human=true for risky/ambiguous choices.';
 
@@ -309,10 +310,31 @@ export function deliveryPrompt(
 }
 
 const QUESTION_RE =
-  /\?\s*$|^\s*(what|why|how|who|when|where|which|explain|describe|tell me|is|are|does|do|did|can you explain|apa|apakah|kenapa|mengapa|gimana|bagaimana|siapa|kapan|di ?mana|berapa|jelaskan|ceritakan)\b/i;
+  /\?(\s|$)|^\s*(what|why|how|who|when|where|which|explain|describe|tell me|is|are|does|do|did|can you explain|apa|apakah|kenapa|mengapa|gimana|bagaimana|siapa|kapan|di ?mana|berapa|jelaskan|ceritakan)\b/i;
 
 /** A question the Lead may simply answer; anything else may be work. */
 export const looksLikeQuestion = (text: string): boolean => QUESTION_RE.test(text.trim());
+
+const FACTS = /\d+(?:[.,:]\d+)*|\b(?:tidak|bukan|belum|jangan|nggak|gak|not|no|never|cannot)\b|n't\b/gi;
+/** The same answer in other words. One with a number or a "not" the earlier one lacked may be a correction: it is new. */
+export function saysTheSame(text: string, earlier: string): boolean {
+  const known = new Set((earlier.match(FACTS) ?? []).map((f) => f.toLowerCase()));
+  if ((text.match(FACTS) ?? []).some((f) => !known.has(f.toLowerCase()))) return false;
+  return jaccardSimilarity(text, earlier) >= 0.5;
+}
+
+/** What the user reads after a correction: a corrected line takes the place of the one it resembles, the rest stays. */
+export function correctedExpects(old: string[], corrected: string[]): string[] {
+  if (corrected.length >= old.length) return corrected;
+  const lines = [...old];
+  for (const text of corrected) {
+    const alike = lines.map((l) => jaccardSimilarity(l, text));
+    const best = alike.indexOf(Math.max(...alike));
+    if (alike[best] >= 0.4) lines[best] = text;
+    else lines.push(text);
+  }
+  return lines;
+}
 
 export function evaluateLeadWatchdog(opts: {
   workflowMsgId: string;
@@ -345,13 +367,14 @@ export function evaluateLeadWatchdog(opts: {
     return null;
   }
   if (workflow.stage === 'goal' || workflow.stage === 'verifying') {
-    const reviewTask = threadTasks.find((t) => t.state === 'review');
+    // Sent back too often: the user was asked, not the Lead.
+    const reviewTask = threadTasks.find((t) => t.state === 'review' && !needsUser(t));
     // A result may wait on purpose while a teammate fixes what it found.
     if (reviewTask && !threadTasks.some((t) => t.state === 'queued' || t.state === 'running')) {
       return {
         kind: 'review_stall',
         key: `${workflowMsgId}:review:${reviewTask.id}`,
-        prompt: `[SOP Watchdog] Worker task "${reviewTask.title}" (${reviewTask.id}) is waiting in state "review"${reviewTask.reason ? ` (${reviewTask.reason})` : ''}. Inspect with task_result(task_id="${reviewTask.id}") and call accept_task or reject_task now.`,
+        prompt: `[SOP Watchdog] Worker task "${reviewTask.title}" (${reviewTask.id}) is waiting in state "review"${reviewTask.reason ? ` (${reviewTask.reason})` : ''}. Inspect with task_result(task_id="${reviewTask.id}"), then call reject_task with where it is wrong and how to solve it, in one to three short sentences (or accept_task when its tests are green).`,
       };
     }
   }

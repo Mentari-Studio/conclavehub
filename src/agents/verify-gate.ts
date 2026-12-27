@@ -5,7 +5,7 @@
  * budget/cheap models can fix errors deterministically.
  */
 import { execFile, spawn } from 'node:child_process';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { readMemory } from './memory-store.js';
@@ -14,11 +14,14 @@ import { resolveCasePath } from '../web/routes/case-routes.js';
 import { readRepoConfig } from '../config/repo-config.js';
 import { recordImplicitSignal } from './answer-ratings.js';
 import { gitSpawnAllowed } from '../utils/git-availability.js';
+import { stripAnsi } from '../utils/regex-patterns.js';
 
 const execFileAsync = promisify(execFile);
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 const MAX_OUTPUT_CHARS = 3_500;
+/** Read for the names of red tests, which a long report prints far above its end. */
+const MAX_KEPT_CHARS = 1_000_000;
 
 export interface VerifyRunResult {
   ok: boolean;
@@ -28,6 +31,8 @@ export interface VerifyRunResult {
   durationMs: number;
   /** Tools of the project's list that passed (project-checks.ts). */
   passed?: string[];
+  /** Names of the red tests, when the runner prints them in a way we know. */
+  failed?: string[];
   /** Tools that fail in the main checkout too: not this result's fault. */
   known?: string[];
 }
@@ -46,6 +51,19 @@ export async function resolveVerifyRecipe(caseName?: string): Promise<string | u
     if (repoCfg?.verify) return repoCfg.verify;
   }
   return undefined;
+}
+
+const RED_TEST = [
+  /^\s*not ok \d+ (?:- )?(.+?)(?: # .*)?$/gm, // TAP, node --test
+  /^\s*(?:✖|×|✕|✗)\s+(.+?)(?: \(?[\d.]+ ?m?s\)?)?$/gm, // node, vitest, jest, mocha
+  /^FAILED (\S+)/gm, // pytest
+  /^\s*--- FAIL: (\S+)/gm, // go
+  /^test (\S+) \.\.\. FAILED/gm, // cargo
+];
+export function redTests(output: string): string[] {
+  const text = stripAnsi(output);
+  const names = RED_TEST.flatMap((re) => [...text.matchAll(re)].map((m) => m[1].trim().slice(0, 120)));
+  return [...new Set(names)].filter((n) => n !== 'failing tests:').slice(0, 10);
 }
 
 /** Runs a shell verification command in `cwd` with a bounded timeout and truncated tail output. */
@@ -68,9 +86,7 @@ export function runVerifyCommand(
     let timedOut = false;
     const append = (chunk: Buffer) => {
       buf += chunk.toString('utf8');
-      if (buf.length > MAX_OUTPUT_CHARS * 2) {
-        buf = buf.slice(-MAX_OUTPUT_CHARS * 2);
-      }
+      if (buf.length > MAX_KEPT_CHARS) buf = buf.slice(-MAX_KEPT_CHARS / 2);
     };
     child.stdout?.on('data', append);
     child.stderr?.on('data', append);
@@ -99,6 +115,7 @@ export function runVerifyCommand(
     child.on('close', (code) => {
       clearTimeout(timer);
       const exitCode = timedOut ? 124 : (code ?? 1);
+      const failed = exitCode ? redTests(buf) : [];
       const tail = (timedOut ? `${buf}\n[verify-gate] timed out after ${timeoutMs}ms` : buf)
         .trim()
         .slice(-MAX_OUTPUT_CHARS);
@@ -106,8 +123,9 @@ export function runVerifyCommand(
         ok: !timedOut && exitCode === 0,
         command,
         exitCode,
-        outputTail: tail,
+        outputTail: failed.length ? `Red: ${failed.join(' | ')}\n${tail}` : tail,
         durationMs: Date.now() - start,
+        ...(failed.length ? { failed } : {}),
       });
     });
   });
@@ -195,20 +213,57 @@ export async function changedInWorktree(task: Task): Promise<string[] | null> {
   }
 }
 
+const gitAsServer = async (cwd: string, ...args: string[]): Promise<string> =>
+  (
+    await execFileAsync(
+      'git',
+      ['-c', 'user.name=ConclaveHub', '-c', 'user.email=conclavehub@local', '-c', 'commit.gpgsign=false', ...args],
+      { cwd, timeout: 15_000 }
+    )
+  ).stdout.trim();
+
+/** Of every new project: without it, installed packages would count as a worker's files. */
+export const FIRST_GITIGNORE = '.claude/worktrees/\n.conclavehub/\nnode_modules/\n';
+
+/** The project itself stops every worker from starting, on any model. */
+export class ProjectNotReady extends Error {}
+
+/**
+ * A worktree needs a commit to start from. An empty project gets one. Files that were never committed are the user's to
+ * commit: there may be secrets among them, and without them a worker would think the project is empty.
+ */
+export async function firstCommit(casePath: string): Promise<void> {
+  if (!gitSpawnAllowed()) return;
+  const has = await gitAsServer(casePath, 'rev-parse', '--verify', '--quiet', 'HEAD').catch(() => '');
+  if (has) return;
+  const files = (await gitAsServer(casePath, 'status', '--porcelain'))
+    .split('\n')
+    .filter((l) => l && !/ \.claude\/$/.test(l));
+  if (files.length)
+    throw new ProjectNotReady(
+      'This project has files but no git commit yet, so workers would not see them. Commit them once, then try again.'
+    );
+  await writeFile(join(casePath, '.gitignore'), FIRST_GITIGNORE);
+  await gitAsServer(casePath, 'add', '.gitignore');
+  await gitAsServer(casePath, 'commit', '--no-verify', '-m', 'chore: initialize workspace');
+}
+
+/** An empty project folder becomes a git repository; one with files is the user's to put under git. */
+export async function startRepository(casePath: string): Promise<void> {
+  if (!gitSpawnAllowed()) return;
+  if ((await readdir(casePath)).some((f) => f !== '.claude' && f !== '.git'))
+    throw new ProjectNotReady('This project folder has files but is not a git repository.');
+  await gitAsServer(casePath, 'init', '-b', 'main');
+  await firstCommit(casePath);
+}
+
 /**
  * A step tried again keeps its worktree: what was merged since (a fix in another step) comes in first, else it runs
  * against the old code. False = git could not combine them; the worktree is left as the worker had it.
  */
 export async function updateWorktree(worktreePath: string, casePath: string, commit?: string): Promise<boolean> {
   if (!gitSpawnAllowed()) return false;
-  const git = async (cwd: string, ...args: string[]) =>
-    (
-      await execFileAsync(
-        'git',
-        ['-c', 'user.name=ConclaveHub', '-c', 'user.email=conclavehub@local', '-c', 'commit.gpgsign=false', ...args],
-        { cwd, timeout: 15_000 }
-      )
-    ).stdout.trim();
+  const git = gitAsServer;
   try {
     const main = commit ?? (await git(casePath, 'rev-parse', 'HEAD'));
     if ((await git(worktreePath, 'merge-base', 'HEAD', main)) === main) return true;
@@ -222,14 +277,4 @@ export async function updateWorktree(worktreePath: string, casePath: string, com
     await git(worktreePath, 'merge', '--abort').catch(() => undefined);
     return false;
   }
-}
-
-/** Why passing tests are not enough to accept this change without the lead; undefined when they are. */
-export function leadMustCheck(changed: string[] | null): string | undefined {
-  if (!changed) return 'the tests passed, but the changed files could not be read';
-  if (!changed.length) return 'the tests passed, but the worker changed no file';
-  const tests = changed.filter((f) => TEST_FILES.test(f));
-  return tests.length
-    ? `the tests passed, but this result changes the tests themselves (${tests.slice(0, 5).join(', ')}): check that they cover what the plan asks`
-    : undefined;
 }

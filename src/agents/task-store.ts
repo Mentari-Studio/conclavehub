@@ -24,8 +24,19 @@ export const TaskResultSchema = z
     needs_fix: z.array(z.string().min(1).max(500)).max(20).optional(),
     /** Drills that cannot happen in this product, as "id: why" (step-tests.ts). */
     skipped_drills: z.array(z.string().max(500)).max(20).optional(),
-    /** The tools a reviewer picked for the plan (project-checks.ts). */
-    checks: z.array(z.string().max(60)).max(30).optional(),
+    /** Which test files belong to which checklist number, or to "final"; `expects` is what the user reads. */
+    test_files: z
+      .array(
+        z
+          .object({
+            step: z.string().max(10),
+            files: z.array(z.string().max(500)).min(1).max(100),
+            expects: z.array(z.string().max(300)).min(1).max(30),
+          })
+          .strict()
+      )
+      .max(41)
+      .optional(),
   })
   .strict();
 export type TaskResult = z.infer<typeof TaskResultSchema>;
@@ -61,10 +72,12 @@ export interface Task {
   verifyCommand?: string;
   /** What the plan wants tested in this step: code without tests is sent back. */
   testsExpected?: string;
-  /** The reviewer's task that picks the plan's tools (project-checks.ts); it is no step of the plan. */
-  chooseChecks?: boolean;
-  /** The plan step whose tests this task writes before the step is built (step-tests.ts); no step of the plan itself. */
+  /** The tools that judge this step (project-checks.ts); absent = all the project uses. */
+  checks?: string[];
+  /** The step whose tests this task writes before it is built, or `plan` for a whole checklist (step-tests.ts). */
   testsFor?: string;
+  /** With `testsFor: 'plan'`: the numbers that need tests, as {number: step id}. */
+  testSteps?: Record<string, string>;
   /** Those tests must cover the drills too: it is the plan's last step with tests. */
   drills?: boolean;
   /** The user chose one agent for the whole request: it runs on the Lead's model list. */
@@ -76,9 +89,15 @@ export interface Task {
   reason?: string;
   worktree?: boolean;
   worktreePath?: string;
+  /** How long it should take, when somebody said so; otherwise the speed of its model decides (model-speed.ts). */
   deadlineMinutes?: number;
+  /** Past this it shows as slow. Nothing is stopped for it. */
   deadlineAt?: number;
   budgetUsd?: number;
+  /** Why a queued task does not start: every free provider is in use, every quota is used up, or the user must add budget. */
+  waiting?: 'provider' | 'quota' | 'budget';
+  /** Every model failed: none is tried again before this. */
+  restUntil?: number;
   workerSessionId?: string;
   cli?: string;
   model?: string;
@@ -98,8 +117,12 @@ export interface Task {
   rounds?: number;
   /** Models whose CLI was started once more after a technical failure; the next one moves on. */
   restarted?: string[];
-  /** Times its result was sent back (failed check, rejection). A CLI that died is not the worker's fault. */
+  /** Times its result failed: half done, red tests, or a clash with the main branch. A CLI that died is not its fault. */
   sentBack?: number;
+  /** Times it went on for another reason than red tests: half done, or a clash with the main branch. */
+  handedOn?: number;
+  /** Times the lead wrote down what is wrong and how to solve it. */
+  revisions?: number;
   dedupeKey: string;
   createdAt: number;
   updatedAt: number;
@@ -117,6 +140,8 @@ export type TaskEvent =
       worktreePath?: string;
       /** Shown as the task's reason while it runs (a quota reroute). */
       note?: string;
+      /** How long it should take on this model. */
+      expectedMs?: number;
       now: number;
     }
   | {
@@ -131,18 +156,35 @@ export type TaskEvent =
   | { type: 'reject'; reason: string; by?: string; now: number }
   | { type: 'fail'; reason: string; now: number }
   | { type: 'cancel'; reason: string; now: number }
-  | { type: 'hold'; reason: string; newRound?: boolean; now: number }
+  | {
+      type: 'hold';
+      reason: string;
+      waiting?: Task['waiting'];
+      newRound?: boolean;
+      restUntil?: number;
+      /** This model could not start: skip it. */
+      benchCli?: string;
+      now: number;
+    }
   | {
       type: 'requeue';
       reason: string;
       benchCli?: string;
       verifyFeedback?: string;
       sentBack?: boolean;
+      handedOn?: boolean;
+      /** It runs again only after these tasks (fixes in the steps it builds on). */
+      after?: string[];
+      /** The lead wrote what is wrong: any model may do it. */
+      revision?: boolean;
+      waiting?: Task['waiting'];
       restarted?: string;
       expectedWorkerSessionId?: string;
       now: number;
     }
   | { type: 'unblock'; now: number }
+  /** The user adds the same budget once more. */
+  | { type: 'resume'; now: number }
   | { type: 'retry'; now: number };
 
 const ALLOWED: Record<TaskEvent['type'], readonly TaskState[]> = {
@@ -153,7 +195,8 @@ const ALLOWED: Record<TaskEvent['type'], readonly TaskState[]> = {
   reject: ['review'],
   fail: ['blocked', 'queued', 'running'],
   cancel: ['blocked', 'queued', 'running', 'review'],
-  hold: ['blocked', 'queued'],
+  hold: ['blocked', 'queued', 'review'],
+  resume: ['queued'],
   requeue: ['running', 'review'],
   retry: ['review', 'failed', 'cancelled'],
 };
@@ -176,8 +219,14 @@ export function reduceTask(t: Task, e: TaskEvent): Task {
         model: e.model,
         endpoint: e.endpoint,
         worktreePath: e.worktreePath ?? t.worktreePath,
+        waiting: undefined,
+        restUntil: undefined,
         startedAt: e.now,
-        deadlineAt: t.deadlineMinutes ? e.now + t.deadlineMinutes * 60_000 : undefined,
+        deadlineAt: t.deadlineMinutes
+          ? e.now + t.deadlineMinutes * 60_000
+          : e.expectedMs
+            ? e.now + e.expectedMs
+            : undefined,
         attempts: t.attempts + 1,
       };
     case 'result': {
@@ -220,22 +269,38 @@ export function reduceTask(t: Task, e: TaskEvent): Task {
     case 'cancel':
       return { ...base, state: 'cancelled', reason: e.reason, endedAt: e.now };
     case 'hold':
-      return e.newRound
-        ? { ...base, reason: e.reason, triedClis: [], restarted: [], rounds: (t.rounds ?? 0) + 1 }
-        : { ...base, reason: e.reason };
+      return {
+        ...base,
+        reason: e.reason,
+        waiting: e.waiting,
+        restUntil: e.restUntil,
+        ...(e.newRound ? { triedClis: [], restarted: [], rounds: (t.rounds ?? 0) + 1 } : {}),
+        ...(e.benchCli ? { triedClis: [...new Set([...(t.triedClis ?? []), e.benchCli])] } : {}),
+      };
+    case 'resume':
+      return { ...base, waiting: undefined, reason: undefined };
     case 'requeue':
       if (e.expectedWorkerSessionId !== undefined && t.workerSessionId !== e.expectedWorkerSessionId)
         throw new AgentStoreError(`Task ${t.id} has another worker session`, 'conflict');
       return {
         ...base,
-        state: 'queued',
+        state: e.after?.length ? 'blocked' : 'queued',
+        dependsOn: e.after?.length ? [...new Set([...(t.dependsOn ?? []), ...e.after])] : t.dependsOn,
         reason: e.reason,
         workerSessionId: undefined,
         result: undefined,
         verifyFeedback: e.verifyFeedback,
+        waiting: e.waiting,
         sentBack: (t.sentBack ?? 0) + (e.sentBack ? 1 : 0),
+        handedOn: e.revision ? 0 : (t.handedOn ?? 0) + (e.handedOn ? 1 : 0),
+        revisions: (t.revisions ?? 0) + (e.revision ? 1 : 0),
         restarted: e.restarted ? [...(t.restarted ?? []), e.restarted] : t.restarted,
-        triedClis: e.benchCli ? [...new Set([...(t.triedClis ?? []), e.benchCli])] : t.triedClis,
+        // After bad work only the model that did it is passed over; a model that broke down stays out.
+        triedClis: e.revision
+          ? []
+          : e.benchCli
+            ? [...new Set([...(e.sentBack || e.handedOn ? [] : (t.triedClis ?? [])), e.benchCli])]
+            : t.triedClis,
       };
     case 'retry':
       return {
@@ -247,6 +312,10 @@ export function reduceTask(t: Task, e: TaskEvent): Task {
         checkedBy: undefined,
         endedAt: undefined,
         sentBack: 0,
+        handedOn: 0,
+        revisions: 0,
+        waiting: undefined,
+        restUntil: undefined,
         restarted: [],
         rounds: 0,
         triedClis: [],
@@ -323,8 +392,9 @@ export interface NewTask {
   acceptanceCriteria?: string;
   verifyCommand?: string;
   testsExpected?: string;
-  chooseChecks?: boolean;
+  checks?: string[];
   testsFor?: string;
+  testSteps?: Record<string, string>;
   drills?: boolean;
   oneAgent?: boolean;
   initialState?: 'blocked' | 'queued';

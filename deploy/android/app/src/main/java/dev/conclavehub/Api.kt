@@ -105,20 +105,29 @@ class Api(private val prefs: SharedPreferences) {
         val builder = jsonRequest(Request.Builder().url("$base/api/auth/device-tokens"), "POST", body, base)
         val req = withEncryptedAuth(builder, Credentials.basic(user, password, Charsets.UTF_8), base).build()
         try {
-            val data = JSONObject(request(req)).getJSONObject("data")
-            val tok = data.getString("token")
-            val tokId = data.getString("id")
-            val exp = data.getLong("expiresAt")
-            prefs.edit()
-                .putString("url", base)
-                .putString("token", tok)
-                .putString("tokenId", tokId)
-                .putLong("expiresAt", exp)
-                .apply()
-            upsertSavedAccount(SavedAccount(base, user, tok, tokId, exp))
+            signedIn(base, user, JSONObject(request(req)).getJSONObject("data"))
         } catch (_: Unauthorized) {
             error("Wrong username or password.")
         }
+    }
+
+    /** Signs in with a scanned "Connect phone or tablet" code instead of a password. */
+    internal suspend fun claimPairing(link: PairLink) = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("code", link.code).put("label", "android-${Build.MODEL}")
+        val req = jsonRequest(Request.Builder().url("${link.base}/api/auth/pair/claim"), "POST", body, link.base).build()
+        val data = JSONObject(request(req)).getJSONObject("data")
+        signedIn(link.base, data.getString("username"), data)
+    }
+
+    private fun signedIn(base: String, user: String, data: JSONObject) {
+        val account = SavedAccount(base, user, data.getString("token"), data.getString("id"), data.getLong("expiresAt"))
+        prefs.edit()
+            .putString("url", base)
+            .putString("token", account.token)
+            .putString("tokenId", account.tokenId)
+            .putLong("expiresAt", account.expiresAt)
+            .apply()
+        upsertSavedAccount(account)
     }
 
     fun savedAccounts(): List<SavedAccount> {

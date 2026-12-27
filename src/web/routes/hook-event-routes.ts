@@ -70,7 +70,8 @@ const DSH_SEQ_MAX_SESSIONS = 500;
 import { existingMcpConfigPath } from '../../agents/snapshot.js';
 import { onAgentHookEvent, reviewSessionOf } from '../../agents/review.js';
 import { transcriptFile } from '../server/agent-team-routes.js';
-import { clearSessionError, noteSessionError } from '../../agents/session-errors.js';
+import { clearSessionError, noteSessionError, noteTurnEnd } from '../../agents/session-errors.js';
+import { noteHook } from '../../agents/session-pulse.js';
 import { leadLock } from '../chat/lead-lock.js';
 
 export function registerHookEventRoutes(
@@ -88,11 +89,14 @@ export function registerHookEventRoutes(
       noteSessionError(sessionId, data);
       return {};
     }
+    const toolName = String(data?.tool_name ?? (data?.toolCall as { name?: unknown } | undefined)?.name ?? '');
+    noteHook(sessionId, event, toolName);
     // A tool call or a new prompt: whatever failed before is over.
     if (event === 'pre_tool' || event === 'prompt_submitted') clearSessionError(sessionId);
+    if (event === 'stop') noteTurnEnd(sessionId, data);
     if (event === 'pre_tool') {
-      const call = data?.toolCall as { name?: unknown } | undefined; // Antigravity's shape
-      const reason = await leadLock(sessionId, String(data?.tool_name ?? call?.name ?? '')).catch(() => undefined);
+      const call = data?.toolCall; // Antigravity's shape
+      const reason = await leadLock(sessionId, toolName).catch(() => undefined);
       const answer = !reason
         ? {}
         : call

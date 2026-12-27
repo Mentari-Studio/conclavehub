@@ -40,9 +40,10 @@ The details behind the [README](../../README.md).
 </p>
 
 3. **Create a workspace.** On the home page: **New workspace**, pick a folder (your project) and the agents.
-   Choose a **lead**: the agent that answers by default, leads discussions and hands work to the others.
-4. **Say hello.** Write in `#general`. `@Coder can you look at the failing test?` goes to Coder; a message
-   without a mention goes to the lead. Agents answer in the thread.
+   Choose a **lead**: the agent that leads discussions and hands work to the others.
+4. **Say hello.** Write in `#general`. `@Coder can you look at the failing test?` goes to Coder,
+   `@Lead` goes to the lead whatever its name is, and a message that names nobody wakes no agent. Agents answer in the
+   thread.
 
 ---
 
@@ -94,8 +95,13 @@ posted in the thread.
 ### Tasks and delegation
 
 Agents can hand work to each other along the org chart (who reports to whom, who may delegate to whom). A task
-has a brief, a deadline and an optional budget, and comes back with a status, a summary and evidence. You see
-every task in `#agent-chat`. An emergency stop halts all agent work at once.
+has a brief and an optional budget, and comes back with a status, a summary and evidence. A slow task is never cut
+off; one that stands still moves to the agent's next model. You see every task in `#agent-chat`.
+
+For larger work the lead proposes a checklist with sub-points. The reviewer writes the tests first (the lead does it
+when the team has no reviewer), you approve the checklist and its tests together, and can have a wrong test corrected
+before that. Browser tests run at the end of the project.
+An emergency stop halts all agent work at once.
 
 ### Several coding agents per agent
 
@@ -296,7 +302,18 @@ copy it to the tablet and open it.
 > Release builds currently use the local debug keystore in `deploy/android/app/build.gradle.kts`; keep building from
 > the same keystore (or configure a shared release keystore) so updates install in-place.
 
-**3. Host OTA updates on the server**
+**3. Connect it**
+
+- **Scan (easiest):** in ConclaveHub on your computer, click your picture at the top right, then
+  **Connect phone or tablet**. In the app, tap **Scan QR code**. The code works once, for about a minute, and signs in
+  as you, so do not share it.
+- **Same Wi-Fi:** the app lists the ConclaveHub servers it finds (plain `http` on port 3155). Pick one and sign in.
+- **Type it:** **Free** asks for the IP address (the port is already filled in); **Pro** only needs your Pro ID.
+
+The server must be reachable first: see
+[Use it from another computer, tablet or phone](#use-it-from-another-computer-tablet-or-phone).
+
+**4. Host OTA updates on the server**
 
 Bump `versionCode` and `versionName` in `deploy/android/app/build.gradle.kts`, then build and upload with
 `scripts/publish-android-ota.mjs` (reads version metadata from `output-metadata.json` automatically):

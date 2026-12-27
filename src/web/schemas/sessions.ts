@@ -295,7 +295,7 @@ export const QuickStartSchema = z.object({
     .regex(/^[a-z0-9][a-z0-9-]{0,39}$/, 'Invalid agent id')
     .optional(),
   /** ConclaveHub: a delegated task's first prompt (with `agentId` only). */
-  agentFirstPrompt: z.string().min(1).max(30_000).optional(),
+  agentFirstPrompt: z.string().min(1).max(60_000).optional(),
   /** ConclaveHub member mode: a host job (snapshot built by the host). Accepted only while this computer is a member. */
   memberAgent: z
     .object({

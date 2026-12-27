@@ -1,18 +1,19 @@
 /**
- * @fileoverview Mandatory Final Integration & QA Gate (`verifying -> completed`, Layer #6).
- * Prevents a Lead workflow from closing as `completed` while worker worktrees remain unmerged,
- * a workspace QA/Reviewer agent has not completed a downstream verification task, or the
- * main-branch verification command fails.
+ * @fileoverview Mandatory Final Integration Gate (`verifying -> completed`, Layer #6).
+ * Prevents a Lead workflow from closing as `completed` while worker worktrees remain unmerged, the Lead changed files
+ * itself, or the tests fail on the main branch, those that waited for the end of the project included.
  */
+import { join } from 'node:path';
+import { existsSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import type { AgentProfile } from './agent-store.js';
 import type { Task } from './task-store.js';
 import type { Workspace } from './workspace-store.js';
 import { recordSopViolation } from './sop-telemetry.js';
 import { gitSpawnAllowed } from '../utils/git-availability.js';
 import { resolveVerifyRecipe, runVerifyCommand, type VerifyRunResult } from './verify-gate.js';
 import { isCheckId, judge } from './project-checks.js';
+import { addFinalTests } from './step-tests.js';
 import { listCaseWorktrees, resolveCaseRepository, type CaseRepository } from '../git-worktrees.js';
 import { resolveCasePath } from '../web/routes/case-routes.js';
 
@@ -22,7 +23,7 @@ export type FinalGateResult =
   | { ok: true }
   | {
       ok: false;
-      code: 'UNMERGED_WORKTREES' | 'QA_GATE_REQUIRED' | 'MAIN_VERIFY_FAILED' | 'LEAD_DIRECT_CODE_EDIT';
+      code: 'UNMERGED_WORKTREES' | 'MAIN_VERIFY_FAILED' | 'LEAD_DIRECT_CODE_EDIT';
       reason: string;
     };
 
@@ -62,6 +63,24 @@ async function defaultVerifyMain(
   return runVerifyCommand(command, casePath);
 }
 
+/** Where the project stands, and what changed in it since `from` (`git diff --name-status` lines). */
+export async function projectSince(
+  caseName: string,
+  from?: string
+): Promise<{ head: string; changed: string[] } | undefined> {
+  if (!gitSpawnAllowed()) return undefined;
+  try {
+    const cwd = await resolveCasePath(caseName);
+    if (!existsSync(join(cwd, '.git'))) return undefined;
+    const git = async (...args: string[]) => (await execFileAsync('git', args, { cwd, timeout: 5000 })).stdout.trim();
+    const head = await git('rev-parse', '--verify', 'HEAD');
+    const same = !from || from === head;
+    return { head, changed: same ? [] : (await git('diff', '--name-status', from, head)).split('\n').filter(Boolean) };
+  } catch {
+    return undefined;
+  }
+}
+
 /** `git status --porcelain` lines of a case's main checkout. */
 export async function dirtyMain(caseName: string): Promise<string[]> {
   if (!gitSpawnAllowed()) return [];
@@ -84,18 +103,15 @@ export async function dirtyMain(caseName: string): Promise<string[]> {
 export async function runFinalIntegrationGate(opts: {
   ws: Workspace;
   threadTasks: Task[];
-  agents: AgentProfile[];
   listWorktreesFn?: (caseName: string) => Promise<Array<{ path: string; name?: string }>>;
   verifyMainFn?: (caseName: string, planCommand?: string, checks?: string[]) => Promise<VerifyRunResult | null>;
   checkDirtyMainFn?: (caseName: string) => Promise<string[]>;
   /** Files already changed when the work was approved (the user's own edits): not the Lead's doing. */
   dirtyBefore?: string[];
-  /** One small task for one worker: no separate QA task is required. */
-  fast?: boolean;
 }): Promise<FinalGateResult> {
-  const { ws, agents } = opts;
-  // What the server added around the plan (picking tools, writing tests) proves nothing about its result.
-  const threadTasks = opts.threadTasks.filter((t) => !t.chooseChecks && !t.testsFor);
+  const { ws } = opts;
+  // The task that wrote the tests proves nothing about the result.
+  const threadTasks = opts.threadTasks.filter((t) => !t.testsFor);
 
   // 0. Strict coordinator mode: refuse direct uncommitted edits on main workspace
   // A worker without a worktree edits the main checkout itself, so changes there say nothing about the Lead.
@@ -146,34 +162,19 @@ export async function runFinalIntegrationGate(opts: {
     }
   }
 
-  // 2. If workspace has a non-lead QA/Reviewer agent, require a completed downstream QA task
-  const memberSet = new Set(ws.agents);
-  const qaAgents = agents.filter((a) => memberSet.has(a.id) && a.id !== ws.lead && isQaRole(a.role));
-  if (qaAgents.length > 0 && !opts.fast) {
-    const qaIds = new Set(qaAgents.map((a) => a.id));
-    const doneQaTasks = threadTasks.filter((t) => qaIds.has(t.to) && t.state === 'done');
-    const hasNonQaTasks = threadTasks.some((t) => !qaIds.has(t.to));
-    // Downstream: declared with depends_on, or simply started after other work had finished.
-    const hasDownstreamQa = doneQaTasks.some(
-      (t) =>
-        (t.dependsOn?.length ?? 0) > 0 ||
-        threadTasks.some((o) => !qaIds.has(o.to) && o.state === 'done' && (o.endedAt ?? Infinity) <= (t.startedAt ?? 0))
+  // 2. The tests that waited for the end of the project (browser tests, drills) join the main branch now.
+  const origin = threadTasks.find((t) => t.origin)?.origin;
+  if (ws.caseName && origin) {
+    const clash = await addFinalTests(origin, ws.caseName).then(
+      () => undefined,
+      (err: Error) => err.message
     );
-    if (doneQaTasks.length === 0 || (hasNonQaTasks && !hasDownstreamQa)) {
-      const qaNames = qaAgents.map((a) => a.name).join(', ');
-      recordSopViolation({
-        code: 'QA_GATE_REQUIRED',
-        workspaceId: ws.id,
-        agentId: ws.lead,
-        stage: 'verifying',
-        detail: `Missing downstream QA task for ${qaNames}`,
-      });
+    if (clash)
       return {
         ok: false,
-        code: 'QA_GATE_REQUIRED',
-        reason: `[QA_GATE_REQUIRED] Workspace has QA/Reviewer agent(s) (${qaNames}). Delegate a downstream QA task (depends_on: [...]) and wait for it to reach done before completing.`,
+        code: 'MAIN_VERIFY_FAILED',
+        reason: `[MAIN_VERIFY_FAILED] The tests of the finished work could not be added to the main branch: ${clash}`,
       };
-    }
   }
 
   // 3. Run main-branch verify gate

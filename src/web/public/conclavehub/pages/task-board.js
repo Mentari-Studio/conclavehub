@@ -291,6 +291,10 @@ function TaskSheet({ t, byId, agents, w, reload, onOpen, onFollowUp, onClose }) 
             Accept
           </button>
           <button type="button" class="btn small" disabled=${busy} onClick=${() => setReason('')}>Reject</button>`}
+        ${t.waiting === 'budget' &&
+        html`<button type="button" class="btn small primary" disabled=${busy} onClick=${() => act('retry')}>
+          Add $${t.budgetUsd} and go on
+        </button>`}
         ${(t.state === 'failed' || t.state === 'cancelled') &&
         html`<button type="button" class="btn small primary" disabled=${busy} onClick=${() => act('retry')}>
           Retry
@@ -387,13 +391,13 @@ function NewTask({ agentList, wsList, startCase, openTasks, after, reload, onClo
             <span>Work in a separate copy of the project (Git worktree)</span>
           </label>
           <div class="field">
-            <label for="nt-dl">Stop after (minutes)</label>
+            <label for="nt-dl">Should take about (minutes)</label>
             <input
               id="nt-dl"
               type="number"
               min="1"
               max="1440"
-              placeholder="Team default"
+              placeholder="Worked out from the model"
               value=${minutes}
               onInput=${(e) => setMinutes(e.currentTarget.value)}
             />
