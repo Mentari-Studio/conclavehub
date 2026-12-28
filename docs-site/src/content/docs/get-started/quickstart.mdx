@@ -1,0 +1,87 @@
+---
+title: Quick Start
+description: Install ConclaveHub with the Desktop App, 1-line terminal installer, or Docker Compose, then finish the 5-step setup wizard.
+---
+
+import { Aside, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
+
+Get ConclaveHub running in under five minutes. Pick the setup style that matches how you like to work — every option installs the same workspace and saves your data locally.
+
+## 1. Install ConclaveHub
+
+<Tabs syncKey="install-method">
+  <TabItem label="Desktop App (No Terminal)">
+    Download the installer for your computer from **[conclavehub.com/download](https://conclavehub.com/download)** (or GitHub Releases):
+
+    - **macOS (11.3+):** Universal `.dmg` (Apple Silicon & Intel). Drag ConclaveHub to Applications and follow the built-in guided setup.
+    - **Linux (x86_64):** `.AppImage`, `.deb`, or `.tar.gz` native desktop app with automatic local server detection.
+    - **Windows (x64, Preview):** Portable `.zip` desktop window that connects cleanly to local, LAN, or WSL2 servers.
+
+    Open the app when installation completes — it opens the setup wizard automatically.
+  </TabItem>
+
+  <TabItem label="Terminal (1-Liner)">
+    Run the installer for your operating system:
+
+    ```bash
+    # macOS / Linux
+    curl -fsSL https://conclavehub.com/install.sh | bash
+    ```
+
+    ```powershell
+    # Windows PowerShell (uses native ConPTY — no WSL required)
+    irm https://conclavehub.com/install.ps1 | iex
+    ```
+
+    When the installer finishes, open **`http://localhost:3155`** in your browser.
+  </TabItem>
+
+  <TabItem label="Docker Compose">
+    Requires Docker and the Compose v2 plugin (2.27.2+). On Linux, clone the repository and run the guided start script:
+
+    ```bash
+    git clone https://github.com/Mentari-Studio/conclavehub.git
+    cd conclavehub
+    bash docker/Start-ConclaveHub.sh
+    ```
+
+    Press Enter to accept defaults for three prompts:
+
+    1. **Data folder** (default `~/conclavehub-docker`)
+    2. **Port** (default `3000`, or next free port)
+    3. **Password** (auto-generated 24-character password saved in `docker/.env`)
+
+    The script builds the image, starts the container, and prints your local URL plus login password.
+  </TabItem>
+</Tabs>
+
+<Aside type="tip">
+  If you already installed one coding CLI (such as Claude Code, Codex, or OpenCode), ConclaveHub detects it automatically. No CLI installed yet? The setup wizard offers one-click installation for supported harnesses and free model options.
+</Aside>
+
+## 2. Complete the 5-step setup wizard
+
+When you open ConclaveHub for the first time, the wizard walks through five short steps. Everything can be changed later in **Settings**.
+
+![ConclaveHub setup wizard showing detected coding CLIs](../../../assets/setup-agents.png)
+
+<Steps>
+  1. **This computer**
+     Choose **Main computer (host)** for your primary ConclaveHub server. Choose **Extra computer (joins a host)** only if you are adding a second machine (for example, a desktop with a big GPU) to an existing host.
+
+  2. **Coding CLIs**
+     ConclaveHub scans your `PATH` for installed coding agents (Claude Code, Codex, OpenCode, Gemini CLI, Copilot CLI, Antigravity, and more). Use the one-click install buttons for missing CLIs like OpenCode, or click **Skip step** to finish later.
+
+  3. **Model providers & priority**
+     Add optional API keys (each form includes a direct **Get an API key ↗** link), connect a local model server (Ollama, llama.cpp, or llama-swap), and order your fallback chain so agents switch smoothly when a quota runs out.
+
+  4. **First agents**
+     Pick a starter team preset (Software, Research, Game, or General) or customize names, roles, and the coding CLI or model each agent runs on.
+
+  5. **Your profile**
+     Add a short note about how you like to work so your agents adapt to your preferences from the first thread.
+</Steps>
+
+## What's next?
+
+Continue to [First Five Minutes](/get-started/first-five-minutes/) to create your first workspace, start a team meeting, and pair your phone.

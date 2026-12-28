@@ -4,6 +4,7 @@
 import { html, useEffect, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
 import { api, errorText } from '../api.js';
 import { agentAvatar, avatarUrl } from '../avatar.js';
+import { ActionStatus, actionRequest, usePageAction } from '../page-controls.js';
 import { SettingList, SettingRow } from '../settings-ui.js';
 import { RoleOptions, TEAM_PRESETS, TIERS, presetRows, teamOrg, tierOptions, useRoles } from './team-options.js';
 import { Msg } from './role-step.js';
@@ -36,23 +37,65 @@ export function TeamStep({ onNext }) {
   const roleOf = (id) => cat.roles.find((x) => x.id === id);
   const [naming, setNaming] = useState('');
   const [err, setErr] = useState('');
+  const openCodeAction = usePageAction();
 
-  useEffect(() => {
+  const reloadInputs = () => {
     api('api/clis?readiness=1').then((r) =>
       setClis(r.ok ? r.json.data.filter((c) => c.kind === 'agent' && c.installed && c.enabled) : [])
     );
     api('api/model-endpoints').then((r) => r.ok && setEndpoints(r.json.data));
     api('api/model-endpoints/opencode-zen/models').then((r) => r.ok && setZenModels(r.json?.data?.models ?? []));
+  };
+
+  useEffect(() => {
+    reloadInputs();
     api('api/agents').then((r) => setExisting(r.ok ? r.json.data : []));
   }, []);
 
   const options = tierOptions(clis ?? [], endpoints, zenModels, { verifiedSubscriptions: true });
+  const allowFreeLead = options.subscription.length === 0 && options.local.length === 0;
+  const openCodeInstalled = Boolean(clis?.some((c) => c.id === 'opencode'));
+
+  useEffect(() => {
+    if (clis === null) return;
+    const bestFor = (position) => {
+      if (options.subscription.length) return 'subscription';
+      if (options.local.length) return 'local';
+      if (options.free.length && (position !== 'lead' || allowFreeLead)) return 'free';
+      return null;
+    };
+    setRows((rs) => {
+      let changed = false;
+      const next = rs.map((r) => {
+        if (options[r.tier].length > 0 && !(r.position === 'lead' && r.tier === 'free' && !allowFreeLead)) return r;
+        const pick = bestFor(r.position);
+        if (!pick || pick === r.tier) return r;
+        changed = true;
+        return { ...r, tier: pick };
+      });
+      return changed ? next : rs;
+    });
+  }, [clis, endpoints, zenModels]);
+
+  const installOpenCode = () =>
+    openCodeAction.run('Installing OpenCode CLI…', async () => {
+      const r = await api('api/clis/opencode/install', { method: 'POST', body: {} });
+      if (!r.ok && r.status === 403) {
+        await actionRequest('api/settings', { method: 'PUT', body: { cliManagementEnabled: true } });
+        await actionRequest('api/clis/opencode/install', { method: 'POST', body: {} });
+      } else if (!r.ok) {
+        throw new Error(errorText(r, 'Could not install OpenCode CLI.'));
+      }
+      reloadInputs();
+      return 'OpenCode CLI installed. Free and local models are now ready.';
+    });
+
   const set = (key, patch) =>
     setRows((rs) =>
       rs.map((r) => {
         if (r.key === key) {
           const next = { ...r, ...patch };
-          if (next.position === 'lead' && next.tier === 'free') {
+          if (next.position === 'lead' && next.tier === 'free' && !allowFreeLead) {
             next.tier = options.subscription.length ? 'subscription' : 'local';
           }
           return next;
@@ -73,7 +116,7 @@ export function TeamStep({ onNext }) {
     setErr('');
     if (!rows.length) return true;
     const badLead = rows.find((r) => r.position === 'lead' && r.tier === 'free');
-    if (badLead)
+    if (badLead && !allowFreeLead)
       return (setErr(`${badLead.name || 'Lead'}: free-tier agents are workers only and cannot be the lead.`), false);
     const missing = rows.find((r) => !r.name.trim() || !options[r.tier].length);
     if (missing)
@@ -143,8 +186,28 @@ export function TeamStep({ onNext }) {
       Start with a small team. The lead plans and hands work to the others. You can change all of it later.
     </p>
     ${clis &&
+    !openCodeInstalled &&
+    endpoints.length > 0 &&
+    html`<div class="pg-box stack" role="status">
+      <p class="hint flush">Free cloud and local models run through OpenCode CLI, which is not installed yet.</p>
+      <div class="pg-actions">
+        <button type="button" class="btn small primary" disabled=${!!openCodeAction.busy} onClick=${installOpenCode}>
+          ${openCodeAction.busy || 'Install OpenCode'}
+        </button>
+      </div>
+      <${ActionStatus} action=${openCodeAction} />
+    </div>`}
+    ${allowFreeLead &&
+    options.free.length > 0 &&
+    html`<p class="hint" role="status">
+      Using free cloud models for your Lead agent (rate-limited). You can add a paid CLI or local model later in
+      Settings.
+    </p>`}
+    ${clis &&
     options.subscription.length === 0 &&
-    html`<p class="hint">Install and sign in to a coding CLI first to use your paid plan here.</p>`}
+    options.free.length === 0 &&
+    options.local.length === 0 &&
+    html`<p class="hint">Install and sign in to a coding CLI first, or connect a free/local model provider.</p>`}
     <div class="field">
       <label for="tm-preset">Kind of project</label>
       <select
@@ -208,9 +271,9 @@ export function TeamStep({ onNext }) {
                   ([v, label]) =>
                     html`<option
                       value=${v}
-                      disabled=${options[v].length === 0 || (row.position === 'lead' && v === 'free')}
+                      disabled=${options[v].length === 0 || (row.position === 'lead' && v === 'free' && !allowFreeLead)}
                     >
-                      ${label}${row.position === 'lead' && v === 'free'
+                      ${label}${row.position === 'lead' && v === 'free' && !allowFreeLead
                         ? ' (workers only)'
                         : options[v].length === 0
                           ? ' (not set up)'

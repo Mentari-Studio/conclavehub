@@ -21,6 +21,7 @@ import { ApiErrorCode, createErrorResponse } from '../../types.js';
 import { findUser } from '../../user-store.js';
 import { isLoopbackBindHost, parseAuthorityHostname } from '../network-auth-policy.js';
 import type { AuthPort, InfraPort } from '../ports/index.js';
+import { getRelayTunnelConfig } from '../../host/relay-tunnel.js';
 import { getAuthUser } from '../route-helpers.js';
 
 const PairSchema = z.object({ origin: z.string().max(300).optional() }).strict();
@@ -96,7 +97,7 @@ export function registerDevicePairRoutes(
     }
     const addresses = pairAddresses({
       origin: parsed.data.origin,
-      publicUrl: process.env.CONCLAVEHUB_RELAY_PUBLIC_URL?.trim(),
+      publicUrl: getRelayTunnelConfig().publicUrl || process.env.CONCLAVEHUB_RELAY_PUBLIC_URL?.trim(),
       tunnelUrl: ctx.tunnelManager.getUrl(),
       bindHost: server.host,
       port: server.port,

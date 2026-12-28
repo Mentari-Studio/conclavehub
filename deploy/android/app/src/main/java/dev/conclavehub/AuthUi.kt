@@ -1,6 +1,7 @@
 package dev.conclavehub
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +35,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -62,6 +65,7 @@ internal fun AuthScreen(
     setUrl: (String) -> Unit,
     admin: Boolean,
     initialError: String?,
+    startAtWelcome: Boolean = false,
     onBoot: (Boot) -> Unit,
 ) {
     var user by remember { mutableStateOf("") }
@@ -70,7 +74,9 @@ internal fun AuthScreen(
     var code by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf(initialError) }
-    var step by remember { mutableStateOf(if (admin || url.isNotEmpty()) AuthStep.Login else AuthStep.Welcome) }
+    var step by remember(startAtWelcome) {
+        mutableStateOf(if (admin) AuthStep.Login else if (!startAtWelcome && url.isNotEmpty()) AuthStep.Login else AuthStep.Welcome)
+    }
     var pro by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val title = if (admin) "Create the admin account" else "Sign in"
@@ -103,6 +109,18 @@ internal fun AuthScreen(
         api.claimPairing(link)
         setUrl(link.base)
         onBoot(api.boot(link.base))
+    }
+
+    val loginScanner = rememberLauncherForActivityResult(ScanContract()) { result ->
+        val text = result.contents ?: return@rememberLauncherForActivityResult
+        val link = parsePairLink(text)
+        if (link != null) {
+            pair(link)
+        } else {
+            val serverUrl = parseScannedServerUrl(text)
+            if (serverUrl != null) connect(listOf(serverUrl), false)
+            else error = "That is not a ConclaveHub code."
+        }
     }
 
     fun go(next: AuthStep) {
@@ -162,14 +180,20 @@ internal fun AuthScreen(
         if (admin) AuthField("Setup code", code, { code = it }, enabled = !busy)
         AuthField("Username", user, { user = it }, hint = if (admin) "Lowercase letters, digits, - or _." else "The first account is usually admin.", enabled = !busy)
         val ready = if (admin) code.isNotBlank() && user.isNotBlank() && password.length >= 10 && confirm.isNotEmpty()
-            else url.isNotBlank() && user.isNotBlank() && password.isNotEmpty()
+            else url.isNotBlank() && user.isNotBlank()
         AuthField("Password", password, { password = it }, KeyboardType.Password,
-            hint = if (admin) "At least 10 characters." else null, enabled = !busy,
+            hint = if (admin) "At least 10 characters." else "Leave blank if your local server has no password.", enabled = !busy,
             onSubmit = if (!admin && ready) ::submit else null)
         if (admin) AuthField("Password again", confirm, { confirm = it }, KeyboardType.Password,
             enabled = !busy, onSubmit = if (ready) ::submit else null)
         PrimaryButton(::submit, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = ready && !busy) {
             Text(if (busy) if (admin) "Creating…" else "Signing in…" else if (admin) "Create admin" else title)
+        }
+        if (!admin) OutlineButton({
+            loginScanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false).setOrientationLocked(false)
+                .setPrompt("Point the camera at the code on your computer"))
+        }, Modifier.fillMaxWidth().heightIn(min = 44.dp), enabled = !busy) {
+            Text("Scan QR code instead")
         }
     }
 }

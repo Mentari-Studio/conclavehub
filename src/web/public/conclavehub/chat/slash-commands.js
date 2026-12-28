@@ -18,6 +18,7 @@ export async function runSlashCommand({
   setSide,
   setResults,
   ws,
+  openMeeting,
 }) {
   const m = text.match(/^\/([\w-]+)\s*([\s\S]*)$/);
   if (!m) return null;
@@ -37,6 +38,13 @@ export async function runSlashCommand({
     return { ok: true };
   };
   if (cmd === 'help') return done(slashList.map(([k, v]) => `**${k}** ${v}`).join('\n'));
+  if (cmd === 'meeting') {
+    if (openMeeting) {
+      openMeeting(rest.trim());
+      return { ok: true };
+    }
+    return done('Meetings can be started from a workspace channel.');
+  }
   if (commands.some((c) => c.trigger === cmd.toLowerCase())) {
     const r = await api(`${base}/commands/run`, {
       method: 'POST',

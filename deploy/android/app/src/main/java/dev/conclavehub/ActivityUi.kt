@@ -66,6 +66,12 @@ internal fun ActivityPage(api: Api, nav: Nav, live: Live, workspaces: List<Works
     val approvals = if (admin) workData(nav, api, poll = 5000L) {
         JSONObject(api.get("api/approvals")).rows("approvals").filter { it.optString("kind") != "idle" }
     } else null
+    LaunchedEffect(live, approvals) {
+        if (approvals == null) return@LaunchedEffect
+        live.events.collect { (event, _) ->
+            if (event == "approval:pending" || event == "approval:resolved") approvals.reload()
+        }
+    }
     val decisions = if (admin) workData(nav, api, live.generation) {
         parseDecisionGates(api.get("api/decisions?status=pending"))
     } else null

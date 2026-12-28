@@ -7,7 +7,8 @@ import { onResync, reloadOn } from '../events.js';
 import { BASE, link, navigate } from '../router.js';
 import { NewDirectMessage } from '../pro-panels.js';
 import { WorkspacePage } from '../workspace/workspace-settings.js';
-import { useDismiss, useMenu } from '../page-controls.js';
+import { ActionStatus, actionRequest, useDismiss, useMenu, usePageAction } from '../page-controls.js';
+import { Sheet } from '../settings-ui.js';
 import { WorkspaceCodeEditor } from '../workspace/code-editor.js';
 import { PreviewPage } from '../workspace/preview-pane.js';
 import { AgentPanel } from '../agent-panel.js';
@@ -123,6 +124,7 @@ export function ChatPage({ id, channel, me, shell, view }) {
   const [addingAgents, setAddingAgents] = useState(false);
   const [newDm, setNewDm] = useState(false);
   const [switcher, setSwitcher] = useState(false);
+  const [meetingDraft, setMeetingDraft] = useState(null);
   const [ask, setAsk] = useState(null); // AskText props
   const [threadTab, setThreadTab] = useState('all');
   const [notifyCh, setNotifyCh] = useState(null);
@@ -430,7 +432,7 @@ export function ChatPage({ id, channel, me, shell, view }) {
   useEffect(() => {
     const key = (e) => {
       const k = e.key.toLowerCase();
-      if (k === 'k' && (e.ctrlKey || e.metaKey) && !e.shiftKey) {
+      if (k === 'j' && (e.ctrlKey || e.metaKey) && !e.shiftKey) {
         e.preventDefault();
         setSwitcher((v) => !v);
       } else if (k === 'f' && (e.ctrlKey || e.metaKey) && e.shiftKey) {
@@ -560,6 +562,7 @@ export function ChatPage({ id, channel, me, shell, view }) {
       setSide,
       setResults,
       ws,
+      openMeeting: (topic) => setMeetingDraft({ topic }),
     });
   }
   const send = async (body) =>
@@ -835,6 +838,7 @@ export function ChatPage({ id, channel, me, shell, view }) {
                     agents,
                     meName,
                     previewBtn,
+                    onStartMeeting: () => setMeetingDraft({ topic: '' }),
                     channelRoom,
                     amAdmin,
                     id,
@@ -1003,7 +1007,115 @@ export function ChatPage({ id, channel, me, shell, view }) {
           onSet=${(w) => setWidths((x) => ({ ...x, thread: w }))}
         />`}
         ${note && html`<div class="toast" role="status">${note}</div>`}
+        ${meetingDraft &&
+        html`<${StartMeetingModal}
+          initialTopic=${meetingDraft.topic}
+          ws=${ws}
+          agents=${agents}
+          base=${base}
+          channel=${channel}
+          onClose=${() => setMeetingDraft(null)}
+          onStarted=${(rootId) => {
+            setMeetingDraft(null);
+            setSide({ kind: 'thread', id: rootId, channel });
+            toast('Meeting started');
+          }}
+        />`}
       </div>
     </div>
   </div>`;
+}
+
+function StartMeetingModal({ initialTopic, ws, agents, base, channel, onClose, onStarted }) {
+  const available = (ws.agents || []).filter((id) => agents.has(id));
+  const defaultPicked = (() => {
+    const ordered = ws.lead && available.includes(ws.lead)
+      ? [ws.lead, ...available.filter((id) => id !== ws.lead)]
+      : available;
+    return ordered.slice(0, 4);
+  })();
+  const [topic, setTopic] = useState(initialTopic || '');
+  const [picked, setPicked] = useState(defaultPicked);
+  const [rounds, setRounds] = useState(2);
+  const action = usePageAction();
+
+  const toggle = (aid) =>
+    setPicked((prev) =>
+      prev.includes(aid) ? prev.filter((x) => x !== aid) : prev.length < 6 ? [...prev, aid] : prev
+    );
+
+  const submit = (e) => {
+    e.preventDefault();
+    const cleanTopic = topic.trim();
+    action.run('Starting meeting…', async () => {
+      if (!cleanTopic) throw new Error('Enter a meeting topic.');
+      if (picked.length < 2) throw new Error('Pick at least 2 participants.');
+      const posted = await actionRequest(
+        `${base}/channels/${enc(channel)}/messages`,
+        { method: 'POST', body: { text: `Meeting: ${cleanTopic}` } },
+        'Could not create meeting thread.'
+      );
+      const rootId = posted.json?.data?.id;
+      if (!rootId) throw new Error('Server did not return a thread ID.');
+      await actionRequest(
+        `${base}/channels/${enc(channel)}/threads/${enc(rootId)}/discussion`,
+        { method: 'POST', body: { topic: cleanTopic, participants: picked, rounds: Number(rounds) || 2 } },
+        'Could not start meeting discussion.'
+      );
+      onStarted(rootId);
+    });
+  };
+
+  return html`<${Sheet} title="Start a team meeting" onClose=${onClose}>
+    <form class="stack" onSubmit=${submit}>
+      <div class="field">
+        <label for="mt-topic">Topic</label>
+        <input
+          id="mt-topic"
+          type="text"
+          maxlength="500"
+          required
+          placeholder="e.g. Plan authentication refactor"
+          value=${topic}
+          onInput=${(e) => setTopic(e.currentTarget.value)}
+        />
+      </div>
+      <div class="field">
+        <span class="field-label">Participants (${picked.length} selected · 2–6)</span>
+        <div class="stack">
+          ${available.map((aid) => {
+            const ag = agents.get(aid);
+            return html`<label key=${aid} class="pg-check-label">
+              <input
+                type="checkbox"
+                checked=${picked.includes(aid)}
+                disabled=${!picked.includes(aid) && picked.length >= 6}
+                onChange=${() => toggle(aid)}
+              />
+              <span>${ag?.name || aid}${ws.lead === aid ? ' (Lead)' : ''}</span>
+            </label>`;
+          })}
+        </div>
+      </div>
+      <div class="field">
+        <label for="mt-rounds">Rounds</label>
+        <select id="mt-rounds" value=${rounds} onChange=${(e) => setRounds(Number(e.currentTarget.value))}>
+          <option value="1">1 — Quick check-in</option>
+          <option value="2">2 — Standard discussion</option>
+          <option value="3">3 — Deep review</option>
+        </select>
+      </div>
+      <${ActionStatus} action=${action} />
+      <div class="pg-actions">
+        <button type="button" class="btn small" disabled=${!!action.busy} onClick=${onClose}>Cancel</button>
+        <button
+          type="submit"
+          class="btn small primary"
+          disabled=${!!action.busy || !topic.trim() || picked.length < 2}
+        >
+          ${action.busy || 'Start meeting'}
+        </button>
+      </div>
+    </form>
+  <//>`;
 }

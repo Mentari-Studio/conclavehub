@@ -44,6 +44,7 @@ export async function registerShellPages(server: Host): Promise<void> {
   // (CONCLAVEHUB_PUBLIC_ROUTES): the shell holds no data, every screen reads the authenticated API.
   for (const path of [
     '/login',
+    '/change-password',
     '/setup',
     '/setup/admin',
     '/setup/profile',
@@ -62,6 +63,7 @@ export async function registerShellPages(server: Host): Promise<void> {
     '/skills',
     '/learning',
     '/usage',
+    '/traces',
     '/sessions',
     '/computers',
     '/settings',

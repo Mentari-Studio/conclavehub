@@ -1,0 +1,43 @@
+---
+title: Pro Overview & Activation
+description: Compare Community Edition and Self-Hosted Pro, activate your license in the web UI, and pair the Zero-VPN Relay without a VPN.
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+**ConclaveHub Community Edition** is open-source (AGPL-3.0) and stays free forever for a single user. **Self-Hosted Pro** adds multi-user accounts, Zero-VPN remote access, SSO, SMTP invites, encrypted S3 backups, push alerts, and email support — still running on your own server with your own coding accounts and API keys.
+
+## Community Edition vs Self-Hosted Pro
+
+| Feature | Community Edition | Self-Hosted Pro |
+| --- | --- | --- |
+| **Price** | `$0` (AGPL-3.0) | `$6/mo` per server |
+| **Users** | 1 user | Up to 5 users (15 with Team add-on) |
+| **Where it runs** | Your computer or server | Your server |
+| **Agents, chat, Live Room, Task Board** | Included | Included |
+| **Monaco editor, Git worktrees, Free Mode** | Included | Included |
+| **BYOK, coding CLIs, local models** | Included | Included |
+| **Zero-VPN Relay remote access** | — | Included |
+| **Multi-user roles & OIDC SSO** | — | Included |
+| **Encrypted S3/R2 backups & audit log** | — | Included |
+| **Scheduled daily briefs & direct push** | — | Included |
+| **Support** | GitHub | Email |
+
+Prices and plans cover the ConclaveHub server license only; any usage billed by your AI or coding CLI providers stays separate.
+
+## Activate your license
+
+<Steps>
+  1. **Install Self-Hosted Pro**
+     Run the Pro installer on your Linux server (see [Self-Host & Docker](/installation/self-host/)). The installer prints your initial setup credentials cleanly in the terminal and never writes your admin password in plain text to `.env`.
+
+  2. **Open Settings → License**
+     Sign in to your Pro server and copy your license key from your member dashboard into **Settings → License**. No config files or server restarts are required.
+
+  3. **Connect the Zero-VPN Relay (no terminal)**
+     Generate a one-time **Pairing Code** from your member dashboard and paste it into the Relay setup panel inside your Pro web UI. Your server immediately gets an encrypted `*.relay.conclavehub.com` address for web, desktop, and Android access.
+
+     For automated VPS deployments, you may optionally pass `PAIR_CODE=<code>` when invoking `install-pro.sh`.
+</Steps>
+
+Next: configure teammates, invite links, SSO, SMTP, and S3 backups in [Team, SSO & Backups](/pro/team-and-auth/).

@@ -312,3 +312,9 @@
 .pg-nav-list.plain button {
   min-height: 38px;
 }
+.pg-settings-frame .pg-nav-search {
+  margin-bottom: 10px;
+}
+.st-nav-empty {
+  padding: 8px 16px;
+}

@@ -45,6 +45,7 @@ import type { RemoteWakeRegistry } from '../remote-wake.js';
 import { normalizeBasePath, stripBasePath } from '../config/base-path.js';
 import { GLYPH, palette } from '../cli-style.js';
 import { getHookSecret } from '../config/hook-secret.js';
+import { MdnsAdvertiser } from './mdns-advertiser.js';
 import { EventEmitter } from 'node:events';
 import { Session, type BackgroundTask } from '../session.js';
 import type { ClaudeMode, SessionState, WorkflowRunInfo } from '../types.js';
@@ -303,6 +304,7 @@ export class WebServer extends EventEmitter {
    * but `drop`/`stop` on it.
    */
   remoteWake: RemoteWakeRegistry | null = null;
+  private mdns?: MdnsAdvertiser;
   sse: SseStreamManager;
   store = getStore();
   tabLayouts!: TabLayoutService;
@@ -960,6 +962,16 @@ export class WebServer extends EventEmitter {
     // not the 0 that was asked for.
     const address = this.app.server.address();
     if (address !== null && typeof address === 'object') this.port = address.port;
+    if (!this.testMode) {
+      this.mdns = new MdnsAdvertiser({
+        bindHost: this.host,
+        port: this.port,
+        https: this.https,
+        basePath: this.basePath,
+        version: process.env.npm_package_version || '1',
+      });
+      this.mdns.start();
+    }
     const protocol = this.https ? 'https' : 'http';
     const displayHost = this.host === '0.0.0.0' ? 'localhost' : this.host;
     // The only startup banner: `conclavehub web` used to print its own copy of this
@@ -1130,6 +1142,8 @@ export class WebServer extends EventEmitter {
     this.sse.setStopping();
 
     stopBackgroundWork(this);
+    this.mdns?.stop();
+    this.mdns = undefined;
 
     // Stop multiplexer and flush pending saves
     this.mux.destroy();

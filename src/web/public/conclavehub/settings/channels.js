@@ -4,7 +4,23 @@
 import { html, useEffect, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
 import { ActionStatus, actionRequest, usePageAction } from '../page-controls.js';
 import { SettingList, SettingRow, Sheet, State, Steps, Toggle } from '../settings-ui.js';
+import { BASE, link } from '../router.js';
 import { useFetch } from './shared.js';
+
+function isLocalOrigin(u) {
+  try {
+    const h = new URL(u).hostname.toLowerCase();
+    return (
+      h === 'localhost' ||
+      h === '127.0.0.1' ||
+      h === '::1' ||
+      h === '[::1]' ||
+      /^10\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\.|\.local$/.test(h)
+    );
+  } catch {
+    return true;
+  }
+}
 
 export function ChannelsSettings() {
   const [tg, reloadTg] = useFetch('api/messaging/telegram');
@@ -14,10 +30,17 @@ export function ChannelsSettings() {
   const [dc, reloadDc] = useFetch('api/discord');
   const [wh, reloadWh] = useFetch('api/webhook');
   const [wss] = useFetch('api/workspaces');
+  const [relay] = useFetch('api/relay/status');
+  const [tunnel] = useFetch('api/tunnel/status');
   const action = usePageAction();
   const [open, setOpen] = useState('');
   useEffect(() => void (open && action.clear()), [open]);
   const origin = location.origin;
+  const publicBase = [relay?.publicUrl, tunnel?.publicUrl, origin]
+    .map((u) => (u ? String(u).replace(/\/+$/, '') : ''))
+    .find((u) => u && !isLocalOrigin(u));
+  const webhookOrigin = publicBase || origin;
+  const webhookIsLocal = !publicBase;
 
   // WhatsApp Cloud API + DM pairing state
   const [waEnabled, setWaEnabled] = useState(false);
@@ -283,8 +306,8 @@ export function ChannelsSettings() {
       steps: [
         'On api.slack.com/apps, create an app and install it. Copy the bot token and the signing secret.',
         'Invite the app to your channel.',
-        html`To answer from Slack, set its events address to <code>${origin}/api/webhooks/slack</code>. Slack must be
-          able to reach it.`,
+        html`To answer from Slack, set its events address to <code>${webhookOrigin}/api/webhooks/slack</code>. Slack
+          must be able to reach it.`,
       ],
     },
     {
@@ -296,7 +319,7 @@ export function ChannelsSettings() {
       live: !!wa?.status?.connected,
       steps: [
         'On developers.facebook.com, create an app with WhatsApp and copy the values below.',
-        html`Set its webhook address to <code>${origin}/api/webhooks/whatsapp</code>, with the same verify token.`,
+        html`Set its webhook address to <code>${webhookOrigin}/api/webhooks/whatsapp</code>, with the same verify token.`,
         'Somebody new who writes to it gets a 6-digit code. Approve that code here.',
       ],
     },
@@ -376,6 +399,16 @@ export function ChannelsSettings() {
             <${Steps} items=${app.steps} />
           </details>`
         : html`<${Steps} items=${app.steps} />`}
+      ${(open === 'slack' || open === 'whatsapp') &&
+      webhookIsLocal &&
+      html`<p class="pg-box meta">
+        Your current address (<code>${origin}</code>) is local, so ${app.title} cannot reach it to deliver replies. Turn
+        on a public address in
+        <a href=${BASE + 'settings?tab=Remote%20access'} onClick=${link('/settings?tab=Remote%20access')}
+          >Settings → Remote access</a
+        >
+        first.
+      </p>`}
       ${open === 'telegram' &&
       html`<form class="stack" onSubmit=${saveTelegram}>
         <div class="pg-form-grid">
@@ -576,14 +609,11 @@ export function ChannelsSettings() {
             <input id="wa-vt" class="mono" value=${waVerify} onInput=${(e) => setWaVerify(e.currentTarget.value)} />
           </div>
           <div class="field">
-            <label for="wa-ws">Workspace ID</label>
-            <input
-              id="wa-ws"
-              class="mono"
-              placeholder="e.g. demo-app"
-              value=${waWorkspaceId}
-              onInput=${(e) => setWaWorkspaceId(e.currentTarget.value)}
-            />
+            <label for="wa-ws">Workspace</label>
+            <select id="wa-ws" value=${waWorkspaceId} onChange=${(e) => setWaWorkspaceId(e.currentTarget.value)}>
+              <option value="">None: only send, do not receive</option>
+              ${(Array.isArray(wss) ? wss : []).map((w) => html`<option key=${w.id} value=${w.id}>${w.name}</option>`)}
+            </select>
           </div>
           <div class="field">
             <label for="wa-ch">Channel in it</label>

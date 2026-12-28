@@ -319,6 +319,8 @@ class Api(private val prefs: SharedPreferences) {
 
     fun deviceInt(key: String) = prefs.getInt(key, 0)
     fun saveDeviceInt(key: String, value: Int) { prefs.edit().putInt(key, value).apply() }
+    fun globalText(key: String): String? = prefs.getString(key, null)
+    fun saveGlobalText(key: String, value: String?) { prefs.edit().putString(key, value).apply() }
     fun dismissedAnnouncement() = prefs.getString("announcement:$baseUrl", "")
     fun dismissAnnouncement(at: String) { prefs.edit().putString("announcement:$baseUrl", at).apply() }
 

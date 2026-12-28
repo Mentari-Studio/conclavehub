@@ -16,6 +16,14 @@ class ConnectTest {
     }
 
     @Test
+    fun acceptsPlainServerUrlQrCodes() {
+        assertEquals("https://abc-123.trycloudflare.com", parseScannedServerUrl("https://abc-123.trycloudflare.com/"))
+        assertEquals("http://192.168.1.5:3155", parseScannedServerUrl("http://192.168.1.5:3155"))
+        assertNull(parseScannedServerUrl("https://example.com/q/short"))
+        assertNull(parseScannedServerUrl("WIFI:S:home;;"))
+    }
+
+    @Test
     fun buildsTheAddressFromWhatWasTyped() {
         assertEquals(listOf("http://192.168.1.5:3155"), ownServerUrls("http", " 192.168.1.5 ", "3155"))
         assertEquals(listOf("http://192.168.1.5:4000"), ownServerUrls("http", "192.168.1.5:4000", "3155"))
@@ -39,5 +47,13 @@ class ConnectTest {
         val list = neighbours("192.168.1.20")
         assertEquals(253, list.size)
         assertFalse("192.168.1.20" in list)
+    }
+
+    @Test
+    fun buildsDiscoveredMdnsUrls() {
+        assertEquals("http://192.168.1.12:3156", buildDiscoveredUrl("192.168.1.12", 3156, false, "/"))
+        assertEquals("https://192.168.1.12:8443/hub", buildDiscoveredUrl("192.168.1.12", 8443, true, "/hub/"))
+        assertNull(buildDiscoveredUrl("", 3155, false, "/"))
+        assertNull(buildDiscoveredUrl("192.168.1.12", 0, false, "/"))
     }
 }

@@ -275,7 +275,7 @@ private fun Api.setAppearance(key: String, value: String) {
 
 @Composable
 private fun AppearanceSettings(api: Api, focused: Boolean) {
-    var theme by remember { mutableStateOf(api.deviceText("theme") ?: "light") }
+    var theme by remember { mutableStateOf(api.globalText("theme") ?: api.deviceText("theme") ?: "system") }
     var zoom by remember { mutableStateOf(api.deviceText("textZoom") ?: "1") }
     var collapse by remember { mutableStateOf(api.deviceInt("collapseImages") == 1) }
     var previews by remember { mutableStateOf(api.deviceText("linkPreviews") != "0") }
@@ -287,7 +287,7 @@ private fun AppearanceSettings(api: Api, focused: Boolean) {
     val cards: List<@Composable (Modifier) -> Unit> = listOf(
         { modifier -> WorkBox(modifier) {
                 Strong("Theme")
-                SettingsRadios(themeOptions, theme) { theme = it; saved = true; api.setAppearance("theme", it) }
+                SettingsRadios(themeOptions, theme) { theme = it; saved = true; api.saveGlobalText("theme", it); api.setAppearance("theme", it) }
         } },
         { modifier -> WorkBox(modifier) {
                 Strong("Text size")
@@ -378,6 +378,10 @@ private fun AppUpdatesSettings(api: Api) {
     WorkBox {
         Strong("Installed version")
         Meta("${current.versionName} (build ${current.versionCode})")
+        if (!BuildConfig.OTA_ENABLED) {
+            Meta("Installed via Google Play. Updates arrive automatically through the Play Store.")
+            return@WorkBox
+        }
         when (st) {
             is OtaState.Idle -> Meta("Tap Check for updates to see if a newer APK is hosted on this server.")
             is OtaState.Checking -> Meta("Checking for updates…")

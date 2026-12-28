@@ -5,6 +5,11 @@ on:
     tags:
       - 'android-v*'
   workflow_dispatch:
+    inputs:
+      allow_unsigned:
+        description: 'Allow debug-signed manual test build when keystore secrets are unset'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,16 +22,23 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
-      - name: Decode Release Keystore (if configured)
+          java-version: '21'
+      - name: Decode Release Keystore (required for tags)
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/android-v') }}
+          ALLOW_UNSIGNED: ${{ inputs.allow_unsigned }}
         run: |
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
             echo "CONCLAVEHUB_KEYSTORE_PATH=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+          elif [ "$IS_TAG" = "true" ] || [ "$ALLOW_UNSIGNED" != "true" ]; then
+            echo "::error::Missing Android signing keystore. Set ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD (or dispatch with allow_unsigned=true for a test build)." >&2
+            exit 1
+          else
+            echo "::warning::Proceeding with debug-signed manual test build (allow_unsigned=true)."
           fi
-      - name: Build Signed Release AAB & APK
+      - name: Build Play AAB & Sideload APK
         working-directory: deploy/android
         env:
           CONCLAVEHUB_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -34,13 +46,13 @@ jobs:
           CONCLAVEHUB_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew bundleRelease assembleRelease
-      - name: Normalize release APK name and checksum
-        working-directory: deploy/android/app/build/outputs/apk/release
+          ./gradlew bundlePlayRelease assembleSideloadRelease
+      - name: Normalize sideload release APK name and checksum
+        working-directory: deploy/android/app/build/outputs/apk/sideload/release
         run: |
           APK=$(find . -maxdepth 1 -name '*.apk' ! -name 'conclavehub-android.apk' | head -n 1)
           if [ -z "$APK" ]; then
-            echo "No release APK found" >&2
+            echo "No sideload release APK found" >&2
             exit 1
           fi
           cp "$APK" conclavehub-android.apk
@@ -49,9 +61,9 @@ jobs:
         with:
           name: conclavehub-android-release
           path: |
-            deploy/android/app/build/outputs/bundle/release/*.aab
-            deploy/android/app/build/outputs/apk/release/conclavehub-android.apk
-            deploy/android/app/build/outputs/apk/release/conclavehub-android.apk.sha256
+            deploy/android/app/build/outputs/bundle/play/release/*.aab
+            deploy/android/app/build/outputs/apk/sideload/release/conclavehub-android.apk
+            deploy/android/app/build/outputs/apk/sideload/release/conclavehub-android.apk.sha256
 
   release:
     name: Publish Android GitHub Release

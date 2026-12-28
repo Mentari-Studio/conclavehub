@@ -4,9 +4,10 @@
 import { html, useEffect, useRef, useState } from './vendor/htm-preact-standalone-3.1.1.js';
 import { ActionStatus, actionRequest, usePageAction } from './page-controls.js';
 import { subscribe } from './events.js';
+import { BASE, link } from './router.js';
 import { enc, useFetch } from './settings/shared.js';
 
-function DecisionGatesModal({ items, drafts, setDrafts, action, respond, dismiss, onClose }) {
+function DecisionGatesModal({ items, drafts, setDrafts, action, respond, dismiss, onClose, wsNameById, showWorkspace }) {
   const ref = useRef(null);
   useEffect(() => {
     ref.current?.showModal?.();
@@ -36,6 +37,15 @@ function DecisionGatesModal({ items, drafts, setDrafts, action, respond, dismiss
             <div class="pg-row-between">
               <div class="pg-actions">
                 <strong>${d.agentName}</strong>
+                ${showWorkspace &&
+                d.workspaceId &&
+                html`<a
+                  class="badge"
+                  href=${BASE + 'w/' + enc(d.workspaceId)}
+                  onClick=${link('/w/' + enc(d.workspaceId))}
+                >
+                  ${wsNameById.get(d.workspaceId) || d.workspaceId}
+                </a>`}
                 ${d.approver === 'lead'
                   ? html`<span class="badge">Routed to Lead${d.leadAgentId ? ` (${d.leadAgentId})` : ''}</span>`
                   : html`<span class="badge">Needs you</span>`}
@@ -90,6 +100,8 @@ export function DecisionGatesBanner({ workspaceId = '', compact = false }) {
     ? `api/decisions?status=pending&workspaceId=${enc(workspaceId)}`
     : 'api/decisions?status=pending';
   const [data, reload] = useFetch(path, [workspaceId]);
+  const [wss] = useFetch(workspaceId ? null : 'api/workspaces');
+  const wsNameById = new Map((Array.isArray(wss) ? wss : []).map((w) => [w.id, w.name]));
   const [drafts, setDrafts] = useState({});
   const [modalOpen, setModalOpen] = useState(false);
   const action = usePageAction();
@@ -145,6 +157,8 @@ export function DecisionGatesBanner({ workspaceId = '', compact = false }) {
         action=${action}
         respond=${respond}
         dismiss=${dismiss}
+        wsNameById=${wsNameById}
+        showWorkspace=${!workspaceId}
         onClose=${() => setModalOpen(false)}
       />`}`;
   }
@@ -152,7 +166,7 @@ export function DecisionGatesBanner({ workspaceId = '', compact = false }) {
   return html`<section class="pg-box stack" aria-label="Pending agent decisions">
     <div class="pg-row-between">
       <h2>Waiting for your decision (${items.length})</h2>
-      <span class="badge warn">Blocking agent turn</span>
+      <span class="badge warn">Waiting on you</span>
     </div>
     <${ActionStatus} action=${action} />
     <ul class="pg-grid-2 fill-last plain">
@@ -160,7 +174,18 @@ export function DecisionGatesBanner({ workspaceId = '', compact = false }) {
         const draft = drafts[d.id] ?? '';
         return html`<li key=${d.id} class="panel stack">
           <div class="pg-row-between">
-            <strong>${d.agentName}</strong>
+            <div class="pg-actions">
+              <strong>${d.agentName}</strong>
+              ${!workspaceId &&
+              d.workspaceId &&
+              html`<a
+                class="badge"
+                href=${BASE + 'w/' + enc(d.workspaceId)}
+                onClick=${link('/w/' + enc(d.workspaceId))}
+              >
+                ${wsNameById.get(d.workspaceId) || d.workspaceId}
+              </a>`}
+            </div>
             <span class="meta">${new Date(d.createdAt).toLocaleTimeString()}</span>
           </div>
           <p>${d.question}</p>

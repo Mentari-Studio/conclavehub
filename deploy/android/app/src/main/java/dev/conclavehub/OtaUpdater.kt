@@ -72,6 +72,7 @@ internal object OtaUpdater {
     }
 
     fun onServerUpdate(context: Context, payload: JSONObject) {
+        if (!BuildConfig.OTA_ENABLED) return
         val release = parseRelease(payload) ?: return
         val current = currentVersion(context)
         if (release.versionCode > current.versionCode) {
@@ -81,6 +82,7 @@ internal object OtaUpdater {
     }
 
     suspend fun check(api: Api, context: Context, silent: Boolean = false) {
+        if (!BuildConfig.OTA_ENABLED) return
         if (state is OtaState.Downloading || state is OtaState.Installing) return
         if (!silent) state = OtaState.Checking
         runCatching {
@@ -107,6 +109,7 @@ internal object OtaUpdater {
     }
 
     suspend fun downloadAndInstall(api: Api, context: Context, release: OtaRelease) {
+        if (!BuildConfig.OTA_ENABLED) return
         if (!context.packageManager.canRequestPackageInstalls()) {
             state = OtaState.NeedsPermission(release)
             openInstallPermissionSettings(context)

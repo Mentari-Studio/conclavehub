@@ -68,7 +68,15 @@ fn login_shell() -> PathBuf {
     std::env::var_os("SHELL")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute() && p.exists())
-        .unwrap_or_else(|| PathBuf::from("/bin/zsh"))
+        .unwrap_or_else(|| {
+            if cfg!(target_os = "macos") {
+                PathBuf::from("/bin/zsh")
+            } else if Path::new("/bin/bash").exists() {
+                PathBuf::from("/bin/bash")
+            } else {
+                PathBuf::from("/bin/sh")
+            }
+        })
 }
 
 /// How the login shell takes part in a start.

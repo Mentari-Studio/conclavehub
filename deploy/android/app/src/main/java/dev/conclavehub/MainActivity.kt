@@ -2,7 +2,9 @@ package dev.conclavehub
 
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -32,22 +34,26 @@ import kotlinx.coroutines.delay
 import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
+    private lateinit var appPrefs: SharedPreferences
+    private var pausedAt = 0L
     private var focused by mutableStateOf(false)
     private var unlocked by mutableStateOf(true)
     private var lockError by mutableStateOf<String?>(null)
     private var chatDestination by mutableStateOf<ChatDestination?>(null)
+    private var openActivityTab by mutableStateOf(false)
     private var shellKeys: ((KeyEvent) -> Boolean)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         receiveChat(intent)
         val prefs = getSharedPreferences("conclavehub", Context.MODE_PRIVATE)
+        appPrefs = prefs
         val api = Api(prefs)
         if (isAppLockEnabled(prefs) && canUseDeviceLock(this)) {
             unlocked = false
         }
         setContent {
-            val themeMode = remember(api, api.appearanceRevision) { api.deviceText("theme") ?: "light" }
+            val themeMode = remember(api, api.appearanceRevision) { api.globalText("theme") ?: api.deviceText("theme") ?: "system" }
             ConclaveHubTheme(themeMode) {
                 Surface(Modifier.fillMaxSize()) {
                     Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -59,7 +65,14 @@ class MainActivity : ComponentActivity() {
                                 }, { lockError = it })
                             }
                         } else {
-                            App(api, focused, chatDestination, { chatDestination = null }) { shellKeys = it }
+                            App(
+                                api,
+                                focused,
+                                chatDestination,
+                                { chatDestination = null },
+                                openActivityTab,
+                                { openActivityTab = false },
+                            ) { shellKeys = it }
                         }
                     }
                 }
@@ -69,10 +82,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (unlocked && pausedAt > 0L && SystemClock.elapsedRealtime() - pausedAt >= 30_000L &&
+            isAppLockEnabled(appPrefs) && canUseDeviceLock(this)
+        ) {
+            unlocked = false
+        }
+        pausedAt = 0L
         focused = true
     }
 
     override fun onPause() {
+        pausedAt = SystemClock.elapsedRealtime()
         focused = false
         super.onPause()
     }
@@ -83,6 +103,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun receiveChat(intent: Intent) {
+        if (intent.action == OPEN_ACTIVITY) {
+            openActivityTab = true
+            intent.action = null
+            return
+        }
         if (intent.action != OPEN_CHAT) return
         val parts = intent.data?.pathSegments ?: return
         if (parts.size != 3) return
@@ -97,22 +122,44 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun App(api: Api, focused: Boolean, destination: ChatDestination?, consumeDestination: () -> Unit, installKeys: (((KeyEvent) -> Boolean)?) -> Unit) {
+private fun App(
+    api: Api,
+    focused: Boolean,
+    destination: ChatDestination?,
+    consumeDestination: () -> Unit,
+    openActivityTab: Boolean,
+    consumeOpenActivity: () -> Unit,
+    installKeys: (((KeyEvent) -> Boolean)?) -> Unit,
+) {
     var boot by remember { mutableStateOf<Boot?>(null) }
     var url by remember { mutableStateOf(api.baseUrl) }
     var error by remember { mutableStateOf<String?>(null) }
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val nav = remember {
-        Nav {
-            context.getSystemService(android.app.NotificationManager::class.java)?.cancelAll()
-            consumeDestination()
-            api.forget()
-            boot = Boot(false, boot?.setupDone == true, null)
-        }
-    }
-
+    var startAtWelcome by remember { mutableStateOf(false) }
     var offline by remember { mutableStateOf<String?>(null) }
     var retry by remember { mutableStateOf(0) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val nav = remember {
+        Nav(
+            onSignedOut = {
+                BackgroundSyncService.stop(context)
+                context.getSystemService(android.app.NotificationManager::class.java)?.cancelAll()
+                consumeDestination()
+                api.forget()
+                boot = Boot(false, boot?.setupDone == true, null)
+            },
+            onSwitchAccount = { acc ->
+                context.getSystemService(android.app.NotificationManager::class.java)?.cancelAll()
+                consumeDestination()
+                api.switchAccount(acc)
+                url = acc.url
+                offline = null
+                error = null
+                startAtWelcome = false
+                boot = null
+                retry++
+            },
+        )
+    }
     val activity = androidx.activity.compose.LocalActivity.current
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(retry) {
@@ -144,12 +191,32 @@ private fun App(api: Api, focused: Boolean, destination: ChatDestination?, consu
     }
 
     val gate = routeGate(boot)
+    LaunchedEffect(gate) {
+        if (gate == Gate.Ready && api.loggedIn) {
+            val p = context.getSharedPreferences("conclavehub", Context.MODE_PRIVATE)
+            if (BackgroundSyncService.isEnabled(p)) BackgroundSyncService.start(context)
+        }
+    }
+    LaunchedEffect(openActivityTab, gate) {
+        if (openActivityTab && gate == Gate.Ready) {
+            nav.push(Screen.Global(Destination.Activity))
+            consumeOpenActivity()
+        }
+    }
     when (gate) {
         Gate.Loading -> offline?.let { reason ->
-            OfflineScreen(url, reason, { retry++ }) { boot = Boot(false, false, null) }
+            OfflineScreen(url, reason, { retry++ }) {
+                startAtWelcome = true
+                offline = null
+                boot = Boot(false, false, null)
+            }
         } ?: Text("Loading ConclaveHub…", Modifier.padding(40.dp), color = Web.muted)
         Gate.Admin, Gate.SignIn -> key(gate) {
-            AuthScreen(api, url, { url = it }, gate == Gate.Admin, error) { boot = it; error = null }
+            AuthScreen(api, url, { url = it }, gate == Gate.Admin, error, startAtWelcome = startAtWelcome) {
+                boot = it
+                error = null
+                startAtWelcome = false
+            }
         }
         Gate.Setup, Gate.Profile, Gate.Ready -> {
             // Android 11 and older end the app on the last Back, and its notifications with it. Leave it running, like Home does.

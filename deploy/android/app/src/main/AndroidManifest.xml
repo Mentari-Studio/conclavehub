@@ -7,7 +7,14 @@
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+
+    <queries>
+        <intent>
+            <action android:name="org.unifiedpush.android.distributor.REGISTER" />
+        </intent>
+    </queries>
 
     <!-- allowBackup=false keeps the device token out of cloud/adb backups.
          Cleartext is allowed for Tailscale/LAN IPs (WireGuard encrypts Tailscale); prefer https via `tailscale serve`. -->
@@ -15,7 +22,7 @@
         android:allowBackup="false"
         android:label="ConclaveHub"
         android:icon="@mipmap/ic_launcher"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:theme="@style/Theme.ConclaveHub"
         android:usesCleartextTraffic="true">
         <provider
             android:name=".ChatFileProvider"
@@ -27,6 +34,20 @@
         <receiver
             android:name=".OtaInstallReceiver"
             android:exported="false" />
+        <service
+            android:name=".BackgroundSyncService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <receiver
+            android:name=".UnifiedPushReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.NEW_ENDPOINT" />
+                <action android:name="org.unifiedpush.android.connector.REGISTRATION_FAILED" />
+                <action android:name="org.unifiedpush.android.connector.UNREGISTERED" />
+                <action android:name="org.unifiedpush.android.connector.MESSAGE" />
+            </intent-filter>
+        </receiver>
         <!-- The QR scanner turns with the device; the library locks it to landscape. -->
         <activity
             android:name="com.journeyapps.barcodescanner.CaptureActivity"

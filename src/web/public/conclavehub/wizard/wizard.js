@@ -3,11 +3,11 @@
  */
 import { html, useEffect, useRef, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
 import { api } from '../api.js';
+import { uiConfirm } from '../modal.js';
 import { PageHead, actionRequest } from '../page-controls.js';
 import { Msg, RoleStep } from './role-step.js';
 import { AgentsStep } from './agents-step.js';
 import { ModelsStep } from './models-step.js';
-import { ComputersStep } from './computers-step.js';
 import { TeamStep } from './team-step.js';
 import { ProfileStep } from './profile-step.js';
 
@@ -15,16 +15,14 @@ import { ProfileStep } from './profile-step.js';
 export const STEPS = {
   host: [
     ['role', 'This computer'],
-    ['agents', 'Harnesses (CLIs)'],
+    ['agents', 'Coding CLIs'],
     ['models', 'Model Providers'],
-    ['priority', 'Model priority'],
-    ['computers', 'Computers'],
     ['team', 'First agents'],
     ['profile', 'Your profile'],
   ],
   member: [
     ['role', 'This computer'],
-    ['agents', 'Harnesses (CLIs)'],
+    ['agents', 'Coding CLIs'],
     ['profile', 'Your profile'],
   ],
 };
@@ -96,6 +94,11 @@ export function Wizard({ me, onDone, PriorityStep }) {
     onDone(profile);
   }
   async function quickSkip() {
+    const sure = await uiConfirm(
+      'Skip the rest of setup? You can create agents and configure models later in Settings.',
+      { title: 'Skip setup?', confirmText: 'Skip setup' }
+    );
+    if (!sure) return;
     setMoving(true);
     setErr('');
     try {
@@ -108,20 +111,18 @@ export function Wizard({ me, onDone, PriorityStep }) {
   }
   const stepIndex = Math.min(i, steps.length - 1);
   const [key, title] = steps[stepIndex];
-  const canSkip = !!nextLabel || key === 'agents' || ['models', 'priority', 'computers'].includes(key);
+  const canSkip = !!nextLabel || key === 'agents' || key === 'models';
   // A member must have joined before it goes on: its other steps assume a host to work for.
   const blocked = key === 'role' && role === 'member' && !member?.configured;
   const body = {
     role: html`<${RoleStep} role=${role} setRole=${setRole} member=${member} onJoined=${loadMember} />`,
     agents: html`<${AgentsStep} inWizard=${true} />`,
     models: html`<${ModelsStep} inWizard=${true} />`,
-    priority: html`<${PriorityStep} onNext=${onNext} />`,
-    computers: html`<${ComputersStep} inWizard=${true} />`,
     team: html`<${TeamStep} onNext=${onNext} />`,
     profile: html`<${ProfileStep} me=${me} onSaved=${finish} saveLabel="Save and finish setup" firstTime />`,
   }[key];
 
-  return html`<main class=${key === 'models' || key === 'priority' ? 'page wizard wizard-models' : 'page wizard'}>
+  return html`<main class=${key === 'models' ? 'page wizard wizard-models' : 'page wizard'}>
     <nav aria-label="Setup steps">
       <ol class="steps">
         ${steps.map(
@@ -156,7 +157,7 @@ export function Wizard({ me, onDone, PriorityStep }) {
         ${stepIndex < steps.length - 1 &&
         canSkip &&
         html`<button type="button" class="btn ghost" disabled=${moving || blocked} onClick=${() => go(stepIndex + 1)}>
-          Skip
+          Skip step
         </button>`}
         ${stepIndex < steps.length - 1 &&
         html`<button type="button" class="btn primary" disabled=${blocked || moving} onClick=${next}>

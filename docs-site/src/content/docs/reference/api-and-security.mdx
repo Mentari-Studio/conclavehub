@@ -1,0 +1,35 @@
+---
+title: API, Security & Troubleshooting
+description: REST API and SSE overview, ConclaveHub security model, sandbox controls, and fixes for common setup problems.
+---
+
+## REST API & SSE
+
+ConclaveHub exposes a full REST API and Server-Sent Events (SSE) stream behind the same server port (`3155` by default).
+
+- **Authentication:**
+  - *Community Edition:* No auth on `127.0.0.1` loopback; HTTP Basic auth (`CONCLAVEHUB_USERNAME` / `CONCLAVEHUB_PASSWORD`) when exposed to a network.
+  - *Self-Hosted Pro:* Session cookies for browsers, or device tokens for scripts, Android, and desktop clients.
+- **Full endpoint reference:** Browse the generated [`docs/api-reference.md`](https://github.com/Mentari-Studio/conclavehub/blob/main/docs/api-reference.md) on GitHub.
+- **AI / LLM-friendly docs:** Read [`conclavehub.com/llms.txt`](https://conclavehub.com/llms.txt) or [`conclavehub.com/llms-full.txt`](https://conclavehub.com/llms-full.txt) when feeding ConclaveHub context into assistants.
+
+## Security architecture
+
+- **Loopback by default:** Community Edition binds strictly to `127.0.0.1` until you configure `CONCLAVEHUB_PASSWORD` or Tailscale.
+- **Zero telemetry:** ConclaveHub sends nothing about you to Mentari Studio. It only contacts services you explicitly configure (your coding CLI vendors, API key providers, or local model servers).
+- **Credentials stay local:** Coding CLI logins stay with their respective vendors. The Pro installer never stores your admin password in plain text inside `.env`.
+- **Sensitive data workspaces:** Restrict a workspace to local models (or explicitly ticked providers) so code and memory never leave your machine.
+- **OS sandboxes:** Run agent commands inside `bwrap` or Docker sandboxes where available. Remember that outside a sandbox, agents act with the permissions of the OS user running ConclaveHub — always use Git.
+- **Self-audit:** Run `conclavehub security audit` and `conclavehub security scan [dir]` anytime. For private vulnerability reports, follow [`SECURITY.md`](https://github.com/Mentari-Studio/conclavehub/blob/main/.github/SECURITY.md).
+
+## Troubleshooting
+
+| Symptom | Fix |
+| --- | --- |
+| `npm rebuild node-pty` fails (`make: not found` / `gyp ERR!`) | Install C/C++ build tools (`build-essential python3` on Debian/Ubuntu, `xcode-select --install` on macOS) and retry. |
+| macOS sessions fail with `posix_spawnp failed` | Run `npm run fix:node-pty` from the checkout. |
+| Browser shows blank page or `Not found` | Verify `npm run build` completed cleanly, then restart the server. |
+| Wizard cannot find my coding CLI | ConclaveHub checks the `PATH` of the shell that started it. Launch from a terminal where `claude --version` or `opencode --version` succeeds. |
+| Agent never replies | Open **Sessions** and inspect its terminal — it may be waiting for a login prompt, permission dialog, or folder-trust prompt. |
+| `Free mode: X has no $0 option` | Add a free model (`-free`, `:free`, or local Ollama) to that agent's CLI list, or tick its CLI as free under **Workspace Settings → Cost**. |
+| Port `3155` is already in use | Start on another port with `conclavehub web --port 3100`. |

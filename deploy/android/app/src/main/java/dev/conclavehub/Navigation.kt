@@ -29,7 +29,7 @@ sealed interface Screen {
     data class Terminal(val session: SessionInfo) : Screen
 }
 
-class Nav(private val onSignedOut: () -> Unit) {
+class Nav(private val onSignedOut: () -> Unit, private val onSwitchAccount: (SavedAccount) -> Unit = {}) {
     private val stack = mutableStateListOf<Screen>(Screen.Home)
     val current: Screen get() = stack.last()
     internal var workspaceAction: ((String) -> Unit)? = null
@@ -51,5 +51,10 @@ class Nav(private val onSignedOut: () -> Unit) {
     fun signedOut() {
         stack.subList(1, stack.size).clear()
         onSignedOut()
+    }
+
+    fun switchAccount(account: SavedAccount) {
+        stack.subList(1, stack.size).clear()
+        onSwitchAccount(account)
     }
 }

@@ -48,6 +48,7 @@ mod login;
 mod logo;
 #[cfg(target_os = "macos")]
 mod macos;
+mod mdns;
 mod menu;
 mod policy;
 mod probe;
@@ -144,8 +145,12 @@ const START_REFUSED: &str = "ConclaveHub can only be started here for an http://
 const ALREADY_OPEN: &str = "That server is already open in another tab.";
 /// Before macOS 14 every page shares one data store, and ConclaveHub's login
 /// cookie has the same name on every port of a host.
+#[cfg(target_os = "macos")]
 const SAME_HOST_NEEDS_MACOS_14: &str = "Another tab is open on a ConclaveHub of the same machine. On this version of macOS \
 the two would share one login cookie and log each other out, so close that tab first (macOS 14 and later keep them apart).";
+#[cfg(not(target_os = "macos"))]
+const SAME_HOST_NEEDS_MACOS_14: &str = "Another tab is open on a ConclaveHub on the same machine. On this OS \
+the two share one login cookie and would log each other out, so close that tab first.";
 const TOO_MANY_TABS: &str = "The window holds 24 tabs at most. Close one to open another.";
 /// The name of a tab that has no server yet.
 const NEW_TAB_NAME: &str = "New server";
@@ -629,6 +634,9 @@ struct App {
     old_helper_busy: bool,
     /// Shown by the first connect page that asks for its init.
     launch_notice: Option<String>,
+    /// Per-server isolated web data stores on Linux (WebKitGTK) and Windows (WebView2).
+    #[cfg(not(target_os = "macos"))]
+    web_contexts: HashMap<[u8; 16], wry::WebContext>,
 }
 
 fn main() {
@@ -710,7 +718,7 @@ fn main() {
         visible: true,
         focused: false,
     };
-    let strip = build_webview(&window, strip_spec, &proxy)
+    let strip = build_webview(&window, strip_spec, &proxy, None)
         .unwrap_or_else(|e| fatal(&format!("Could not create the web view: {e}")));
 
     let keep_awake_proxy = proxy.clone();
@@ -747,6 +755,8 @@ fn main() {
         }),
         old_helper_busy: false,
         launch_notice,
+        #[cfg(not(target_os = "macos"))]
+        web_contexts: HashMap::new(),
     };
     app.open_launch_tabs();
 
@@ -959,20 +969,55 @@ fn clear_cookies_then_load(
     }
 }
 
-/// Whether each server can have a data store of its own here (macOS 14 and
-/// later). Without it every page shares WebKit's default store.
+/// Whether each server can have a data store of its own here (macOS 14+,
+/// WebKitGTK on Linux, and WebView2 on Windows via per-server WebContext).
 fn own_stores() -> bool {
     #[cfg(target_os = "macos")]
     return macos::own_stores_available();
     #[cfg(not(target_os = "macos"))]
-    return false;
+    return true;
+}
+
+#[cfg(not(target_os = "macos"))]
+fn store_data_dir(store: [u8; 16]) -> Option<PathBuf> {
+    let hex: String = store.iter().map(|b| format!("{b:02x}")).collect();
+    let dir = dirs::data_local_dir()?.join("conclavehub-desktop").join("stores").join(hex);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir);
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = std::fs::create_dir_all(&dir);
+    }
+    Some(dir)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn clear_webview_cookies(webview: &WebView, url: &Url) {
+    match webview.cookies_for_url(url.as_str()) {
+        Ok(cookies) => {
+            for cookie in cookies {
+                let _ = webview.delete_cookie(&cookie);
+            }
+        }
+        Err(_) => {
+            let _ = webview.clear_all_browsing_data();
+        }
+    }
 }
 
 /// Build a web view with every handler its part needs (`spec.part`): the
 /// strip and the overview listen only to their own page and go nowhere else;
 /// a tab's connect page and server page, and a pop-out, go through `policy`
 /// with the tab's phase.
-fn build_webview(window: &Window, spec: ViewSpec<'_>, proxy: &EventLoopProxy<UserEvent>) -> wry::Result<WebView> {
+fn build_webview(
+    window: &Window,
+    spec: ViewSpec<'_>,
+    proxy: &EventLoopProxy<UserEvent>,
+    web_context: Option<&mut wry::WebContext>,
+) -> wry::Result<WebView> {
     let ViewSpec {
         id,
         part,
@@ -985,7 +1030,10 @@ fn build_webview(window: &Window, spec: ViewSpec<'_>, proxy: &EventLoopProxy<Use
         focused,
     } = spec;
     let phase = phase.unwrap_or_else(|| Rc::new(RefCell::new(Phase::Connect)));
-    let mut builder = WebViewBuilder::new()
+    let mut builder = match web_context {
+        Some(ctx) => WebViewBuilder::new_with_web_context(ctx),
+        None => WebViewBuilder::new(),
+    }
         .with_devtools(true)
         .with_focused(focused)
         .with_visible(visible)
@@ -1628,6 +1676,7 @@ impl App {
         store: Option<[u8; 16]>,
     ) -> Option<ChildView> {
         let id = self.next_view_id();
+        let bounds = Some(self.content_bounds());
         let spec = ViewSpec {
             id,
             part,
@@ -1635,11 +1684,23 @@ impl App {
             phase,
             load,
             store,
-            bounds: Some(self.content_bounds()),
+            bounds,
             visible: false,
             focused: false,
         };
-        match build_webview(&self.main_window, spec, &self.proxy) {
+        #[cfg(not(target_os = "macos"))]
+        let result = if let Some(store_id) = store.filter(|_| matches!(part, Part::Server | Part::Popout)) {
+            let ctx = self
+                .web_contexts
+                .entry(store_id)
+                .or_insert_with(|| wry::WebContext::new(store_data_dir(store_id)));
+            build_webview(&self.main_window, spec, &self.proxy, Some(ctx))
+        } else {
+            build_webview(&self.main_window, spec, &self.proxy, None)
+        };
+        #[cfg(target_os = "macos")]
+        let result = build_webview(&self.main_window, spec, &self.proxy, None);
+        match result {
             Ok(webview) => Some(ChildView::new(id, webview)),
             Err(e) => {
                 eprintln!("conclavehub-desktop: could not create a web view: {e}");
@@ -2000,11 +2061,22 @@ impl App {
             // tracking loop now and is done with the view when this returns.
             unsafe { menu.show_context_menu_for_nsview(self.main_window.ns_view(), None) };
         }
+        #[cfg(target_os = "linux")]
+        {
+            use gtk::prelude::Cast;
+            use muda::ContextMenu;
+            use tao::platform::unix::WindowExtUnix;
+            menu.show_context_menu_for_gtk_window(self.main_window.gtk_window().upcast_ref(), None);
+        }
+        #[cfg(target_os = "windows")]
+        {
+            use muda::ContextMenu;
+            use tao::platform::windows::WindowExtWindows;
+            unsafe { menu.show_context_menu_for_hwnd(self.main_window.hwnd() as isize, None) };
+        }
         // The right-click made the strip the first responder. The item chosen,
         // if any, arrives after this (Rename takes the strip again then).
         self.focus_front();
-        #[cfg(not(target_os = "macos"))]
-        drop(menu);
     }
 
     fn on_tab_menu(&mut self, id: TabId, action: TabAction) {
@@ -2862,6 +2934,14 @@ impl App {
                     }
                 });
             }
+            ConnectCmd::DiscoverLan => {
+                if choosing {
+                    self.in_background(tab, || {
+                        let servers = mdns::discover(Duration::from_millis(1800));
+                        json!({ "type": "lanDiscovered", "servers": servers })
+                    });
+                }
+            }
         }
     }
 
@@ -2939,6 +3019,8 @@ impl App {
                 "addAgent": add_agent,
                 "target": target,
                 "connectNow": connect_now,
+                "platform": tabs::PLATFORM,
+                "keychainSupported": cfg!(target_os = "macos"),
             }),
         );
     }
@@ -3183,6 +3265,10 @@ impl App {
         let generation = t.probe_generation;
         // Set before the load: its first response may already be a challenge.
         self.set_login(tab, username.zip(password).map(|(u, p)| (&url, u, p)));
+        #[cfg(not(target_os = "macos"))]
+        if let Some(child) = self.tab(tab).and_then(|t| t.server.as_ref()) {
+            clear_webview_cookies(&child.webview, &url);
+        }
         self.tabs_changed();
         clear_cookies_then_load(&proxy, tab, generation, url, store);
     }
@@ -3518,7 +3604,19 @@ impl App {
             visible: true,
             focused,
         };
-        let webview = match build_webview(&window, spec, &self.proxy) {
+        #[cfg(not(target_os = "macos"))]
+        let webview_res = if let Some(store_id) = store {
+            let ctx = self
+                .web_contexts
+                .entry(store_id)
+                .or_insert_with(|| wry::WebContext::new(store_data_dir(store_id)));
+            build_webview(&window, spec, &self.proxy, Some(ctx))
+        } else {
+            build_webview(&window, spec, &self.proxy, None)
+        };
+        #[cfg(target_os = "macos")]
+        let webview_res = build_webview(&window, spec, &self.proxy, None);
+        let webview = match webview_res {
             Ok(webview) => {
                 // Still the one that takes the keys once the user comes to
                 // this window: first responder in its own window only.

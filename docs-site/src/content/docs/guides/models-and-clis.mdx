@@ -1,0 +1,54 @@
+---
+title: Models & Coding CLIs
+description: Use 25+ coding agent CLIs, configure API keys or local models, set quota-aware fallback chains, and run your team for $0 with Free Mode.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+ConclaveHub works with the coding subscriptions, API keys, and local models you already use. Assign a single coding CLI or an ordered fallback list to each agent.
+
+## Supported coding CLIs
+
+ConclaveHub ships with 25 stock coding agent presets (plus Shell). Install the ones you want and sign in once — the setup wizard offers one-click installation for supported harnesses such as OpenCode.
+
+| Coding agent | Command | Notes |
+| --- | --- | --- |
+| [Claude Code](https://docs.anthropic.com/en/docs/claude-code) | `claude` | Fullest support (memory, hooks, live status) |
+| [OpenCode](https://opencode.ai) | `opencode` | Free models, OpenRouter, and local Ollama/llama.cpp bridge |
+| [Codex](https://github.com/openai/codex) | `codex` | Built-in adapter |
+| [GitHub Copilot CLI](https://github.com/github/copilot-cli) | `copilot` | Built-in adapter |
+| [Antigravity](https://antigravity.google) | `agy` | Built-in adapter |
+| [Gemini CLI](https://github.com/google-gemini/gemini-cli) | `gemini` | Built-in adapter |
+| Pi, Grok, DeepSeek Harness, `omp`, `jcode` | various | Built-in adapters with `CONCLAVEHUB_MCP_CONFIG` injection |
+| Aider, Goose, Cline, Qwen Code, Kimi, Crush, Amp, Roo, Kilocode, Cursor Agent, Windsurf CLI, Continue CLI, Plandex, Mentat | various | Stock presets (`config/clis.stock.json`) |
+| Custom CLI | custom | Register any CLI agent in `~/.conclavehub/clis.json` |
+
+## Run your team for $0 (Free Mode)
+
+Paid plans add up when every teammate needs one. **Free Mode** lets you keep one paid subscription for your **Lead** agent while running every supporting agent on `$0` options.
+
+![Workspace Cost settings showing Free Mode and coding agents marked free](../../../assets/free-mode.png)
+
+| Free option | Cost | Requirements |
+| --- | --- | --- |
+| **OpenCode free models** (IDs ending in `-free`) | `$0` | [OpenCode](https://opencode.ai) installed. No API key required. |
+| **OpenRouter free models** (`:free` or `openrouter/free`) | `$0` (daily rate limit) | Free OpenRouter API key added in **Model Providers** (used through OpenCode). |
+| **Local models** (Ollama, llama.cpp, llama-swap) | `$0` (your hardware) | Local OpenAI-compatible server added in **Model Providers** or **Local Model Advisor**. |
+| **Free-plan coding CLI** (e.g. personal free tier) | `$0` within plan limits | Turn on Free Mode and explicitly tick the CLI as free in workspace settings. |
+
+To enable Free Mode:
+
+1. In **Wizard → Model Providers** (or **Settings**), add an OpenRouter key and/or your local model server (use **Local Model Advisor** to discover and manage local models).
+2. Add at least one free option to each non-lead agent's CLI list.
+3. Keep your preferred paid CLI on the **Lead** agent.
+4. Open **Workspace Settings → Cost** and toggle **Free mode: only the lead uses paid plans**.
+
+<Aside type="note">
+  ConclaveHub never assumes an unknown endpoint is free. If a non-lead agent has no `$0` option when Free Mode is on, it refuses to start and posts a clear chat notice explaining which list to update.
+</Aside>
+
+## API keys & quota-aware failover
+
+- Every API provider form inside the setup wizard and Settings includes a direct **Get an API key ↗** link so you do not have to hunt through vendor dashboards.
+- Give an agent an ordered list such as *Claude Code → Codex → OpenRouter free*. ConclaveHub checks remaining quotas roughly every 10 minutes and automatically shifts the next task down the chain when one approaches its limit.
+- **Sensitive data workspaces:** Under **Workspace Settings → Sensitive data**, lock a workspace so only local models (or sources you explicitly tick) may run there.

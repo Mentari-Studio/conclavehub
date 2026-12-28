@@ -4,6 +4,7 @@
 import { html } from '../vendor/htm-preact-standalone-3.1.1.js';
 
 export const SLASH_HELP = [
+  ['/meeting [topic]', 'start a multi-agent meeting in this channel'],
   ['/goal @agent text', 'give an agent a goal'],
   ['/learn @agent text', 'teach an agent a skill'],
   ['/search words', 'search this workspace'],

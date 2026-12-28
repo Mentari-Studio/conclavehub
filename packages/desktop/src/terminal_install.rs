@@ -281,16 +281,91 @@ pub fn open_in_terminal(name: &str, script: &str) -> Result<(), String> {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
-pub fn open_in_terminal(_name: &str, _script: &str) -> Result<(), String> {
-    let _ = &SCRIPT_COUNTER;
-    Err("Installing from the app is only available on macOS so far.".into())
+#[cfg(target_os = "linux")]
+pub fn open_in_terminal(name: &str, script: &str) -> Result<(), String> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    const TERMINALS: &[(&str, &[&str])] = &[
+        ("x-terminal-emulator", &["-e"]),
+        ("gnome-terminal", &["--"]),
+        ("konsole", &["-e"]),
+        ("xfce4-terminal", &["-x"]),
+        ("kitty", &["--"]),
+        ("alacritty", &["-e"]),
+        ("wezterm", &["start", "--"]),
+        ("xterm", &["-e"]),
+    ];
+
+    let n = SCRIPT_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("{name}-{}-{n}.sh", std::process::id()));
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o700)
+        .open(&path)
+        .and_then(|mut f| f.write_all(script.as_bytes()));
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&path);
+        return Err(format!("Could not write the install script: {e}"));
+    }
+    for (bin, prefix) in TERMINALS {
+        let launched = Command::new(bin)
+            .args(*prefix)
+            .arg(&path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        if launched.is_ok() {
+            return Ok(());
+        }
+    }
+    let _ = std::fs::remove_file(&path);
+    Err("Could not find a terminal emulator (tried x-terminal-emulator, gnome-terminal, konsole, xfce4-terminal, kitty, alacritty, wezterm, xterm). Copy the install command instead.".into())
 }
 
-/// Put `text` on the clipboard (`pbcopy`). The connect page is not a secure
-/// context, so it cannot use the web clipboard API itself.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub fn open_in_terminal(_name: &str, _script: &str) -> Result<(), String> {
+    let _ = &SCRIPT_COUNTER;
+    Err("Installing from a terminal window is not available on Windows. Use WSL2 or copy the install command.".into())
+}
+
+#[cfg(target_os = "macos")]
 pub fn copy_to_clipboard(text: &str) -> Result<(), String> {
-    let mut child = Command::new("/usr/bin/pbcopy")
+    pipe_to_clipboard("/usr/bin/pbcopy", &[], text)
+}
+
+#[cfg(target_os = "linux")]
+pub fn copy_to_clipboard(text: &str) -> Result<(), String> {
+    let candidates: &[(&str, &[&str])] = if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        &[
+            ("wl-copy", &[]),
+            ("xclip", &["-selection", "clipboard"]),
+            ("xsel", &["--clipboard", "--input"]),
+        ]
+    } else {
+        &[
+            ("xclip", &["-selection", "clipboard"]),
+            ("xsel", &["--clipboard", "--input"]),
+            ("wl-copy", &[]),
+        ]
+    };
+    for (bin, args) in candidates {
+        if pipe_to_clipboard(bin, args, text).is_ok() {
+            return Ok(());
+        }
+    }
+    Err("Could not copy (install wl-clipboard or xclip, or select the command manually).".into())
+}
+
+#[cfg(target_os = "windows")]
+pub fn copy_to_clipboard(text: &str) -> Result<(), String> {
+    pipe_to_clipboard("clip.exe", &[], text)
+}
+
+fn pipe_to_clipboard(bin: &str, args: &[&str], text: &str) -> Result<(), String> {
+    let mut child = Command::new(bin)
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

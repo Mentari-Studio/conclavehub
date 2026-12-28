@@ -1,0 +1,46 @@
+---
+title: First Five Minutes
+description: Create a workspace, message your lead agent, open the Live Room, approve a Decision Gate, and pair your Android companion app.
+---
+
+import { Aside, Steps } from '@astrojs/starlight/components';
+
+Once the setup wizard finishes, follow these five steps to see your agent team collaborate in real time.
+
+<Steps>
+  1. **Create a workspace**
+     Click **New workspace** on the home page, choose your project folder, and select which agents belong to the team. Designate one agent as the **Lead** — it coordinates discussions, breaks down large tasks, and delegates work.
+
+  2. **Send your first message in `#general`**
+     Type directly in `#general`. Before sending, check the routing pill next to the composer:
+
+     - **`Asking @Lead`** — messages that route to your Lead agent automatically.
+     - **`Note only`** — human notes saved in the channel without waking any agent.
+     - **Explicit mention** — start with `@Coder` (or any agent name) to ask that specific teammate directly.
+
+     Agents reply in threaded conversations so parallel work stays organized.
+
+  3. **Watch live or start a `/meeting`**
+     Click **Watch live** on any active thread card (or in the channel header) to open the **Live Room**. You see every agent's tile, live status, shared terminal, plan, and transcript.
+
+     To brainstorm across the whole team at once, click **Meet** in the header or type `/meeting` with your topic. When the agents finish discussing, a concise summary and decision log are posted back to the thread.
+
+     ![Live Room showing multiple coding agents collaborating in one meeting](../../../assets/meeting.png)
+
+  4. **Approve a Decision Gate (or hit STOP)**
+     When an agent needs confirmation before making a risky change or choosing between trade-offs, it pauses on a **Decision Gate** marked **Waiting on you**. Answer directly from the chat card, the global Decisions list, or your phone.
+
+     If an agent goes off track, click the global **STOP** button to halt all active agent turns immediately.
+
+  5. **Pair your phone (optional)**
+     Click your profile avatar in the top-right corner, select **Connect phone or tablet**, and scan the one-time QR code with the [ConclaveHub Android app](/installation/android/). The code works once for about a minute, so do not share it.
+</Steps>
+
+<Aside type="note">
+  Need to access ConclaveHub from another laptop or away from home? See [Remote Access](/guides/remote-access/) for Wi-Fi/mDNS discovery, one-click Cloudflare Quick Tunnel, Tailscale Serve, and Pro Zero-VPN Relay pairing.
+</Aside>
+
+## Next steps
+
+- Learn how channels, the Task Board, and the built-in Monaco editor fit together in [Chat, Tasks & Meetings](/guides/chat-tasks-meetings/).
+- Keep subscriptions low with [Models & Coding CLIs (Free Mode $0)](/guides/models-and-clis/).

@@ -1,0 +1,78 @@
+---
+title: Remote Access
+description: Open ConclaveHub safely from your phone, laptop, or remote team using Wi-Fi/mDNS, Cloudflare Quick Tunnel, Tailscale Serve, or Pro Zero-VPN Relay.
+---
+
+import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
+
+Out of the box, ConclaveHub Community Edition binds to `127.0.0.1:3155` so only your own computer can reach it. Agents run real commands with your user permissions, so pick an encrypted remote access method before opening your workspace to other devices.
+
+<Tabs syncKey="remote-method">
+  <TabItem label="Same Wi-Fi + mDNS">
+    1. Open **Settings → Remote Access** to view your machine's LAN IP addresses and QR code.
+    2. Set `CONCLAVEHUB_PASSWORD` before binding beyond loopback — ConclaveHub refuses `--host 0.0.0.0` without a password.
+    3. Start with `--host 0.0.0.0`:
+       ```bash
+       CONCLAVEHUB_PASSWORD="your-strong-password" conclavehub web --host 0.0.0.0
+       ```
+    4. Devices on the same Wi-Fi discover `_conclavehub._tcp.local` automatically via **Scan Wi-Fi** (Desktop) or **Same Wi-Fi** (Android).
+
+    Set `CONCLAVEHUB_MDNS=0` if you want to disable LAN mDNS advertising on a shared network.
+  </TabItem>
+
+  <TabItem label="Cloudflare Quick Tunnel">
+    Need a quick HTTPS link from outside your home network without installing a VPN?
+
+    1. Open **Settings → Remote Access**.
+    2. Click the one-click **Cloudflare Quick Tunnel** toggle.
+    3. ConclaveHub generates a temporary public `https://…trycloudflare.com` URL and QR code you can scan immediately.
+
+    Always keep `CONCLAVEHUB_PASSWORD` (or Pro accounts) enabled before exposing a public tunnel.
+  </TabItem>
+
+  <TabItem label="Tailscale Serve (Recommended CE)">
+    Best everyday option for Community Edition: a valid HTTPS certificate, zero browser warnings, and access restricted strictly to your own devices.
+
+    1. Install [Tailscale](https://tailscale.com) on your computer and phone, signed into the same account.
+    2. Enable **MagicDNS** and **HTTPS Certificates** in the Tailscale admin console.
+    3. Keep ConclaveHub bound to loopback:
+       ```bash
+       conclavehub web --host 127.0.0.1
+       ```
+    4. In another terminal, expose port `3155` over HTTPS:
+       ```bash
+       tailscale serve --bg 3155
+       ```
+    5. Open the printed `https://<machine>.<tailnet>.ts.net` address. To remove it later: `tailscale serve reset`.
+  </TabItem>
+
+  <TabItem label="Pro Zero-VPN Relay">
+    Self-Hosted Pro includes a built-in encrypted relay (`*.relay.conclavehub.com`) with no VPN, port forwarding, or dynamic DNS required.
+
+    1. Sign in to your ConclaveHub member dashboard and generate a one-time **Pairing Code**.
+    2. Paste the code in your Pro server's web setup UI (no terminal required), or pass `PAIR_CODE=<code>` during headless VPS installation.
+    3. Connect from Desktop, Web, or Android using only your **Pro ID** or by scanning the QR code.
+  </TabItem>
+</Tabs>
+
+## Self-signed HTTPS (without Tailscale)
+
+If you prefer local HTTPS with no external service, start ConclaveHub with `--https`:
+
+```bash
+conclavehub web --https
+```
+
+Each browser displays a certificate warning once. To use your own TLS certificate instead, save `server.crt` and `server.key` to `~/.conclavehub/certs/`, set `CONCLAVEHUB_ALLOWED_HOSTS=your.domain`, and restart.
+
+## Multi-computer setup (Host + Member)
+
+Run one **Host** computer (holds workspaces, chats, and agent memory) and attach extra **Member** computers (for example, a workstation with a big GPU or a separate laptop where a repo lives):
+
+1. On the **Host**, open **Computers → Add a member computer** and copy the one-time member token.
+2. Install ConclaveHub on the second computer and pick **Extra computer (joins a host)** in step 1 of the setup wizard.
+3. Paste the Host address and member token. Both machines connect over LAN, Tailscale, or your private network.
+
+<Aside type="caution">
+  Do not expose ConclaveHub directly to the public internet without HTTPS and strong authentication. Whoever logs in can run commands through your coding agents.
+</Aside>

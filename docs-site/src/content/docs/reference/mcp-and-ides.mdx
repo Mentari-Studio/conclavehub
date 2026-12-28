@@ -1,0 +1,48 @@
+---
+title: MCP & IDE Bridges
+description: Connect external MCP tools to your agents, expose ConclaveHub to Cursor or Claude Desktop via mcp.json, and bridge IDEs with ACP.
+---
+
+ConclaveHub works on both sides of the Model Context Protocol (MCP): your agents can consume external MCP tools, and your favorite IDE or desktop assistant can control ConclaveHub over `mcp` or `acp`.
+
+## Add external MCP tools for your agents
+
+1. Open **Settings → Integrations**.
+2. Use a quick-fill preset (**Linear**, **Notion**, or **GitHub**) or add any custom HTTP/stdio MCP server URL and auth header.
+3. Open an individual agent's **Extra tools** tab and enable only the MCP servers that agent should access.
+
+Because agents start with a clean environment by default, your personal CLI MCP servers are never leaked into an agent unless you explicitly turn them on here.
+
+## Connect Cursor, Claude Desktop or Windsurf (`mcp.json`)
+
+Add ConclaveHub's stdio MCP bridge (`conclavehub mcp`) to your editor's `mcp.json` configuration (also copyable straight from **Settings → Integrations**):
+
+```json
+{
+  "mcpServers": {
+    "conclavehub": {
+      "command": "conclavehub",
+      "args": ["mcp"],
+      "env": {
+        "CONCLAVEHUB_API_URL": "http://127.0.0.1:3155"
+      }
+    }
+  }
+}
+```
+
+If your server uses password authentication, also pass `CONCLAVEHUB_USERNAME` and `CONCLAVEHUB_PASSWORD` inside `env` (or use `--url https://your-host`).
+
+## Connect VS Code, Zed or JetBrains (ACP)
+
+Use the built-in Agent Client Protocol stdio bridge:
+
+```bash
+conclavehub acp --url http://127.0.0.1:3155
+```
+
+Configure your editor's ACP client entry to run `conclavehub acp` so you can delegate tasks to ConclaveHub agents directly from your editor panel.
+
+## Built-in browser automation tools
+
+Every workspace also has access to six built-in Playwright CDP MCP tools: `browser_navigate`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_screenshot`, and `browser_eval` — plus **Design Mode** cropped PNG element captures and bi-directional HTML Canvas modals (`canvas_read_events`).

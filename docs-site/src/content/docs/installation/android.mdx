@@ -1,0 +1,47 @@
+---
+title: Android App
+description: Install the ConclaveHub Android companion app, pair by QR code or mDNS, enable reliable background alerts, and lock with biometrics.
+---
+
+import { Aside, Steps } from '@astrojs/starlight/components';
+
+The native Kotlin/Compose Android app (Android 10+) lets you monitor live threads, approve Decision Gates, dictate voice prompts, and trigger emergency STOP from your phone or tablet.
+
+## Editions: Sideload APK vs Google Play
+
+| Edition | Where to get it | In-app OTA updates | Best for |
+| --- | --- | --- | --- |
+| **Sideload APK** | [conclavehub.com/download](https://conclavehub.com/download) or GitHub Releases | Enabled (prompts once for *Install unknown apps*) | Self-hosters who want direct releases without Google Play |
+| **Google Play** | Google Play Store (when published) | Disabled (managed by Google Play) | Standard store-managed installs |
+
+<Aside type="caution">
+  Android enforces matching signing certificates for in-place updates. If you switch from a self-compiled debug APK to an official signed release APK, uninstall the old app once before installing the new one.
+</Aside>
+
+## Three ways to connect
+
+<Steps>
+  1. **Scan QR code (easiest)**
+     In ConclaveHub on your computer, click your avatar → **Connect phone or tablet**. In the Android app, tap **Scan QR code**. The scanner accepts both Pro pairing codes and plain `http://` / `https://` LAN server URLs.
+
+  2. **Same Wi-Fi (automatic discovery)**
+     The app listens for `_conclavehub._tcp.local` via Android `NsdManager` and scans your local `/24` subnet on port `3155`. Tap a discovered server and sign in (leave the password blank for passwordless LAN servers).
+
+  3. **Enter manually**
+     Switch between **Local / Custom URL** (for Community Edition, LAN, Tailscale, or Cloudflare Tunnel) and **Pro ID** (for Self-Hosted Pro connected through the Zero-VPN Relay).
+</Steps>
+
+## Reliable background alerts
+
+ConclaveHub gives you two privacy-friendly ways to receive Decision Gate and Approval alerts even when the app is closed:
+
+- **Keep connected in background** *(Community Edition & Pro)*: Opt-in toggle inside notification settings that runs an Android foreground data-sync service so SSE events stay alive reliably on strict battery-saving phones.
+- **UnifiedPush (ntfy)** *(Self-Hosted Pro)*: Receive real-time push alerts without Google Play Services or Firebase Cloud Messaging (FCM). Install a UnifiedPush distributor such as **ntfy**, enable UnifiedPush in the app settings, and your Pro server dispatches HTTPS alerts directly.
+
+On Android 13+, the app requests notification permission once and creates a high-priority **Approvals & Decisions** channel. Tapping a notification opens the Activity inbox directly.
+
+## Security & ergonomics
+
+- **Biometric App Lock:** Enable fingerprint or face unlock in app settings. The app prompts automatically on launch and re-locks after 30 seconds in the background.
+- **System theme:** Follows Android's Light/Dark setting by default, or override inside Settings.
+- **Multi-account switching:** Switch between multiple connected servers or accounts without wiping active tokens.

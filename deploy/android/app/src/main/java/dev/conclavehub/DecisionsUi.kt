@@ -108,5 +108,10 @@ internal fun DecisionGatesBanner(api: Api, nav: Nav, live: Live) {
         pending.take(2).forEach { gate ->
             key(gate.id) { DecisionGateCard(api, nav, gate, gates::reload) }
         }
+        if (pending.size > 2) {
+            QuietButton({ nav.push(Screen.Global(Destination.Activity)) }) {
+                Text("+${pending.size - 2} more waiting — View all in Activity")
+            }
+        }
     }
 }

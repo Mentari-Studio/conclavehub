@@ -832,6 +832,11 @@ dialog.phone-menu::backdrop {
   padding: 8px 16px;
   background: var(--ui-ink, #0e2a30);
 }
+.announce.is-estop {
+  padding: 8px 16px;
+  background: var(--error);
+  color: var(--ui-white);
+}
 .me-live.st-online {
   background: var(--ui-online);
 }

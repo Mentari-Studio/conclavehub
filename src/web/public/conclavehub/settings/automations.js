@@ -22,6 +22,33 @@ const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 
 
 const WORKDAYS = '1,2,3,4,5';
 
+const DEFAULT_CLIS = [
+  ['claude', 'Claude'],
+  ['codex', 'Codex'],
+  ['antigravity', 'Antigravity'],
+  ['opencode', 'OpenCode'],
+];
+
+/** A 5-field cron expression preview in plain words. */
+function describeCronInput(expr) {
+  const parts = String(expr || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length !== 5) return 'Needs 5 fields: minute hour day month weekday (e.g. 0 9 * * 1-5)';
+  const [m, h, dom, mon, dow] = parts;
+  const hhmm = (hour, min) => `${hour.padStart(2, '0')}:${min.padStart(2, '0')}`;
+  if (/^\*\/\d+$/.test(m) && h === '*' && dom === '*' && mon === '*' && dow === '*') {
+    return `Runs every ${m.slice(2)} minutes`;
+  }
+  if (/^\d+$/.test(m) && h === '*' && dom === '*' && mon === '*' && dow === '*') {
+    return `Runs every hour at :${m.padStart(2, '0')}`;
+  }
+  if (/^\d+$/.test(m) && /^\d+$/.test(h) && dom === '*' && mon === '*') {
+    if (dow === '*') return `Runs every day at ${hhmm(h, m)}`;
+    if (dow === '1-5') return `Runs Monday to Friday at ${hhmm(h, m)}`;
+    if (/^[0-6]$/.test(dow)) return `Runs every ${DAYS[Number(dow)]} at ${hhmm(h, m)}`;
+  }
+  return `5-field cron: minute ${m}, hour ${h}, day ${dom}, month ${mon}, weekday ${dow}`;
+}
+
 /** A saved job's schedule in plain words. */
 function describeSchedule(j) {
   if (j.scheduleType === 'daily') return `Every day at ${j.dailyTime}`;
@@ -39,6 +66,7 @@ export function CronSettings() {
   const [jobsRes, reloadJobs, err] = useFetch('api/cron/jobs');
   const [runsRes, reloadRuns] = useFetch('api/cron/runs');
   const [cases] = useFetch('api/cases');
+  const [clisRes] = useFetch('api/clis?readiness=1');
   const [hooksRes, reloadHooks] = useFetch('api/lifecycle-hooks');
   const action = usePageAction();
   const [name, setName] = useState('');
@@ -51,6 +79,16 @@ export function CronSettings() {
   const [day, setDay] = useState('1');
   const [open, setOpen] = useState('');
   useEffect(() => void (open && action.clear()), [open]);
+  const cliList = Array.isArray(clisRes) ? clisRes : Array.isArray(clisRes?.data) ? clisRes.data : [];
+  const agentClis = cliList
+    .filter((c) => c.kind === 'agent' && c.enabled !== false)
+    .sort((a, b) => Number(!!b.installed) - Number(!!a.installed));
+  useEffect(() => {
+    if (!agentClis.length) return;
+    if (agentClis.some((c) => c.id === cli && c.installed)) return;
+    const next = agentClis.find((c) => c.installed)?.id || agentClis[0].id;
+    if (next && next !== cli) setCli(next);
+  }, [clisRes]);
   // Lifecycle hook form
   const [hkName, setHkName] = useState('');
   const [hkEvent, setHkEvent] = useState('task:done');
@@ -278,6 +316,7 @@ export function CronSettings() {
               onInput=${(e) => setSchedule(e.currentTarget.value)}
               required
             />
+            <span class="hint">${describeCronInput(schedule)}</span>
           </div>`}
           <div class="field">
             <label for="cron-case">Project</label>
@@ -288,10 +327,14 @@ export function CronSettings() {
           <div class="field">
             <label for="cron-cli">Done by</label>
             <select id="cron-cli" value=${cli} onChange=${(e) => setCli(e.currentTarget.value)}>
-              <option value="claude">Claude</option>
-              <option value="codex">Codex</option>
-              <option value="antigravity">Antigravity</option>
-              <option value="opencode">OpenCode</option>
+              ${agentClis.length > 0
+                ? agentClis.map(
+                    (c) =>
+                      html`<option key=${c.id} value=${c.id}>
+                        ${c.label || c.id}${c.installed ? '' : ' (not installed)'}
+                      </option>`
+                  )
+                : DEFAULT_CLIS.map(([id, label]) => html`<option key=${id} value=${id}>${label}</option>`)}
             </select>
           </div>
         </div>

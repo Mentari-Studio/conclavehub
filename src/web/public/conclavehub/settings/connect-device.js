@@ -8,7 +8,7 @@ import { Steps } from '../settings-ui.js';
 
 const KIND = { here: 'The address open now', internet: 'From anywhere', wifi: 'Same Wi-Fi', tailscale: 'Tailscale' };
 
-export function ConnectDevice() {
+export function ConnectDevice({ proMode = false } = {}) {
   const [pair, setPair] = useState(null);
   const [url, setUrl] = useState('');
   useEffect(() => {
@@ -30,20 +30,33 @@ export function ConnectDevice() {
   }, []);
   if (!pair || pair.error) return html`<${LoadStatus} value=${pair} />`;
   if (!pair.addresses.length)
-    return html`<div class="stack">
-      <p>Right now only this computer can open ConclaveHub, so a phone cannot reach it yet. Pick one:</p>
-      <ul class="st-steps">
-        <li>
-          <strong>Same Wi-Fi:</strong> set <code>CONCLAVEHUB_PASSWORD</code>, then start ConclaveHub with${' '}
-          <code>--host 0.0.0.0</code>.
-        </li>
-        <li>
-          <strong>From anywhere:</strong> install Tailscale on both devices, run${' '}
-          <code>tailscale serve --bg ${location.port || '3155'}</code>, then open the address it prints and come back
-          here.
-        </li>
-      </ul>
-    </div>`;
+    return proMode
+      ? html`<div class="stack">
+          <p>
+            Connect Zero-VPN Relay above (or start Cloudflare Quick Tunnel under Advanced) to generate a phone QR code
+            automatically &mdash; no terminal needed.
+          </p>
+        </div>`
+      : html`<div class="stack">
+          <p>
+            Turn on <strong>Cloudflare Quick Tunnel</strong> in <strong>Settings &rarr; Remote access</strong> to
+            generate a QR code with no terminal needed.
+          </p>
+          <details class="st-more">
+            <summary>Terminal / Tailscale options</summary>
+            <ul class="st-steps">
+              <li>
+                <strong>Same Wi-Fi:</strong> set <code>CONCLAVEHUB_PASSWORD</code>, then start ConclaveHub with${' '}
+                <code>--host 0.0.0.0</code>.
+              </li>
+              <li>
+                <strong>From anywhere:</strong> install Tailscale on both devices, run${' '}
+                <code>tailscale serve --bg ${location.port || '3155'}</code>, then open the address it prints and come
+                back here.
+              </li>
+            </ul>
+          </details>
+        </div>`;
   const shown = pair.addresses.find((a) => a.url === url) ?? pair.addresses[0];
   return html`<div class="connect-device">
     <img

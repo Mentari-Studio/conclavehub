@@ -39,7 +39,22 @@ android {
         }
     }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("sideload") {
+            dimension = "distribution"
+            buildConfigField("boolean", "OTA_ENABLED", "true")
+        }
+        create("play") {
+            dimension = "distribution"
+            buildConfigField("boolean", "OTA_ENABLED", "false")
+        }
+    }
 
     // libtermux.so only backs TerminalSession (local process spawn), which this app never uses.
     packaging { jniLibs { excludes += "**/libtermux.so" } }

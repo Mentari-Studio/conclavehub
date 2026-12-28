@@ -38,6 +38,7 @@ export function channelHead({
   agents,
   meName,
   previewBtn,
+  onStartMeeting,
   channelRoom,
   amAdmin,
   id,
@@ -132,6 +133,39 @@ export function channelHead({
       </span>
       <span class="spacer"></span>
       ${!dm && !guest && previewBtn()}
+      ${!dm &&
+      !peer &&
+      !ch?.archived &&
+      !ch?.readOnly &&
+      onStartMeeting &&
+      ws.agents.length >= 2 &&
+      (amAdmin || (!guest && ws.membersWakeAgents)) &&
+      html`<button
+        type="button"
+        class="head-tool-btn"
+        title="Start a structured meeting with your agents"
+        aria-label="Start meeting"
+        onClick=${onStartMeeting}
+      >
+        <span class="head-tool-icon" aria-hidden="true">
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.75"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+            <circle cx="9" cy="7" r="4" />
+            <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+            <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+          </svg>
+        </span>
+        <span class="head-tool-label">Meet</span>
+      </button>`}
       ${!dm &&
       (() => {
         const canWatch = Boolean(channelRoom?.live || channelRoom?.needs);

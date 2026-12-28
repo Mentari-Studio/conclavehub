@@ -320,6 +320,11 @@
            placeholder="http://127.0.0.1:3155  or  https://your-box.ts.net" list="recent-list">
     <datalist id="recent-list"></datalist>
     <div id="recent" role="group" aria-label="Recent servers"></div>
+    <div class="inline" style="margin-top:8px;align-items:center">
+      <span class="sub" style="margin:0;flex:1">On this Wi-Fi</span>
+      <button class="secondary" id="lan-scan" type="button">Scan Wi-Fi</button>
+    </div>
+    <div id="lan-results" role="group" aria-label="Discovered servers on this network" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px"></div>
 
     <div id="login" hidden>
       <div class="row">
@@ -405,7 +410,8 @@
     localStop: $('local-stop'), localCheck: $('local-check'), localAgents: $('local-agents'),
     localFound: $('local-found'), localFoundNote: $('local-found-note'),
     localAlso: $('local-also'), localAlsoList: $('local-also-list'),
-    elsewhere: $('elsewhere'), ssh: $('ssh'), sshInstall: $('ssh-install'), copy: $('copy')
+    elsewhere: $('elsewhere'), ssh: $('ssh'), sshInstall: $('ssh-install'), copy: $('copy'),
+    lanScan: $('lan-scan'), lanResults: $('lan-results')
   };
   var manual = /[?&]manual=1/.test(location.search);
   // startUrl: the address the user asked to start ConclaveHub for ('' when this
@@ -426,8 +432,54 @@
     servers: [], busy: false, lastUrl: '', startUrl: '', suggestion: '',
     tab: 'local', askedFrom: 'local', askedFound: false, local: null, localChecking: false, opening: false,
     wait: null, waitTimer: 0, stoppedWaiting: false, gui: null, wantAgents: false,
-    reopen: false, startingLooks: 0, startingTimer: 0, clock: 0
+    reopen: false, startingLooks: 0, startingTimer: 0, clock: 0,
+    platform: 'macos', keychainSupported: true
   };
+  function machineCap() {
+    if (state.platform === 'windows') return 'This PC';
+    if (state.platform === 'linux') return 'This computer';
+    return 'This Mac';
+  }
+  function machineLow() {
+    if (state.platform === 'windows') return 'this PC';
+    if (state.platform === 'linux') return 'this computer';
+    return 'this Mac';
+  }
+  function applyPlatformCopy() {
+    var cap = machineCap();
+    var low = machineLow();
+    var headP = document.querySelector('header p');
+    if (headP) headP.textContent = 'Run ConclaveHub on ' + low + ', or connect to another machine';
+    els.tabLocal.textContent = cap;
+    var reachRadios = document.querySelectorAll('#wiz-reach .choice b');
+    if (reachRadios[0]) reachRadios[0].textContent = 'Only ' + low;
+    if (reachRadios[1]) reachRadios[1].textContent = cap + ' and my local network';
+    els.localInstall.textContent = 'Install ConclaveHub on ' + low;
+    var alsoHead = $('local-also-head');
+    if (alsoHead) alsoHead.textContent = 'Also running on ' + low;
+    els.start.textContent = 'Start ConclaveHub on ' + low;
+    els.wizTerminal.textContent = state.platform === 'macos'
+      ? 'Install in Terminal instead (asks for your Mac password)'
+      : 'Install in a terminal window instead';
+    var fsKbd = document.querySelector('.prefs kbd');
+    if (fsKbd) fsKbd.textContent = state.platform === 'macos' ? '\u2303\u2318F' : 'F11';
+    var rememberLabel = els.remember.closest('label');
+    if (!state.keychainSupported) {
+      els.remember.checked = false;
+      if (rememberLabel) rememberLabel.hidden = true;
+      if (!$('no-keychain')) {
+        var note = document.createElement('p');
+        note.id = 'no-keychain';
+        note.className = 'sub';
+        note.textContent = 'Passwords are not saved across restarts on this OS yet.';
+        els.login.appendChild(note);
+      }
+    } else if (rememberLabel) {
+      rememberLabel.hidden = false;
+      var existing = $('no-keychain');
+      if (existing) existing.remove();
+    }
+  }
   // While an install runs: how often to look, how long a finished install may
   // take to answer before Start is offered, and when to stop looking.
   var WAIT_POLL_MS = 3000;
@@ -850,7 +902,7 @@
       show.stop = true;
     } else if (!s) {
       dot = 'busy';
-      title = 'Looking for ConclaveHub on this Mac…';
+      title = 'Looking for ConclaveHub on ' + machineLow() + '…';
     } else if (s.installRunning && !answers(s)) {
       dot = 'busy';
       title = 'ConclaveHub is being installed in Terminal.';
@@ -858,14 +910,14 @@
       show.check = true;
     } else if (s.state === 'starting') {
       dot = 'busy';
-      title = 'ConclaveHub is starting on this Mac…';
+      title = 'ConclaveHub is starting on ' + machineLow() + '…';
       detail = 'It will answer at ' + s.url + ' in a moment.';
       show.check = true;
     } else if (s.state === 'runningElsewhere') {
       // Not at the address the app opens by default: each one gets a row.
       main = (s.found || []).filter(Boolean);
       dot = main.some(answers) ? 'ok' : 'warn';
-      title = 'ConclaveHub is already running on this Mac.';
+      title = 'ConclaveHub is already running on ' + machineLow() + '.';
       // No row: the app found the server's process, but no address to try.
       if (!main.length) {
         detail = 'The app could not find the address it listens at: connect to it under Another machine. ' +
@@ -874,39 +926,56 @@
       show.check = true;
     } else if (answers(s)) {
       dot = 'ok';
-      title = 'ConclaveHub is running on this Mac.';
+      title = 'ConclaveHub is running on ' + machineLow() + '.';
       detail = s.state === 'needsLogin'
         ? s.url + ' asks for a login: Open asks for the password.'
         : s.url + (s.version ? '  ·  version ' + s.version : '');
       show.open = true;
       also = otherServers(s);
     } else if (s.state === 'stopped') {
-      title = 'ConclaveHub is installed on this Mac, but not running.';
+      title = 'ConclaveHub is installed on ' + machineLow() + ', but not running.';
       if (s.daemon) {
-        detail = 'A system LaunchDaemon runs it, which an administrator starts: sudo launchctl kickstart -k system/com.conclavehub.web';
+        detail = state.platform === 'linux'
+          ? 'A system systemd service runs it, which an administrator starts: sudo systemctl restart conclavehub-web.service'
+          : 'A system LaunchDaemon runs it, which an administrator starts: sudo launchctl kickstart -k system/com.conclavehub.web';
       } else if (/^https:/i.test(s.url)) {
         detail = HTTPS_REFUSED;
       } else {
         detail = s.service
-          ? 'It is set up to start when you log in, but nothing answers at ' + s.url + '. Start asks launchd to run it now.'
+          ? (state.platform === 'linux'
+            ? 'It is set up to start when you log in, but nothing answers at ' + s.url + '. Start asks systemd to run it now.'
+            : 'It is set up to start when you log in, but nothing answers at ' + s.url + '. Start asks launchd to run it now.')
           : 'Start runs it in the background at ' + s.url + '.';
         show.start = true;
       }
       show.check = true;
     } else if (s.state === 'notInstalled') {
-      title = 'ConclaveHub is not installed on this Mac.';
-      detail = 'Install sets it up here in a few minutes, with no password and no Terminal. ' +
-        'ConclaveHub then runs in the background and starts when you log in, so your sessions keep running when this app is closed.';
-      show.install = true;
-      show.check = true;
+      if (state.platform === 'windows') {
+        title = 'ConclaveHub is not running on ' + machineLow() + '.';
+        detail = 'ConclaveHub’s local server runs in WSL2 on Windows. Install it in WSL2, or switch to Another machine to connect to a remote server.';
+        show.check = true;
+      } else {
+        title = 'ConclaveHub is not installed on ' + machineLow() + '.';
+        detail = 'Install sets it up here in a few minutes, with no password and no Terminal. ' +
+          'ConclaveHub then runs in the background and starts when you log in, so your sessions keep running when this app is closed.';
+        show.install = true;
+        show.check = true;
+      }
     } else if (!s.installed) {
       // Something else holds ConclaveHub's port; a fresh install takes the next free one.
       var other = s.outcome || {};
-      title = 'ConclaveHub is not installed on this Mac.';
-      detail = 'Something else answers at ' + s.url + (other.kind === 'notConclaveHub' ? ' (HTTP ' + other.status + ')' : '') +
-        ', so Install sets ConclaveHub up on the next free port: a few minutes, with no password and no Terminal.';
-      show.install = true;
-      show.check = true;
+      if (state.platform === 'windows') {
+        title = 'ConclaveHub is not running on ' + machineLow() + '.';
+        detail = 'Something else answers at ' + s.url + (other.kind === 'notConclaveHub' ? ' (HTTP ' + other.status + ')' : '') +
+          '. Install ConclaveHub in WSL2, or connect to another machine.';
+        show.check = true;
+      } else {
+        title = 'ConclaveHub is not installed on ' + machineLow() + '.';
+        detail = 'Something else answers at ' + s.url + (other.kind === 'notConclaveHub' ? ' (HTTP ' + other.status + ')' : '') +
+          ', so Install sets ConclaveHub up on the next free port: a few minutes, with no password and no Terminal.';
+        show.install = true;
+        show.check = true;
+      }
     } else {
       var o = s.outcome || {};
       dot = 'warn';
@@ -917,7 +986,7 @@
           (also.some(answers) ? 'the ConclaveHub listed below.' : 'ConclaveHub’s real address under Another machine.');
       } else {
         var e = explain[o.kind];
-        title = e ? e[1] : 'Could not reach ConclaveHub on this Mac.';
+        title = e ? e[1] : 'Could not reach ConclaveHub on ' + machineLow() + '.';
         detail = (explainLoopback[o.kind]) || (e ? e[2] : (o.detail || ''));
       }
       show.check = true;
@@ -1365,22 +1434,22 @@
     var name = agentName();
     var installingLead = 'You can close this window. The install keeps going, and the app picks it up when you open it again.';
     var copy = g.mode === 'agent' ? {
-      preparing: ['Looking at this Mac', 'Getting the list of coding agents and checking which ones are here.'],
+      preparing: ['Looking at ' + machineLow(), 'Getting the list of coding agents and checking which ones are here.'],
       prepareFailed: ['Could not get the list of coding agents', ''],
       agent: ['Add a coding agent', offeredAgents().length
-        ? 'Pick one to install on this Mac. It needs no password, and ConclaveHub keeps running.'
+        ? 'Pick one to install on ' + machineLow() + '. It needs no password, and ConclaveHub keeps running.'
         : installedAgents().length
-          ? 'Every coding agent this app can install is already on this Mac.'
-          : 'This app cannot install a coding agent on this Mac.'],
+          ? 'Every coding agent this app can install is already on ' + machineLow() + '.'
+          : 'This app cannot install a coding agent on ' + machineLow() + '.'],
       installing: ['Installing ' + name, installingLead],
       added: [name === 'a coding agent' ? 'The coding agent is installed' : name + ' is installed',
         'If ConclaveHub does not list it yet, reload it, or give it a few minutes. You sign in the first time you start it.'],
       failed: ['The install stopped', 'Its output is below. Try again, or follow the instructions on the agent’s own site.']
     }[step] : {
-      preparing: ['Looking at this Mac', 'Getting the installer and checking what is already here.'],
-      blocked: ['This Mac needs something first', ''],
+      preparing: ['Looking at ' + machineLow(), 'Getting the installer and checking what is already here.'],
+      blocked: [machineCap() + ' needs something first', ''],
       prepareFailed: ['Could not get the installer', ''],
-      agent: ['Choose a coding agent', 'ConclaveHub runs coding agents, and this Mac has none yet. Pick one to install with ConclaveHub. You can add more later.'],
+      agent: ['Choose a coding agent', 'ConclaveHub runs coding agents, and ' + machineLow() + ' has none yet. Pick one to install with ConclaveHub. You can add more later.'],
       reach: ['Who can reach ConclaveHub?', ''],
       installing: ['Installing ConclaveHub', installingLead],
       finishing: ['Starting ConclaveHub', 'ConclaveHub opens here as soon as it answers.'],
@@ -1626,6 +1695,9 @@
     onNative: function (msg) {
       switch (msg.type) {
         case 'init':
+          state.platform = typeof msg.platform === 'string' && msg.platform ? msg.platform : 'macos';
+          state.keychainSupported = msg.keychainSupported !== false;
+          applyPlatformCopy();
           state.servers = msg.servers || [];
           state.startUrl = '';
           setBusy(false);
@@ -1645,14 +1717,11 @@
           if (shown) choose(shown);
           var auto = !!(msg.autoConnect && !manual && !tooOld && !msg.starting && !msg.notice && state.servers[0]);
           if (targeted) auto = !!(msg.connectNow && !tooOld && !msg.starting && !msg.notice);
-          // The tab of that server; This Mac on a first run. An automatic
-          // connect opens ConclaveHub without looking at this Mac first: that look
-          // runs a few processes and asks the server once more, and it is only
-          // needed when the connect fails, which then asks for it.
-          selectTab(shown && !isLocalUrl(shown.url) ? 'remote' : 'local', auto);
+          var defaultRemote = (shown && !isLocalUrl(shown.url)) || (!shown && state.platform === 'windows');
+          selectTab(defaultRemote ? 'remote' : 'local', auto);
           if (msg.starting) {
             setBusy(true, false);
-            setStatus('busy', 'Starting ConclaveHub on this Mac…', msg.notice || '');
+            setStatus('busy', 'Starting ConclaveHub on ' + machineLow() + '…', msg.notice || '');
           } else if (msg.notice) {
             setStatus('warn', msg.notice);
           }
@@ -1694,7 +1763,7 @@
           break;
         case 'serverStarting':
           setBusy(true, false);
-          setStatus('busy', 'Starting ConclaveHub on this Mac…');
+          setStatus('busy', 'Starting ConclaveHub on ' + machineLow() + '…');
           break;
         case 'serverStartResult':
           onStartResult(msg);
@@ -1756,6 +1825,32 @@
           break;
         case 'copied':
           setStatus('ok', 'Copied.', 'Paste it into a terminal on the other machine.');
+          break;
+        case 'lanDiscovered':
+          els.lanScan.disabled = false;
+          els.lanScan.textContent = 'Scan Wi-Fi';
+          els.lanResults.replaceChildren();
+          var found = Array.isArray(msg.servers) ? msg.servers : [];
+          if (!found.length) {
+            var empty = document.createElement('span');
+            empty.className = 'sub';
+            empty.style.margin = '0';
+            empty.textContent = 'No servers found on this Wi-Fi.';
+            els.lanResults.appendChild(empty);
+          } else {
+            found.forEach(function (srv) {
+              var b = document.createElement('button');
+              b.type = 'button';
+              b.className = 'secondary';
+              b.textContent = (srv.name || 'ConclaveHub') + ' (' + srv.url.replace(/^https?:\/\//, '') + ')';
+              b.addEventListener('click', function () {
+                els.url.value = srv.url;
+                matchSaved();
+                connect();
+              });
+              els.lanResults.appendChild(b);
+            });
+          }
           break;
       }
     }
@@ -1859,6 +1954,12 @@
     if (ev.key === 'Enter') { ev.preventDefault(); installRemote(); }
   });
   els.copy.addEventListener('click', function () { post({ cmd: 'copyInstallCommand' }); });
+  els.lanScan.addEventListener('click', function () {
+    els.lanScan.disabled = true;
+    els.lanScan.textContent = 'Scanning…';
+    els.lanResults.replaceChildren();
+    post({ cmd: 'discoverLan' });
+  });
   $('docs').addEventListener('click', function (ev) { ev.preventDefault(); post({ cmd: 'openExternal', url: 'https://github.com/Mentari-Studio/conclavehub/wiki' }); });
 
   if (tooOld) {

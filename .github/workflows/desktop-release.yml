@@ -18,6 +18,10 @@ on:
         description: 'Tag name when publish_release is true (for example desktop-v0.1.0)'
         type: string
         default: ''
+      allow_unsigned:
+        description: 'Allow ad-hoc macOS build even when REQUIRE_MACOS_SIGNING=true'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -92,6 +96,8 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          REQUIRE_MACOS_SIGNING: ${{ vars.REQUIRE_MACOS_SIGNING }}
+          ALLOW_UNSIGNED: ${{ inputs.allow_unsigned }}
         run: |
           mkdir -p signed-out
           if [ -n "$MACOS_CERT_P12_BASE64" ] && [ -n "$MACOS_CERT_PASSWORD" ] && [ -n "$MACOS_SIGN_IDENTITY" ] && [ -n "$APPLE_ID" ] && [ -n "$APPLE_APP_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ]; then
@@ -108,10 +114,14 @@ jobs:
             mkdir -p unpacked
             ditto -x -k unsigned/ConclaveHub.app.zip unpacked
             SIGN_IDENTITY="$MACOS_SIGN_IDENTITY" ./scripts/sign-macos.sh unpacked/ConclaveHub.app signed-out
+          elif [ "$REQUIRE_MACOS_SIGNING" = "true" ] && [ "$ALLOW_UNSIGNED" != "true" ]; then
+            echo "::error::REQUIRE_MACOS_SIGNING is true, but not all 6 macOS signing/notarization secrets are configured." >&2
+            exit 1
           else
-            echo "Notice: macOS signing secrets are not all configured; publishing ad-hoc signed DMG."
+            echo "::warning::macOS signing secrets are not all configured; publishing ad-hoc signed DMG."
             cp unsigned/ConclaveHub.dmg signed-out/ConclaveHub.dmg
             cp unsigned/ConclaveHub.dmg.sha256 signed-out/ConclaveHub.dmg.sha256
+            echo "ad-hoc" > signed-out/UNSIGNED_MACOS.flag
           fi
 
       - name: Remove temporary signing keychain
@@ -190,20 +200,38 @@ jobs:
 
       - name: Build and package Windows preview zip
         shell: pwsh
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: |
           Remove-Item Env:CONCLAVEHUB_DESKTOP_INSTALLER_URL -ErrorAction SilentlyContinue
           Remove-Item Env:CONCLAVEHUB_DESKTOP_INSTALL_BRANCH -ErrorAction SilentlyContinue
           cargo build --locked --release
+          $exe = "target\release\conclavehub-desktop.exe"
+          if ($env:WINDOWS_CERT_PFX_BASE64 -and $env:WINDOWS_CERT_PASSWORD) {
+            $pfx = Join-Path $env:RUNNER_TEMP "win-cert.pfx"
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
+            $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+            if (-not $signtool) { throw "signtool.exe not found" }
+            & $signtool.FullName sign /f $pfx /p $env:WINDOWS_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $exe
+          } else {
+            Write-Host "::warning::Windows Authenticode secrets not configured; packaging unsigned preview exe."
+          }
           $stage = Join-Path $env:RUNNER_TEMP "conclavehub-desktop-windows-x64"
           Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Path $stage | Out-Null
-          Copy-Item "target\release\conclavehub-desktop.exe" (Join-Path $stage "conclavehub-desktop.exe")
+          Copy-Item $exe (Join-Path $stage "conclavehub-desktop.exe")
           Copy-Item "README.md" (Join-Path $stage "README.md")
           New-Item -ItemType Directory -Force -Path "dist" | Out-Null
           $zip = "dist\conclavehub-desktop-windows-x64.zip"
           Compress-Archive -Path "$stage\*" -DestinationPath $zip -Force
           $hash = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLower()
           "$hash  conclavehub-desktop-windows-x64.zip" | Out-File -FilePath "$zip.sha256" -Encoding ascii -NoNewline
+
+      - name: Clean temporary Windows signing certificate
+        if: always()
+        shell: pwsh
+        run: Remove-Item -Force (Join-Path $env:RUNNER_TEMP "win-cert.pfx") -ErrorAction SilentlyContinue
 
       - name: Upload Windows preview artifact
         uses: actions/upload-artifact@v4

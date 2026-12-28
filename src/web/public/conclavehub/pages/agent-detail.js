@@ -3,6 +3,7 @@
  */
 import { html, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
 import { ActionStatus, LoadStatus, PageHead, actionRequest, usePageAction } from '../page-controls.js';
+import { uiConfirm } from '../modal.js';
 import { BASE, link, navigate } from '../router.js';
 import { agentAvatar } from '../avatar.js';
 import { RoleOptions, useRoles } from '../wizard/team-options.js';
@@ -18,14 +19,71 @@ const AGENT_TABS = ['Overview', 'Personality', 'Memory', 'Skills', 'Activity'];
 
 const compactNumber = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
 
+function RenameAgentForm({ a, onSaved }) {
+  const [name, setName] = useState(a.name || '');
+  const action = usePageAction();
+  const save = (e) => {
+    e.preventDefault();
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    action.run('Saving…', async () => {
+      await actionRequest(
+        `api/agents/${enc(a.id)}`,
+        { method: 'PATCH', body: { name: trimmed } },
+        'Could not rename agent.'
+      );
+      await onSaved();
+      return 'Agent renamed.';
+    });
+  };
+  return html`<form class="stack" onSubmit=${save}>
+    <div class="field">
+      <label for="ag-rename-input">Agent name</label>
+      <input
+        id="ag-rename-input"
+        type="text"
+        maxlength="60"
+        required
+        value=${name}
+        onInput=${(e) => setName(e.currentTarget.value)}
+      />
+    </div>
+    <${ActionStatus} action=${action} />
+    <div class="pg-actions">
+      <button type="submit" class="btn primary" disabled=${!!action.busy || !name.trim()}>
+        ${action.busy || 'Save name'}
+      </button>
+    </div>
+  </form>`;
+}
+
 /** Four numbers, then one row per thing that can be changed. */
-function AgentOverview({ a, onSaved, onAppearanceSaved, sheet, setSheet }) {
+function AgentOverview({ a, onSaved, onAppearanceSaved, onDeleted, sheet, setSheet }) {
   const cat = useRoles();
   const role = cat.roles.find((r) => r.id === a.roleId);
+  const delAction = usePageAction();
   const close = () => setSheet('');
+  const remove = async () => {
+    const ok = await uiConfirm(`Delete ${a.name}? This cannot be undone.`, {
+      title: `Delete ${a.name}?`,
+      tone: 'danger',
+      confirmText: 'Delete agent',
+    });
+    if (!ok) return;
+    void delAction.run('Deleting…', async () => {
+      await actionRequest(`api/agents/${enc(a.id)}`, { method: 'DELETE' }, 'Could not delete agent.');
+      onDeleted?.();
+      navigate('/agents');
+    });
+  };
   return html`<${AgentNumbers} a=${a} />
     <${SettingSection} title=${`Set up ${a.name}`}>
       <${SettingList}>
+        <${SettingRow} title="Name" text=${a.name}>
+          <button type="button" class="btn small" aria-label="Rename agent" onClick=${() => setSheet('rename')}>
+            Rename
+          </button>
+        <//>
         <${SettingRow}
           media=${html`<img class="av" src=${agentAvatar(a)} alt="" width="44" height="44" />`}
           title="Avatar"
@@ -44,6 +102,16 @@ function AgentOverview({ a, onSaved, onAppearanceSaved, sheet, setSheet }) {
       <//>
     <//>
     <${AgentEngine} a=${a} onSaved=${onSaved} />
+    <${SettingSection} title="Danger zone" text="Removing an agent deletes its profile from this server.">
+      <${SettingList}>
+        <${SettingRow} title=${`Delete ${a.name}`} text="This cannot be undone.">
+          <button type="button" class="btn small danger" disabled=${!!delAction.busy} onClick=${remove}>
+            ${delAction.busy || 'Delete agent'}
+          </button>
+        <//>
+      <//>
+      <${ActionStatus} action=${delAction} />
+    <//>
     <details class="st-more">
       <summary>Technical details</summary>
       <dl class="facts">
@@ -55,6 +123,16 @@ function AgentOverview({ a, onSaved, onAppearanceSaved, sheet, setSheet }) {
         <dd>${a.tier || '—'}</dd>
       </dl>
     </details>
+    ${sheet === 'rename' &&
+    html`<${Sheet} title="Rename agent" onClose=${close}>
+      <${RenameAgentForm}
+        a=${a}
+        onSaved=${async () => {
+          await onAppearanceSaved();
+          close();
+        }}
+      />
+    <//>`}
     ${sheet === 'avatar' &&
     html`<${Sheet} wide title=${`${a.name}'s avatar`} onClose=${close}>
       <div class="stack">
@@ -312,6 +390,7 @@ export function AgentDetail({ id, initialTab, onChanged }) {
         sheet=${sheet}
         setSheet=${setSheet}
         onSaved=${reload}
+        onDeleted=${onChanged}
         onAppearanceSaved=${async () => {
           await reload();
           onChanged();

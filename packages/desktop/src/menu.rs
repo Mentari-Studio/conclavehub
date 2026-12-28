@@ -182,7 +182,12 @@ impl KeepAwakeMenu {
 
 fn build_keep_awake(config: &Config) -> muda::Result<(Submenu, KeepAwakeMenu)> {
     let settings = config.keep_awake;
-    let submenu = Submenu::new("Keep This Mac Awake", true);
+    let title = if cfg!(target_os = "macos") {
+        "Keep This Mac Awake"
+    } else {
+        "Keep This Computer Awake"
+    };
+    let submenu = Submenu::new(title, true);
     let mut modes = Vec::new();
     for mode in Mode::ALL {
         let item = CheckMenuItem::with_id(mode.menu_id(), mode.label(), true, settings.mode == mode, None);
@@ -275,30 +280,38 @@ pub fn build_menu(config: &Config) -> muda::Result<AppMenu> {
             ..Default::default()
         }),
     );
+    const PRIMARY: Modifiers = if cfg!(target_os = "macos") {
+        Modifiers::META
+    } else {
+        Modifiers::CONTROL
+    };
     let switch = MenuItem::with_id(
         menu_id::SWITCH,
         "Switch Server\u{2026}",
         true,
-        Some(Accelerator::new(Modifiers::META | Modifiers::SHIFT, Code::KeyO)),
+        Some(Accelerator::new(PRIMARY | Modifiers::SHIFT, Code::KeyO)),
     );
-    let app_menu = Submenu::with_items(
-        APP_NAME,
-        true,
-        &[
-            &about,
-            &PredefinedMenuItem::separator(),
-            &switch,
-            &MenuItem::with_id(menu_id::ADD_AGENT, "Add a Coding Agent to This Mac\u{2026}", true, None),
-            &PredefinedMenuItem::separator(),
-            &PredefinedMenuItem::services(None),
-            &PredefinedMenuItem::separator(),
-            &PredefinedMenuItem::hide(None),
-            &PredefinedMenuItem::hide_others(None),
-            &PredefinedMenuItem::show_all(None),
-            &PredefinedMenuItem::separator(),
-            &PredefinedMenuItem::quit(None),
-        ],
-    )?;
+    let add_agent_label = if cfg!(target_os = "macos") {
+        "Add a Coding Agent to This Mac\u{2026}"
+    } else {
+        "Add a Coding Agent\u{2026}"
+    };
+    let app_menu = Submenu::new(APP_NAME, true);
+    app_menu.append(&about)?;
+    app_menu.append(&PredefinedMenuItem::separator())?;
+    app_menu.append(&switch)?;
+    app_menu.append(&MenuItem::with_id(menu_id::ADD_AGENT, add_agent_label, true, None))?;
+    app_menu.append(&PredefinedMenuItem::separator())?;
+    #[cfg(target_os = "macos")]
+    {
+        app_menu.append(&PredefinedMenuItem::services(None))?;
+        app_menu.append(&PredefinedMenuItem::separator())?;
+        app_menu.append(&PredefinedMenuItem::hide(None))?;
+        app_menu.append(&PredefinedMenuItem::hide_others(None))?;
+        app_menu.append(&PredefinedMenuItem::show_all(None))?;
+        app_menu.append(&PredefinedMenuItem::separator())?;
+    }
+    app_menu.append(&PredefinedMenuItem::quit(None))?;
     // Right under "Add a Coding Agent to This Mac…".
     let keep_awake = match keep_awake::available() {
         true => {
@@ -337,7 +350,7 @@ pub fn build_menu(config: &Config) -> muda::Result<AppMenu> {
                 menu_id::RELOAD,
                 "Reload",
                 true,
-                Some(Accelerator::new(Modifiers::META, Code::KeyR)),
+                Some(Accelerator::new(PRIMARY, Code::KeyR)),
             ),
             &PredefinedMenuItem::separator(),
             &PredefinedMenuItem::fullscreen(None),
@@ -347,7 +360,7 @@ pub fn build_menu(config: &Config) -> muda::Result<AppMenu> {
                 menu_id::DEVTOOLS,
                 "Developer Tools",
                 true,
-                Some(Accelerator::new(Modifiers::META | Modifiers::ALT, Code::KeyI)),
+                Some(Accelerator::new(PRIMARY | Modifiers::ALT, Code::KeyI)),
             ),
         ],
     )?;
@@ -386,8 +399,8 @@ pub fn build_menu(config: &Config) -> muda::Result<AppMenu> {
         logo_switch = Some(switch);
         logo_lid = Some(lid);
     }
-    let cmd = |code| Some(Accelerator::new(Modifiers::META, code));
-    let cmd_shift = |code| Some(Accelerator::new(Modifiers::META | Modifiers::SHIFT, code));
+    let cmd = |code| Some(Accelerator::new(PRIMARY, code));
+    let cmd_shift = |code| Some(Accelerator::new(PRIMARY | Modifiers::SHIFT, code));
     let reopen = MenuItem::with_id(menu_id::TAB_REOPEN, "Reopen Closed Tab", false, cmd_shift(Code::KeyT));
     let server_menu = Submenu::with_items(
         "Server",
@@ -432,20 +445,23 @@ pub fn build_menu(config: &Config) -> muda::Result<AppMenu> {
             )
         })
         .collect();
-    let window_menu = Submenu::with_items(
-        "Window",
+    let window_menu = Submenu::new("Window", true);
+    window_menu.append(&PredefinedMenuItem::minimize(None))?;
+    window_menu.append(&PredefinedMenuItem::maximize(None))?;
+    window_menu.append(&PredefinedMenuItem::separator())?;
+    // Not the predefined Close Window: ⌘W / Ctrl+W closes a tab (Server menu),
+    // so closing the window is ⇧⌘W / Ctrl+Shift+W.
+    window_menu.append(&MenuItem::with_id(
+        menu_id::WINDOW_CLOSE,
+        "Close Window",
         true,
-        &[
-            &PredefinedMenuItem::minimize(None),
-            &PredefinedMenuItem::maximize(None),
-            &PredefinedMenuItem::separator(),
-            // Not the predefined Close Window: ⌘W closes a tab (Server menu),
-            // as in Safari, so closing the window is ⇧⌘W.
-            &MenuItem::with_id(menu_id::WINDOW_CLOSE, "Close Window", true, cmd_shift(Code::KeyW)),
-            &PredefinedMenuItem::separator(),
-            &PredefinedMenuItem::bring_all_to_front(None),
-        ],
-    )?;
+        cmd_shift(Code::KeyW),
+    ))?;
+    #[cfg(target_os = "macos")]
+    {
+        window_menu.append(&PredefinedMenuItem::separator())?;
+        window_menu.append(&PredefinedMenuItem::bring_all_to_front(None))?;
+    }
     let help_menu = Submenu::with_items(
         "Help",
         true,

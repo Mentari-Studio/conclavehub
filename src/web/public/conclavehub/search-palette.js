@@ -177,7 +177,7 @@ export function GlobalSearchPalette() {
       badge: 'Agent',
       title: a.name || a.id,
       sub: a.role || a.preferredCli || a.id,
-      run: () => go(`/agents?agent=${enc(a.id)}`),
+      run: () => go(`/agents/${enc(a.id)}`),
     })),
     ...matchedTasks.map((t) => ({
       key: `tk:${t.id}`,

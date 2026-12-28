@@ -104,7 +104,7 @@ export function PhoneNav({ badges = {}, admin }) {
 }
 
 /** Phones, on every page but a chat (its composer needs the room): the main places under the thumb; More opens the bar upward. */
-export function PhoneTabs({ badges = {} }) {
+export function PhoneTabs({ badges = {}, admin = false }) {
   const [open, setOpen] = useState(false);
   const [spaces, setSpaces] = useState(null);
   const ref = useRef(null);
@@ -158,7 +158,7 @@ export function PhoneTabs({ badges = {} }) {
             .filter(([p]) => !tabs.some(([t]) => t === p))
             .map(([p, label, d]) => tile(p, label, html`<${Icon} d=${d} size=${22} />`))}
         </ul>
-        <div class="phone-sheet-foot"><${StopButton} /></div>
+        ${admin && html`<div class="phone-sheet-foot"><${StopButton} /></div>`}
       </div>`}
     ${tabs.map(
       ([p, label, d]) =>

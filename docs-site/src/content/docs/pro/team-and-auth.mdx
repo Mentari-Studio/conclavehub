@@ -1,0 +1,44 @@
+---
+title: Team, SSO & Backups
+description: Manage multi-user seats, one-time invite links (no SMTP required), OIDC SSO, SMTP email, encrypted S3/R2 backups, and direct push alerts.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+All Self-Hosted Pro team administration lives in **Settings** — no hand-editing JSON or `.env` files required.
+
+## Users, seats & invite links
+
+Open **Settings → Users** to manage everyone on your server. A seat meter at the top tracks active accounts against your plan limit.
+
+- **Invite without SMTP:** Choose **Invite link** to generate a copyable, one-time sign-up link (email address optional). Share it over Slack, WhatsApp, or Signal and your teammate creates their account immediately.
+- **Invite by email:** Once SMTP is configured, send email invitations directly from the same dialog.
+- **Manage accounts:** Use each user's row menu to **Edit** role/name, **Reset password** (shows a persistent copyable credential box), **Block**, **Sign out** all devices, or **Delete**.
+
+## Single Sign-On (OIDC)
+
+Under **Settings → Authentication / SSO**, connect any OpenID Connect provider (Google Workspace, GitHub, Okta, Authentik, or Keycloak). Client secrets are stored encrypted at rest on your server.
+
+If an SSO login attempt fails, the login screen displays a clear banner explaining why so admins can verify callback URLs or allowed domains quickly.
+
+## Email server (SMTP)
+
+Configure your SMTP host, port, credentials, and sender address under **Settings → Email**. Use the inline recipient input and **Send test email** button to verify delivery to any address before inviting users.
+
+## Encrypted S3 / R2 backups
+
+Protect workspaces, memory, chats, and settings with automated offsite backups under **Settings → Backups**:
+
+- Supports AWS S3, Cloudflare R2, Backblaze B2, MinIO, and any S3-compatible bucket.
+- Credentials and archive payloads are encrypted at rest on your server before upload.
+- Restore directly from the browser using the one-click **Restore** action.
+
+## Direct push notifications & daily briefs
+
+- **Push notifications:** Pair Android clients with **UnifiedPush (ntfy)** (direct HTTPS dispatch from your Pro server, no FCM required) or configure a custom push relay inside **Settings → Push**.
+- **Scheduled daily briefs:** Let agents post concise daily progress summaries to a channel or email automatically.
+- **Audit log:** Track sign-ins, role changes, and administrative actions across the workspace.
+
+<Aside type="note">
+  CLI fallback: server owners can also manage local accounts via `conclavehub users add|passwd|list|rm` on the host machine. See [CLI Reference](/reference/cli/).
+</Aside>

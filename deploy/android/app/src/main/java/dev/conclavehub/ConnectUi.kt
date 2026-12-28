@@ -62,6 +62,7 @@ private fun rememberLocalNetwork(): Pair<Boolean, (() -> Unit) -> Unit> {
 @Composable
 internal fun WelcomeStep(api: Api, busy: Boolean, fail: (String) -> Unit, pair: (PairLink) -> Unit, connect: (String) -> Unit, type: (Boolean) -> Unit) {
     val (allowed, withNetwork) = rememberLocalNetwork()
+    val context = LocalContext.current
     val uri = LocalUriHandler.current
     val found = remember { mutableStateListOf<String>() }
     var looking by remember { mutableStateOf(false) }
@@ -69,15 +70,20 @@ internal fun WelcomeStep(api: Api, busy: Boolean, fail: (String) -> Unit, pair: 
     val scanner = rememberLauncherForActivityResult(ScanContract()) { result ->
         val text = result.contents ?: return@rememberLauncherForActivityResult
         val link = parsePairLink(text)
-        if (link == null) fail("That is not a ConclaveHub code. On your computer, open ConclaveHub and choose Connect phone or tablet.")
-        else withNetwork { pair(link) }
+        if (link != null) {
+            withNetwork { pair(link) }
+        } else {
+            val serverUrl = parseScannedServerUrl(text)
+            if (serverUrl != null) withNetwork { connect(serverUrl) }
+            else fail("That is not a ConclaveHub code. On your computer, open ConclaveHub and choose Connect phone or tablet.")
+        }
     }
     LaunchedEffect(search) {
         if (search == 0) return@LaunchedEffect
         found.clear()
         looking = true
         try {
-            api.discover { if (it !in found) found += it }
+            api.discover(context) { if (it !in found) found += it }
         } finally {
             looking = false
         }
@@ -113,7 +119,7 @@ internal fun WelcomeStep(api: Api, busy: Boolean, fail: (String) -> Unit, pair: 
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
                 WebIcon(COMPUTER_ICON, Web.accent)
-                Text("ConclaveHub at ${url.substringAfter("://").substringBefore(':')}", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                Text("ConclaveHub at ${url.substringAfter("://")}", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
                 Text("Connect", color = Web.accent, style = MaterialTheme.typography.labelLarge)
             }
         }
@@ -148,7 +154,7 @@ internal fun AddressStep(startPro: Boolean, busy: Boolean, clearError: () -> Uni
 
     Text("Where is your ConclaveHub?", style = MaterialTheme.typography.headlineSmall)
     Row(Modifier.fillMaxWidth().background(Web.surface3, Web.panel).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        listOf(false to "Free", true to "Pro").forEach { (value, label) ->
+        listOf(false to "Local / Custom URL", true to "Pro ID").forEach { (value, label) ->
             Box(
                 Modifier.weight(1f).heightIn(min = 44.dp).background(if (pro == value) Web.surface else Web.surface3, Web.row)
                     .selectable(pro == value, enabled = !busy, role = Role.Tab) { pro = value },
@@ -160,7 +166,7 @@ internal fun AddressStep(startPro: Boolean, busy: Boolean, clearError: () -> Uni
         WebField(id, { id = it }, Modifier.fillMaxWidth(), label = "Pro ID", enabled = !busy, singleLine = true,
             placeholder = { Text("my-server-1a2b") },
             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done), keyboardActions = done)
-        Text("Find it at conclavehub.com, in your account, under Address name. Pro on your own network without an ID? Use the Free tab.",
+        Text("Find it at conclavehub.com, in your account, under Address name. Using Pro on your own LAN or custom domain? Switch to Local / Custom URL.",
             style = MaterialTheme.typography.bodySmall, color = Web.muted)
     } else {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Bottom) {

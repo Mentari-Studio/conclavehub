@@ -274,6 +274,7 @@ describe('git worktrees on a real repository', () => {
       '/.opencode/plugin/conclavehub-turn-end.js',
       '/.agents/hooks.json',
       '/.cursor/hooks.json',
+      '/.github/hooks/conclavehub-live-room-activity.json',
     ]);
     expect(readFileSync(join(wtPath, 'a.txt'), 'utf-8')).toBe('1\n');
     expect(git(wtPath, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('worktree-fix-login');

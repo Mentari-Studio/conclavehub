@@ -67,6 +67,7 @@ export function MailServerSettings() {
   const [d, reload] = useApi('api/mail/smtp');
   const [v, setV] = useState(null);
   const [open, setOpen] = useState(false);
+  const [testTo, setTestTo] = useState('');
   const action = usePageAction();
   if (!d || d.error) return html`<${LoadStatus} value=${d} />`;
   const cur = v ?? { ...SMTP0, siteUrl: new URL(BASE, location.origin).href, ...(d ?? {}), password: '' };
@@ -85,11 +86,17 @@ export function MailServerSettings() {
       return 'Saved. Send a test to try it.';
     });
   };
-  const test = () =>
+  const test = (e) => {
+    e?.preventDefault?.();
     action.run('Sending…', async () => {
-      const r = await actionRequest('api/mail/test', { method: 'POST' }, 'Check the settings.');
+      const r = await actionRequest(
+        'api/mail/test',
+        { method: 'POST', body: testTo.trim() ? { to: testTo.trim() } : {} },
+        'Check the settings.'
+      );
       return `Sent a test email to ${r.json.data.to}.`;
     });
+  };
   const last = d?.last;
   const field = (id, label, input, hint) =>
     html`<div class="field">
@@ -105,9 +112,18 @@ export function MailServerSettings() {
         state=${html`<${State} tone=${!ready ? 'off' : last && !last.ok ? 'bad' : 'good'}
           >${!ready ? 'Not set up' : last && !last.ok ? 'Last email failed' : 'Ready'}<//
         >`}
+        below=${ready &&
+        html`<form class="st-add" onSubmit=${test}>
+          <input
+            type="email"
+            aria-label="Test email recipient"
+            placeholder="Test recipient (optional — uses your Notifications email)"
+            value=${testTo}
+            onInput=${(e) => setTestTo(e.currentTarget.value)}
+          />
+          <button class="btn small" disabled=${!!action.busy}>Send a test</button>
+        </form>`}
       >
-        ${ready &&
-        html`<button type="button" class="btn small" disabled=${!!action.busy} onClick=${test}>Send a test</button>`}
         <button
           type="button"
           class="btn small"

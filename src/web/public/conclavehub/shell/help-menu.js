@@ -6,14 +6,18 @@ import { BASE, link } from '../router.js';
 import { useDismiss } from '../page-controls.js';
 import { ICON, Icon } from '../chat/icons.js';
 
+const IS_MAC = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent || '');
+const MOD = IS_MAC ? '⌘' : 'Ctrl';
+
 /** Keyboard shortcuts that work now (Ctrl+/ opens this list). */
 const SHORTCUTS = [
-  ['Ctrl K', 'Jump to a channel or DM'],
-  ['Ctrl Shift F', 'Search this workspace'],
+  [`${MOD} K`, 'Global search & jump anywhere'],
+  [`${MOD} J`, 'Jump to a channel or DM in this workspace'],
+  [`${MOD} Shift F`, 'Search this workspace'],
   ['Alt ↑ / ↓', 'Previous / next channel'],
   ['Alt Shift ↑ / ↓', 'Previous / next unread channel'],
-  ['Ctrl /', 'Show keyboard shortcuts'],
-  ['Ctrl Alt ↑ / ↓', 'Previous / next workspace'],
+  [`${MOD} /`, 'Show keyboard shortcuts'],
+  [`${MOD} Alt ↑ / ↓`, 'Previous / next workspace'],
   ['Enter', 'Send the message'],
   ['Shift Enter', 'New line in the message'],
   ['↑ / ↓, Enter, Esc', 'Move, pick and close in the @mention list'],

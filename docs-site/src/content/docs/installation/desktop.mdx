@@ -1,0 +1,63 @@
+---
+title: Desktop App
+description: Install and configure ConclaveHub Desktop on macOS, Linux, and Windows (Preview).
+---
+
+import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
+
+ConclaveHub Desktop wraps your local or remote workspaces in a fast native window with multi-server tabs, Wi-Fi auto-discovery, and isolated per-server logins. Download installers from **[conclavehub.com/download](https://conclavehub.com/download)**.
+
+<Tabs syncKey="os">
+  <TabItem label="macOS">
+    **Requirements:** macOS 11.3+ (Universal binary for Apple Silicon and Intel).
+
+    1. Download `ConclaveHub.dmg` from [conclavehub.com/download](https://conclavehub.com/download).
+    2. Open the DMG and drag **ConclaveHub** into `/Applications`.
+    3. Launch **ConclaveHub**. It guides you through starting a local server or connecting to a remote host without opening Terminal.
+
+    <Aside type="caution">
+      If a release build is ad-hoc signed, Gatekeeper may warn on first launch. Right-click **ConclaveHub.app → Open** (macOS 14 and earlier), or open **System Settings → Privacy & Security → Open Anyway** (macOS 15+).
+    </Aside>
+  </TabItem>
+
+  <TabItem label="Linux">
+    **Requirements:** x86_64 Linux with GTK / WebKitGTK.
+
+    Choose the package format that fits your distro:
+
+    - **AppImage (portable):**
+      ```bash
+      chmod +x conclavehub-desktop-linux-x86_64.AppImage
+      ./conclavehub-desktop-linux-x86_64.AppImage
+      ```
+    - **Debian / Ubuntu (`.deb`):**
+      ```bash
+      sudo apt install ./conclavehub-desktop-linux-amd64.deb
+      ```
+    - **Tarball (`.tar.gz`):** Extract anywhere and run `conclavehub-desktop`.
+
+    On Linux, the desktop app automatically detects and manages the `conclavehub-web.service` systemd user unit, launches your preferred terminal emulator when needed, and keeps each server tab in an isolated WebKit storage directory so switching accounts never mixes cookies.
+  </TabItem>
+
+  <TabItem label="Windows (Preview)">
+    **Requirements:** Windows 10 (1809+) or Windows 11 (x64).
+
+    1. Download and extract `conclavehub-desktop-windows-x64.zip`.
+    2. Launch `conclavehub-desktop.exe`. The window opens on the **Remote** tab so you can connect immediately to a LAN host, a Pro server, or a WSL2 instance.
+
+    Want to run the ConclaveHub **server** directly on Windows? Open PowerShell and run:
+
+    ```powershell
+    irm https://conclavehub.com/install.ps1 | iex
+    ```
+
+    This installs Node.js 22 LTS (via `winget` if missing), installs `conclavehub` using native ConPTY (no tmux or WSL required for local sessions), and registers a Task Scheduler startup job. Use WSL2 if you specifically need tmux split panes, remote SSH sessions, or Docker sandboxes.
+  </TabItem>
+</Tabs>
+
+## Everyday desktop features
+
+- **Multi-server tabs:** Keep your personal local instance, a GPU workstation, and a team Pro server open side by side. Right-click any tab for native reload, switch, and close actions.
+- **Scan Wi-Fi (`mDNS`):** Open the Connect sheet and click **Scan Wi-Fi** to discover nearby ConclaveHub servers announcing `_conclavehub._tcp.local` on your LAN.
+- **Cross-platform shortcuts:** Keyboard shortcuts automatically use `⌘` on macOS and `Ctrl` on Linux/Windows.
+- **Isolated sessions:** Each server tab uses its own cookie and storage jar, so logging out or switching users on one server never affects another.

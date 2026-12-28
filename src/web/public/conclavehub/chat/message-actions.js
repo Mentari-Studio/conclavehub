@@ -198,7 +198,7 @@ export function MessageActions({ m, c, inThread, onEdit }) {
         ${c.following(m) ? 'Unfollow thread' : 'Follow thread'}
       </button>`}
       ${root &&
-      !m.channel === 'agent-chat' &&
+      m.channel !== 'agent-chat' &&
       html`<button type="button" role="menuitem" onClick=${run(() => c.markUnread(m))}>Mark as unread</button>`}
       <button type="button" role="menuitem" onClick=${() => setOpen('remind')}>Remind me… ›</button>
       <button type="button" role="menuitem" onClick=${run(() => c.forward(m))}>Forward…</button>

@@ -25,7 +25,7 @@ class NavigationTest {
 
     @Test
     fun backReturnsToChannelAfterSettingsAndSkipsReplacedForm() {
-        val nav = Nav {}
+        val nav = Nav(onSignedOut = {})
         val ws = Workspace("w", "Workspace", null, emptyList(), false)
         val general = Screen.Space(ws)
         val channel = Screen.Space(ws, "design")
@@ -51,11 +51,26 @@ class NavigationTest {
     @Test
     fun signOutClearsAuthenticatedHistory() {
         var signedOut = false
-        val nav = Nav { signedOut = true }
+        val nav = Nav(onSignedOut = { signedOut = true })
         nav.push(Screen.Global(Destination.Sessions))
         nav.signedOut()
 
         assertTrue(signedOut)
+        assertFalse(nav.canGoBack)
+        assertEquals(Screen.Home, nav.current)
+    }
+
+    @Test
+    fun switchAccountClearsHistoryWithoutSigningOut() {
+        var signedOut = false
+        var switched: SavedAccount? = null
+        val target = SavedAccount("https://other.example.com", "bob", "cmdt_bob", "tok_2", 999999L)
+        val nav = Nav(onSignedOut = { signedOut = true }, onSwitchAccount = { switched = it })
+        nav.push(Screen.Global(Destination.Sessions))
+        nav.switchAccount(target)
+
+        assertFalse(signedOut)
+        assertEquals(target, switched)
         assertFalse(nav.canGoBack)
         assertEquals(Screen.Home, nav.current)
     }

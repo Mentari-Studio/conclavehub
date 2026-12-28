@@ -2,7 +2,7 @@
  * @fileoverview Setup step: model providers and their keys.
  */
 import { html, useEffect, useRef, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
-import { uiAlert } from '../modal.js';
+import { uiAlert, uiConfirm } from '../modal.js';
 import { saveModelEndpoint } from '../model-setup.js';
 import { ActionStatus, actionRequest, usePageAction } from '../page-controls.js';
 import { SettingList, SettingRow, SettingSection, State } from '../settings-ui.js';
@@ -33,6 +33,7 @@ const PAID_PROVIDERS = [
     baseUrl: 'https://api.conclavehub.com/v1',
     keyLabel: 'Credits key',
     keyHint: 'sk-conclavehub-…',
+    keyUrl: 'https://conclavehub.com/app',
   },
   {
     id: 'anthropic-api',
@@ -41,6 +42,7 @@ const PAID_PROVIDERS = [
     baseUrl: 'https://api.anthropic.com',
     keyLabel: 'Anthropic API key',
     keyHint: 'sk-ant-…',
+    keyUrl: 'https://console.anthropic.com/settings/keys',
     authStyle: 'api-key',
   },
   {
@@ -50,6 +52,7 @@ const PAID_PROVIDERS = [
     baseUrl: 'https://api.openai.com',
     keyLabel: 'OpenAI API key',
     keyHint: 'sk-…',
+    keyUrl: 'https://platform.openai.com/api-keys',
   },
   {
     id: 'openrouter-paid',
@@ -58,6 +61,7 @@ const PAID_PROVIDERS = [
     baseUrl: 'https://openrouter.ai/api/v1',
     keyLabel: 'OpenRouter API key',
     keyHint: 'sk-or-v1-…',
+    keyUrl: 'https://openrouter.ai/keys',
   },
 ];
 
@@ -69,9 +73,11 @@ function EndpointForm({
   intro,
   fields,
   onSave,
+  onDelete,
   inWizard,
   tier,
   savedKeyAddress,
+  keyUrl,
   configured = false,
   modelCount = 0,
 }) {
@@ -120,8 +126,6 @@ function EndpointForm({
             `Connected to ${title}${res.count > 0 ? ` — ${res.count} model${res.count === 1 ? '' : 's'} ready.` : '.'}`,
           { title: `${title} connected`, tone: 'success', confirmText: 'Done' }
         );
-      } else if (res.err) {
-        void uiAlert(res.err, { title: `Could not connect ${title}`, tone: 'danger', confirmText: 'OK' });
       }
     } finally {
       lock.current = false;
@@ -177,6 +181,10 @@ function EndpointForm({
       </div>
       <form class="modal-sheet-body" onSubmit=${submit}>
         <p class="provider-card-desc">${intro}</p>
+        ${keyUrl &&
+        html`<p class="hint flush">
+          Need a key? <a href=${keyUrl} target="_blank" rel="noopener noreferrer">Get an API key ↗</a>
+        </p>`}
         <div class="model-fields">
           ${fields.map(
             (f) =>
@@ -200,6 +208,31 @@ function EndpointForm({
         <${ActionStatus} action=${{ busy: phase, result }} />
         ${tier && result.count > 0 && html`<p class="hint flush">${modelNextStep(tier, inWizard)}</p>`}
         <div class="picker-footer">
+          ${isConnected &&
+          onDelete &&
+          html`<button
+            type="button"
+            class="btn small danger"
+            disabled=${!!phase}
+            onClick=${async () => {
+              const ok = await uiConfirm(
+                `Disconnect ${title}? Saved API keys and discovered models for this provider will be removed.`,
+                { title: `Disconnect ${title}?`, tone: 'warn', confirmText: 'Disconnect' }
+              );
+              if (!ok) return;
+              setPhase('Disconnecting…');
+              try {
+                await onDelete();
+                setOpen(false);
+              } catch (err) {
+                setResult({ error: err?.message || `Could not disconnect ${title}.` });
+              } finally {
+                setPhase('');
+              }
+            }}
+          >
+            Disconnect
+          </button>`}
           <button type="button" class="btn small" disabled=${!!phase} onClick=${() => setOpen(false)}>Cancel</button>
           <button type="submit" class="btn small primary" disabled=${!!phase}>${phase || 'Save & test'}</button>
         </div>
@@ -234,8 +267,10 @@ export function ModelsStep({ inWizard = false }) {
   const [zen, setZen] = useState(null);
   const [updatedAt, setUpdatedAt] = useState(null);
   const [signIn, setSignIn] = useState(null);
+  const [openCodeInstalled, setOpenCodeInstalled] = useState(true);
   const listAction = usePageAction();
   const zenAction = usePageAction();
+  const openCodeAction = usePageAction();
   const load = () =>
     listAction.run('Loading…', async () => {
       const [epRes, cliRes] = await Promise.all([
@@ -244,6 +279,7 @@ export function ModelsStep({ inWizard = false }) {
       ]);
       setList(Array.isArray(epRes.json) ? epRes.json : (epRes.json?.data ?? []));
       if (cliRes?.json?.data) {
+        setOpenCodeInstalled(cliRes.json.data.some((c) => c.id === 'opencode' && c.installed && c.enabled !== false));
         setClis(
           cliRes.json.data.filter(
             (c) => c.kind === 'agent' && c.installed && c.enabled !== false && c.id !== 'opencode'
@@ -252,6 +288,23 @@ export function ModelsStep({ inWizard = false }) {
       }
       setUpdatedAt(Date.now());
     });
+  const installOpenCode = () =>
+    openCodeAction.run('Installing OpenCode CLI…', async () => {
+      const r = await fetch('api/clis/opencode/install', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      if (r.status === 403) {
+        await actionRequest('api/settings', { method: 'PUT', body: { cliManagementEnabled: true } });
+        await actionRequest('api/clis/opencode/install', { method: 'POST', body: {} });
+      } else if (!r.ok) {
+        const d = await r.json().catch(() => ({}));
+        throw new Error(d.error || 'Could not install OpenCode CLI.');
+      }
+      await Promise.all([load(), loadZen()]);
+      return 'OpenCode CLI installed. Free and local models are now ready.';
+    });
+  const removeEndpoint = async (id) => {
+    await actionRequest(`api/model-endpoints/${encodeURIComponent(id)}`, { method: 'DELETE' }, 'Could not disconnect provider.');
+    await load();
+  };
   const loadZen = () =>
     zenAction.run('Checking…', async () => {
       const r = await actionRequest('api/model-endpoints/opencode-zen/models', undefined, 'Select Check to retry.');
@@ -284,6 +337,7 @@ export function ModelsStep({ inWizard = false }) {
         configured=${Boolean(h?.apiKeySet)}
         modelCount=${h?.models?.length ?? 0}
         savedKeyAddress=${h?.apiKeySet ? h.baseUrl : undefined}
+        keyUrl=${p.keyUrl}
         intro=${p.intro}
         fields=${[
           {
@@ -305,6 +359,7 @@ export function ModelsStep({ inWizard = false }) {
           authStyle: p.authStyle ?? 'bearer',
           freeModelsOnly: false,
         }))}
+        onDelete=${() => removeEndpoint(p.id)}
       />`,
     };
   });
@@ -344,6 +399,7 @@ export function ModelsStep({ inWizard = false }) {
         modelCount=${h?.models?.length ?? 0}
         trainWarn=${p.mayTrain ? p.trainNote : ''}
         intro=${p.intro}
+        keyUrl=${p.keyUrl}
         savedKeyAddress=${keySaved ? p.baseUrl : undefined}
         fields=${[
           {
@@ -360,6 +416,7 @@ export function ModelsStep({ inWizard = false }) {
           authStyle: 'bearer',
           freeModelsOnly: p.freeModelsOnly,
         }))}
+        onDelete=${() => removeEndpoint(p.id)}
       />`,
     };
   });
@@ -382,6 +439,7 @@ export function ModelsStep({ inWizard = false }) {
         label: 'Local model',
         baseUrl: modelBaseAddress(v.baseUrl).replace(/\/v1$/, ''),
       }))}
+      onDelete=${() => removeEndpoint('local-llama')}
     />`,
   });
 
@@ -425,6 +483,18 @@ export function ModelsStep({ inWizard = false }) {
       <//>`}
     <//>
     ${list &&
+    !openCodeInstalled &&
+    (free.some((x) => x.on) || (zen && !zen.installed)) &&
+    html`<div class="pg-box stack" role="status">
+      <p class="hint flush">Free cloud and local models run through OpenCode CLI, which is not installed yet.</p>
+      <div class="pg-actions">
+        <button type="button" class="btn small primary" disabled=${!!openCodeAction.busy} onClick=${installOpenCode}>
+          ${openCodeAction.busy || 'Install OpenCode'}
+        </button>
+      </div>
+      <${ActionStatus} action=${openCodeAction} />
+    </div>`}
+    ${list &&
     html`${connected.length + others.length > 0 &&
     html`<${SettingSection} title="Connected" text="Ready for your agents.">
       <${SettingList}>
@@ -436,7 +506,22 @@ export function ModelsStep({ inWizard = false }) {
               title=${h.label}
               text=${`${(h.models || []).length} models`}
               state=${html`<${State} tone="good">Connected<//>`}
-            />`
+            >
+              <button
+                type="button"
+                class="btn small danger"
+                onClick=${async () => {
+                  const ok = await uiConfirm(`Disconnect ${h.label}?`, {
+                    title: `Disconnect ${h.label}?`,
+                    tone: 'warn',
+                    confirmText: 'Disconnect',
+                  });
+                  if (ok) void removeEndpoint(h.id);
+                }}
+              >
+                Disconnect
+              </button>
+            <//>`
         )}
       <//>
     <//>`}

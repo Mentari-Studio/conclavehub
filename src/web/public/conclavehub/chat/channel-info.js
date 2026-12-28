@@ -123,7 +123,7 @@ function WorkspacePeople({ wsId }) {
     ${data.canManage && html`<${InviteByEmail} wsId=${wsId} />`}`;
 }
 
-/** Pro: invite someone who has no account yet; the email's link makes it and joins this workspace. */
+/** Pro: invite someone who has no account yet; the link or email makes it and joins this workspace. */
 function InviteByEmail({ wsId }) {
   const [data, setData] = useState(null);
   const [email, setEmail] = useState('');
@@ -131,53 +131,99 @@ function InviteByEmail({ wsId }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
+  const [inviteLink, setInviteLink] = useState('');
+  const [copied, setCopied] = useState(false);
   const url = `api/workspaces/${enc(wsId)}/invites`;
   useEffect(() => {
     api(url).then((r) => r.ok && r.json.data.available && setData(r.json.data));
   }, [wsId]);
   if (!data) return null;
+  const canCreateLink = data.canCreateLink !== false;
   const send = async (e) => {
     e.preventDefault();
+    if (!email.trim()) return;
     setErr('');
     setMsg('');
+    setInviteLink('');
     setBusy(true);
-    const r = await api(url, { method: 'POST', body: { email: email.trim(), guest: asGuest } });
+    const r = await api(url, { method: 'POST', body: { email: email.trim(), guest: asGuest, delivery: 'email' } });
     setBusy(false);
     if (!r.ok) return setErr(errorText(r, 'Could not send it.'));
     setData(r.json.data);
     setMsg(`Invite sent to ${email.trim()}.`);
     setEmail('');
   };
+  const createLink = async () => {
+    setErr('');
+    setMsg('');
+    setCopied(false);
+    setBusy(true);
+    const body = { delivery: 'link', guest: asGuest, ...(email.trim() ? { email: email.trim() } : {}) };
+    const r = await api(url, { method: 'POST', body });
+    setBusy(false);
+    if (!r.ok) return setErr(errorText(r, 'Could not create link.'));
+    setData(r.json.data);
+    const target = r.json.data.invitePath || r.json.data.inviteUrl || '';
+    const full = target ? new URL(target.replace(/^\/+/, ''), new URL(BASE, location.origin)).href : '';
+    setInviteLink(full);
+    setMsg('One-time invite link created. Works once and for 7 days.');
+    setEmail('');
+  };
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(inviteLink);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      /* selectable fallback */
+    }
+  };
   const cancel = async (i) => {
     const r = await api(`${url}/${enc(i.id)}`, { method: 'DELETE' });
     if (!r.ok) return setErr(errorText(r, 'Could not cancel it.'));
     setData(r.json.data);
   };
-  return html`<h4>Invite by email</h4>
-    ${!data.canInvite
-      ? html`<p class="meta">Set up the email server first (Settings → Email server).</p>`
-      : html`<form class="row-btns start" onSubmit=${send}>
-          <label class="sr-only" for="ws-invite">Email address to invite</label>
-          <input
-            id="ws-invite"
-            type="email"
-            placeholder="name@example.com"
-            value=${email}
-            onInput=${(e) => setEmail(e.currentTarget.value)}
-          />
-          <label class="check">
-            <input type="checkbox" checked=${asGuest} onChange=${(e) => setAsGuest(e.currentTarget.checked)} />
-            As guest
-          </label>
-          <button class="btn small" disabled=${busy || !email.trim()}>${busy ? 'Sending…' : 'Send invite'}</button>
-        </form>`}
+  return html`<h4>Invite someone</h4>
+    ${(data.canInvite || canCreateLink) &&
+    html`<form
+      class="row-btns start"
+      onSubmit=${(e) => {
+        if (data.canInvite) return send(e);
+        e.preventDefault();
+        void createLink();
+      }}
+    >
+      <label class="sr-only" for="ws-invite">Email address to invite</label>
+      <input
+        id="ws-invite"
+        type="email"
+        placeholder=${data.canInvite ? 'name@example.com' : 'Email (optional for link)'}
+        value=${email}
+        onInput=${(e) => setEmail(e.currentTarget.value)}
+      />
+      <label class="check">
+        <input type="checkbox" checked=${asGuest} onChange=${(e) => setAsGuest(e.currentTarget.checked)} />
+        As guest
+      </label>
+      ${data.canInvite
+        ? html`<button class="btn small" disabled=${busy || !email.trim()}>${busy ? 'Sending…' : 'Send email'}</button>
+            <button type="button" class="btn small" disabled=${busy} onClick=${createLink}>Create link</button>`
+        : html`<button class="btn small" disabled=${busy}>${busy ? 'Creating…' : 'Create invite link'}</button>`}
+    </form>`}
+    ${!data.canInvite &&
+    html`<p class="meta">Email invites unlock once the email server is set up (Settings → Email server).</p>`}
+    ${inviteLink &&
+    html`<div class="row-btns start">
+      <input class="grow mono" type="text" readonly aria-label="One-time invite link" value=${inviteLink} />
+      <button type="button" class="btn small" onClick=${copyLink}>${copied ? 'Copied' : 'Copy'}</button>
+    </div>`}
     ${data.invites.length > 0 &&
     html`<ul class="ch-members">
       ${data.invites.map(
         (i) =>
           html`<li key=${i.id}>
             <span class="grow"
-              >${i.email}${i.guest && html` <span class="tag">Guest</span>`}
+              >${i.email || 'One-time invite link'}${i.guest && html` <span class="tag">Guest</span>`}
               <span class="meta"
                 >${' · waiting, link works until ' + new Date(i.expiresAt).toLocaleDateString()}</span
               ></span
@@ -185,7 +231,7 @@ function InviteByEmail({ wsId }) {
             <button
               type="button"
               class="linkish small"
-              aria-label=${'Cancel invite for ' + i.email}
+              aria-label=${'Cancel invite for ' + (i.email || 'invite link')}
               onClick=${() => cancel(i)}
             >
               Cancel

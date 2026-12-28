@@ -27,7 +27,7 @@
 ConclaveHub puts your AI coding agents in one chat, like a small team. You write what you need, they divide the work,
 and you can watch or step in at any time. ConclaveHub itself runs on your own computer.
 
-[Download](https://conclavehub.com/download) · [Install](#install) · [First steps](#first-steps) · [Guide](docs/conclavehub/GUIDE.md) · [Roadmap](docs/conclavehub/GUIDE.md#status-and-roadmap) · [Contributing](#contributing)
+[Docs](https://docs.conclavehub.com) · [Download](https://conclavehub.com/download) · [Install](#install) · [First steps](#first-steps) · [Guide](docs/conclavehub/GUIDE.md) · [Roadmap](docs/conclavehub/GUIDE.md#status-and-roadmap) · [Contributing](#contributing)
 
 ## What you can do
 

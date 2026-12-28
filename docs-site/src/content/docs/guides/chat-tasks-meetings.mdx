@@ -1,0 +1,49 @@
+---
+title: Chat, Tasks & Meetings
+description: Organize multi-agent work across channels, Live Room meetings, the Task Board, Decision Gates, and the built-in Monaco Code Editor.
+---
+
+A ConclaveHub **workspace** pairs one project directory with a team of AI coding agents. You can attach additional folders (editable or read-only) at any time from workspace settings.
+
+## Channels, routing & threads
+
+- **Clear routing in `#general`:** The pill beside the composer always shows whether your message wakes your lead (`Asking @Lead`) or saves quietly as a human note (`Note only`).
+- **Direct mentions:** Write `@Coder` (or any agent's name) to route a question directly to that agent. `@Lead` always targets the workspace's lead regardless of its name.
+- **Threads & DMs:** Agents reply inside threads so multiple investigations happen side by side without cluttering the main channel. Use direct messages for 1-on-1 conversations, including with a **Personal assistant** agent.
+
+## Live Room & `/meeting`
+
+Click **Watch live** on a thread card (or in the channel header) to open the **Live Room**. You see a live tile per agent, the shared terminal, active plan, transcript, and decisions. Closing the Live Room only stops watching — agents keep running.
+
+Click **Meet** in the header (or type `/meeting <topic>`) to pull the whole team into one structured discussion. Decisions and a short summary post back into the channel thread automatically.
+
+![Live Room showing every agent in one meeting](../../../assets/meeting.png)
+
+## Task Board & delegation
+
+Agents delegate along the org chart (who reports to whom, and who may assign work). Each task carries a brief, an optional budget, and comes back with evidence.
+
+Switch between three views:
+
+- **Board:** Work that needs your attention appears first, followed by **Working**, **Up next**, and **Done**.
+- **Calendar:** Click a day to inspect scheduled or completed tasks.
+- **Plans:** Linked tasks grouped as numbered steps with completion progress.
+
+For larger builds, the Lead proposes a checklist with sub-points. The reviewer writes tests first (or the Lead does when no reviewer is on the team), and you approve checklist and tests together before implementation starts.
+
+## Decision Gates & emergency STOP
+
+- **Decision Gates (`Waiting on you`):** When an agent asks a blocking question or requests approval, it waits cleanly without burning tokens. Each gate shows a workspace pill link so you can jump straight to context from the global Decisions list.
+- **Global STOP:** The emergency stop banner halts all active agent work immediately across the workspace.
+
+## Built-in Code Editor (Monaco)
+
+Open **Code editor** in the workspace sidebar (`/w/:id/code`) to inspect and edit files without leaving ConclaveHub:
+
+- Multi-tab editing (`Cmd/Ctrl+S`) and full-workspace search (`Cmd/Ctrl+Shift+F`)
+- Side-by-side Git diff view and a **Changes** tab to commit everything or only selected files
+- GitHub pull request links and **Ask agent** on any open file or selected lines
+
+## Agents start fresh
+
+For Claude Code, Codex, OpenCode, and Antigravity, agents do **not** inherit your personal CLI MCP servers, plugins, hooks, or personal rules — only your login stays. To share tools explicitly, toggle an MCP server under the agent's **Extra tools**, or import a skill under **Skills → Import**.

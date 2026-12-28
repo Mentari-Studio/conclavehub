@@ -38,6 +38,31 @@ function AnnouncementBar() {
   </div>`;
 }
 
+/** Persistent top banner whenever emergency STOP is active. */
+function EstopBanner({ admin }) {
+  const [on, setOn] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const load = () => api('api/agents/estop').then((r) => r.ok && setOn(!!r.json?.data?.active));
+    void load();
+    return reloadOn(['data:agents'], load);
+  }, []);
+  if (!on) return null;
+  const resume = async () => {
+    setBusy(true);
+    const r = await api('api/agents/estop', { method: 'POST', body: { on: false } });
+    setBusy(false);
+    if (r.ok) setOn(!!r.json?.data?.active);
+  };
+  return html`<div class="announce is-estop" role="alert">
+    <span class="grow">Emergency STOP is active — all agents are paused.</span>
+    ${admin &&
+    html`<button type="button" class="btn small" disabled=${busy} onClick=${resume}>
+      ${busy ? 'Resuming…' : 'Resume agents'}
+    </button>`}
+  </div>`;
+}
+
 /** Says that the page is not live right now; a short drop stays silent. */
 function OfflineBar({ live }) {
   const [late, setLate] = useState(false);
@@ -70,6 +95,7 @@ export function GlobalHeader({ me, shell, children }) {
       </div>
     </header>
     <${ProBanner} me=${me} />
+    <${EstopBanner} admin=${me?.role === 'admin'} />
     <${OfflineBar} live=${shell?.live} />
     <${AnnouncementBar} />`;
 }

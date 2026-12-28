@@ -222,7 +222,7 @@ export function ModelPrioritySettings({ onNext }) {
       <button
         type="button"
         class="btn small primary"
-        disabled=${!!action.busy || !currentLead.length}
+        disabled=${!!action.busy || (!currentLead.length && !currentWorker.length)}
         onClick=${saveGlobal}
       >
         ${action.busy || 'Save priorities'}

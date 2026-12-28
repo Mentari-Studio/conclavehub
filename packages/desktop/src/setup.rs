@@ -4,7 +4,7 @@
 //! (`gui_install.rs`); the Terminal installs are in `terminal_install.rs`.
 
 use std::collections::HashMap;
-use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -240,6 +240,60 @@ pub fn login_for(
     Some((username, password))
 }
 
+/// Parse a systemd unit file (`conclavehub-web.service`) into `ServiceConfig`.
+pub fn parse_systemd_service(text: &str) -> ServiceConfig {
+    let mut env = HashMap::new();
+    let mut exec_args: Vec<String> = Vec::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("Environment=") {
+            let trimmed = rest.trim();
+            let unquoted = if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
+                trimmed[1..trimmed.len() - 1]
+                    .replace(r#"\""#, "\"")
+                    .replace(r"\\", "\\")
+            } else {
+                trimmed.to_string()
+            };
+            if let Some((k, v)) = unquoted.split_once('=') {
+                env.insert(k.trim().to_string(), v.to_string());
+            }
+        } else if let Some(rest) = line.strip_prefix("ExecStart=") {
+            exec_args = rest
+                .split_whitespace()
+                .map(|tok| tok.trim_matches('"').to_string())
+                .collect();
+        }
+    }
+    let var = |key: &str| env.get(key).filter(|v| !v.is_empty()).cloned();
+    let refs: Vec<&str> = exec_args.iter().map(String::as_str).collect();
+    let after_web = refs
+        .iter()
+        .position(|a| *a == "web")
+        .map_or(&[][..], |i| &refs[i + 1..]);
+    let flags = WebFlags {
+        port: var("CONCLAVEHUB_PORT"),
+        base: var("CONCLAVEHUB_BASE_URL"),
+        https: false,
+    }
+    .read(after_web);
+    ServiceConfig {
+        port: flags
+            .port
+            .and_then(|p| p.trim().parse::<u16>().ok())
+            .filter(|p| *p > 0)
+            .unwrap_or(DEFAULT_PORT),
+        base_path: normalize_base_path(flags.base.as_deref().unwrap_or("")),
+        https: flags.https,
+        username: var("CONCLAVEHUB_USERNAME"),
+        password: var("CONCLAVEHUB_PASSWORD"),
+        daemon: false,
+    }
+}
+
 fn agent_path(home: &Path) -> PathBuf {
     home.join("Library/LaunchAgents").join(format!("{SERVICE_LABEL}.plist"))
 }
@@ -249,7 +303,16 @@ fn daemon_path() -> PathBuf {
     PathBuf::from(format!("/Library/LaunchDaemons/{SERVICE_LABEL}.plist"))
 }
 
-/// The local ConclaveHub's launchd job, if there is one this app can read.
+fn systemd_user_unit_path(home: &Path) -> PathBuf {
+    home.join(".config/systemd/user/conclavehub-web.service")
+}
+
+fn systemd_system_unit_path() -> PathBuf {
+    PathBuf::from("/etc/systemd/system/conclavehub-web.service")
+}
+
+/// The local ConclaveHub's launchd job (macOS) or systemd unit (Linux), if present.
+#[cfg(target_os = "macos")]
 pub fn read_service() -> Option<ServiceConfig> {
     let home = dirs::home_dir()?;
     let agent = agent_path(&home);
@@ -265,7 +328,34 @@ pub fn read_service() -> Option<ServiceConfig> {
     None
 }
 
+#[cfg(target_os = "linux")]
+pub fn read_service() -> Option<ServiceConfig> {
+    let home = dirs::home_dir()?;
+    let user_unit = systemd_user_unit_path(&home);
+    if user_unit.is_file() {
+        if let Ok(text) = std::fs::read_to_string(&user_unit) {
+            return Some(parse_systemd_service(&text));
+        }
+    }
+    let sys_unit = systemd_system_unit_path();
+    if sys_unit.is_file() {
+        if let Ok(text) = std::fs::read_to_string(&sys_unit) {
+            return Some(ServiceConfig {
+                daemon: true,
+                ..parse_systemd_service(&text)
+            });
+        }
+    }
+    None
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub fn read_service() -> Option<ServiceConfig> {
+    None
+}
+
 /// One launchd job file, read with `plutil` (XML or binary plist alike).
+#[cfg(target_os = "macos")]
 fn read_service_file(path: &Path) -> Option<ServiceConfig> {
     let out = Command::new("/usr/bin/plutil")
         .args(["-convert", "json", "-o", "-"])
@@ -304,7 +394,8 @@ pub fn local_login(url: &Url) -> Option<(String, String)> {
 
 /// This user's processes, as `ps` lists them: (pid, command line).
 pub fn list_processes() -> Vec<(u32, String)> {
-    let Ok(out) = Command::new("/bin/ps")
+    let ps = if cfg!(target_os = "macos") { "/bin/ps" } else { "ps" };
+    let Ok(out) = Command::new(ps)
         .args(["-x", "-ww", "-o", "pid=", "-o", "command="])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -364,7 +455,7 @@ pub fn install_in_progress(command: &str) -> Option<Option<u16>> {
     let script = format!("{LOCAL_SCRIPT_NAME}-");
     if words.iter().any(|w| {
         let n = basename(w);
-        n.starts_with(&script) && n.ends_with(".command")
+        n.starts_with(&script) && (n.ends_with(".command") || n.ends_with(".sh"))
     }) {
         return Some(None);
     }
@@ -429,7 +520,58 @@ pub fn parse_lsof(text: &str) -> Vec<Listener> {
     found
 }
 
+/// Parse `/proc/net/tcp` or `/proc/net/tcp6` for LISTEN sockets (`st == "0A"`),
+/// returning `inode -> (host, port)`.
+pub fn parse_proc_net_tcp(text: &str, ipv6: bool) -> HashMap<u64, (String, u16)> {
+    let mut map = HashMap::new();
+    for line in text.lines().skip(1) {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() < 10 || cols[3] != "0A" {
+            continue;
+        }
+        let Some((ip_hex, port_hex)) = cols[1].split_once(':') else {
+            continue;
+        };
+        let Ok(port) = u16::from_str_radix(port_hex, 16) else {
+            continue;
+        };
+        let Ok(inode) = cols[9].parse::<u64>() else {
+            continue;
+        };
+        let host = if !ipv6 {
+            let Ok(word) = u32::from_str_radix(ip_hex, 16) else {
+                continue;
+            };
+            Ipv4Addr::from(word.to_ne_bytes()).to_string()
+        } else if ip_hex.len() == 32 {
+            let mut bytes = [0u8; 16];
+            let mut ok = true;
+            for i in 0..4 {
+                if let Ok(word) = u32::from_str_radix(&ip_hex[i * 8..(i + 1) * 8], 16) {
+                    bytes[i * 4..(i + 1) * 4].copy_from_slice(&word.to_ne_bytes());
+                } else {
+                    ok = false;
+                    break;
+                }
+            }
+            if !ok {
+                continue;
+            }
+            let addr = Ipv6Addr::from(bytes);
+            match addr.to_ipv4_mapped() {
+                Some(v4) => v4.to_string(),
+                None => format!("[{addr}]"),
+            }
+        } else {
+            continue;
+        };
+        map.insert(inode, (host, port));
+    }
+    map
+}
+
 /// The TCP ports the given processes listen on.
+#[cfg(target_os = "macos")]
 fn listeners(pids: &[u32]) -> Vec<Listener> {
     if pids.is_empty() {
         return Vec::new();
@@ -445,6 +587,56 @@ fn listeners(pids: &[u32]) -> Vec<Listener> {
         return Vec::new();
     };
     parse_lsof(&String::from_utf8_lossy(&out.stdout))
+}
+
+#[cfg(target_os = "linux")]
+fn listeners(pids: &[u32]) -> Vec<Listener> {
+    if pids.is_empty() {
+        return Vec::new();
+    }
+    let mut sockets = std::fs::read_to_string("/proc/net/tcp")
+        .map(|t| parse_proc_net_tcp(&t, false))
+        .unwrap_or_default();
+    if let Ok(t6) = std::fs::read_to_string("/proc/net/tcp6") {
+        sockets.extend(parse_proc_net_tcp(&t6, true));
+    }
+    if sockets.is_empty() {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    for &pid in pids {
+        let Ok(entries) = std::fs::read_dir(format!("/proc/{pid}/fd")) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(target) = std::fs::read_link(entry.path()) else {
+                continue;
+            };
+            let Some(name) = target.to_str() else {
+                continue;
+            };
+            let Some(inode) = name
+                .strip_prefix("socket:[")
+                .and_then(|s| s.strip_suffix(']'))
+                .and_then(|s| s.parse::<u64>().ok())
+            else {
+                continue;
+            };
+            if let Some((host, port)) = sockets.get(&inode) {
+                found.push(Listener {
+                    pid,
+                    host: host.clone(),
+                    port: *port,
+                });
+            }
+        }
+    }
+    found
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn listeners(_pids: &[u32]) -> Vec<Listener> {
+    Vec::new()
 }
 
 /// Whether one of `found` answers 127.0.0.1:`port` (bound to it, or to every
@@ -730,7 +922,9 @@ pub fn inspect(depth: Depth) -> LocalStatus {
     let on_disk = install_complete
         || app.join("dist/index.js").is_file()
         || agent_path(&home).is_file()
-        || daemon_path().is_file();
+        || daemon_path().is_file()
+        || systemd_user_unit_path(&home).is_file()
+        || systemd_system_unit_path().is_file();
     let installed = answers(&outcome)
         || !servers.is_empty()
         || on_disk
@@ -773,8 +967,9 @@ pub fn already_running() -> Option<String> {
     } else {
         at.join(", ")
     };
+    let machine = crate::tabs::LOCAL_MACHINE_NAME.to_ascii_lowercase();
     Some(format!(
-        "A ConclaveHub server is already running on this Mac ({where_}). Starting another one would take over its sessions: connect to it instead, or stop it first."
+        "A ConclaveHub server is already running on {machine} ({where_}). Starting another one would take over its sessions: connect to it instead, or stop it first."
     ))
 }
 
@@ -797,6 +992,12 @@ pub fn start_local(url: &Url) -> Result<String, String> {
     }
     match read_service() {
         Some(s) if served_by(&s, url) => {
+            if cfg!(target_os = "linux") {
+                if s.daemon {
+                    return Err("A system systemd service runs ConclaveHub on this computer; an administrator starts it: sudo systemctl restart conclavehub-web.service".into());
+                }
+                return start_systemd_user(s.port);
+            }
             if s.daemon {
                 return Err(format!(
                     "A system LaunchDaemon runs ConclaveHub on this Mac; an administrator starts it: sudo launchctl kickstart -k system/{SERVICE_LABEL}"
@@ -806,6 +1007,37 @@ pub fn start_local(url: &Url) -> Result<String, String> {
         }
         _ => local_server::start(url),
     }
+}
+
+#[cfg(target_os = "linux")]
+fn start_systemd_user(port: u16) -> Result<String, String> {
+    let run = Command::new("systemctl")
+        .args(["--user", "restart", "conclavehub-web.service"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output();
+    match run {
+        Ok(o) if o.status.success() => {}
+        Ok(o) => {
+            let said = String::from_utf8_lossy(&o.stderr).trim().to_string();
+            return Err(format!("systemd did not start ConclaveHub: {said}"));
+        }
+        Err(e) => return Err(format!("Could not run systemctl: {e}")),
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
+        if !port_free(port) {
+            return Ok("systemd started ConclaveHub (conclavehub-web.service).".into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Err("systemd started ConclaveHub, but it did not answer within 30 seconds. Check journalctl --user -u conclavehub-web.".into())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn start_systemd_user(_port: u16) -> Result<String, String> {
+    Err("systemd is only available on Linux.".into())
 }
 
 /// `launchctl kickstart` the LaunchAgent if launchd has it loaded, else
@@ -1619,5 +1851,46 @@ mod tests {
         assert_eq!(pick_port(|_| true), 3155);
         assert_eq!(pick_port(|p| p >= 3157), 3157);
         assert_eq!(pick_port(|_| false), 3155);
+    }
+
+    #[test]
+    fn parses_systemd_unit_environment_and_flags() {
+        let unit = r#"
+[Unit]
+Description=ConclaveHub Web Server
+
+[Service]
+ExecStart=/usr/bin/node /home/me/.conclavehub/app/dist/index.js web --port 4010 --base-url /hub
+Environment=CONCLAVEHUB_PORT=3155
+Environment="CONCLAVEHUB_PASSWORD=s\"ecret\\pass"
+Environment=CONCLAVEHUB_USERNAME=alice
+"#;
+        let cfg = parse_systemd_service(unit);
+        assert_eq!(cfg.port, 4010);
+        assert_eq!(cfg.base_path, "/hub");
+        assert_eq!(cfg.username.as_deref(), Some("alice"));
+        assert_eq!(cfg.password.as_deref(), Some("s\"ecret\\pass"));
+        assert!(!cfg.daemon);
+    }
+
+    #[test]
+    fn parses_proc_net_tcp_listen_entries() {
+        let v4 = "\
+  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+   0: 0100007F:0C53 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 424242 1 0 100 0
+   1: 0100007F:0C54 0100007F:C000 01 00000000:00000000 00:00000000 00000000  1000        0 999999 1 0 100 0
+";
+        let m4 = parse_proc_net_tcp(v4, false);
+        assert_eq!(m4.get(&424242), Some(&("127.0.0.1".to_string(), 3155)));
+        assert!(!m4.contains_key(&999999));
+
+        let v6 = "\
+  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+   0: 00000000000000000000000001000000:0C53 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 515151 1 0 100 0
+   1: 0000000000000000FFFF00000100007F:0FA0 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 616161 1 0 100 0
+";
+        let m6 = parse_proc_net_tcp(v6, true);
+        assert_eq!(m6.get(&515151), Some(&("[::1]".to_string(), 3155)));
+        assert_eq!(m6.get(&616161), Some(&("127.0.0.1".to_string(), 4000)));
     }
 }

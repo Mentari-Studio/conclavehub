@@ -106,10 +106,12 @@ export function Composer({
   onEditLast,
   crew = false, // show the choice between the team and one agent
   lead = false, // the workspace has a lead: offer @Lead
+  autoLead = false, // #general: route plain messages to @Lead unless toggled to Note only
   children,
 }) {
   const crewKey = 'conclavehub-one-agent:' + wsId;
   const [oneAgent, setOneAgent] = useState(() => crew && lsGet(crewKey) === '1');
+  const [askLead, setAskLead] = useState(true);
   const prefs = usePrefs();
   // `draftKey` is "ws:channel" or "ws:channel:thread". Drafts written per device before 2026-12-02 win once.
   const [text, setText] = useState(
@@ -397,8 +399,10 @@ export function Composer({
     setErr('');
     setNote('');
     setPop('');
+    const finalText =
+      autoLead && askLead && t && !t.startsWith('/') && !/(^|\s)@[\w-]+/i.test(t) ? `@Lead ${t}` : t;
     const r = await onSend(
-      t,
+      finalText,
       ready.map((f) => f.name),
       { ...prio, ...(crew && oneAgent && { oneAgent: true }), ...opts, clientMsgId: clientMsgIdRef.current }
     );
@@ -788,6 +792,20 @@ export function Composer({
           onClick=${() => (lsSet(crewKey, oneAgent ? '0' : '1'), setOneAgent(!oneAgent))}
         >
           <${Icon} d=${oneAgent ? CICON.one : CICON.team} size=${16} /> ${oneAgent ? 'One agent' : 'Team'}
+        </button>`}
+        ${autoLead &&
+        html`<button
+          type="button"
+          role="switch"
+          class="composer-crew"
+          aria-checked=${askLead}
+          aria-label="Route messages to Lead automatically"
+          title=${askLead
+            ? 'Normal messages in #general go to @Lead. Click to post a silent note instead.'
+            : 'Posting without waking any agent. Click to route messages to @Lead.'}
+          onClick=${() => setAskLead((v) => !v)}
+        >
+          ${askLead ? 'Asking @Lead' : 'Note only'}
         </button>`}
         <button
           type="button"

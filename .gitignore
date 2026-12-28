@@ -14,6 +14,7 @@ node_modules
 
 # Build output
 dist/
+docs-site/.astro/
 
 # Vendored frontend deps (generated from node_modules by postinstall/build)
 src/web/public/vendor/

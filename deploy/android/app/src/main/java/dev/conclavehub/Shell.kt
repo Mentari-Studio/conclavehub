@@ -197,12 +197,26 @@ internal fun Shell(
         apiAttempt(nav, {}) { JSONArray(api.get("api/tasks")).objects { it }.count { it.optString("state") == "failed" } }
             ?.let { globalBadges[Destination.Tasks] = it }
     }
+    suspend fun loadActivityBadge() {
+        val approvals = if (account.admin) apiAttempt(nav, {}) {
+            JSONObject(api.get("api/approvals")).optJSONArray("approvals").objects { it }.count { it.optString("kind") != "idle" }
+        } ?: 0 else 0
+        val decisions = if (account.admin) apiAttempt(nav, {}) {
+            parseDecisionGates(api.get("api/decisions?status=pending")).size
+        } ?: 0 else 0
+        val due = apiAttempt(nav, {}) {
+            val now = System.currentTimeMillis()
+            JSONArray(api.get("api/me/reminders")).objects { it }.count { it.optLong("due") <= now }
+        } ?: 0
+        globalBadges[Destination.Activity] = approvals + decisions + due
+        globalBadges[Destination.Assistant] = approvals + decisions + due
+    }
     LaunchedEffect(ready, live.generation, api.notifyRevision) {
         if (ready) loadMentions()
     }
     LaunchedEffect(ready, live.generation) {
         if (!ready) return@LaunchedEffect
-        launch { OtaUpdater.check(api, context, silent = true) }
+        if (BuildConfig.OTA_ENABLED) launch { OtaUpdater.check(api, context, silent = true) }
         if (account.admin) {
             launch { loadTaskBadge() }
             launch {
@@ -216,16 +230,8 @@ internal fun Shell(
             }
         }
         while (true) {
-            val approvals = if (account.admin) apiAttempt(nav, {}) {
-                JSONObject(api.get("api/approvals")).optJSONArray("approvals").objects { it }.count { it.optString("kind") != "idle" }
-            } ?: 0 else 0
-            val due = apiAttempt(nav, {}) {
-                val now = System.currentTimeMillis()
-                JSONArray(api.get("api/me/reminders")).objects { it }.count { it.optLong("due") <= now }
-            } ?: 0
-            globalBadges[Destination.Activity] = approvals + due
-            globalBadges[Destination.Assistant] = approvals + due
-            delay(10_000)
+            loadActivityBadge()
+            delay(15_000)
         }
     }
     LaunchedEffect(destination, workspaces, ready) {
@@ -245,6 +251,7 @@ internal fun Shell(
         if (!ready) return@LaunchedEffect
         var mentionTimer: Job? = null
         var taskTimer: Job? = null
+        var activityTimer: Job? = null
         live.events.collect { (name, event) ->
             if (name == "chat:message" || name == "chat:read") {
                 mentionTimer?.cancel()
@@ -253,6 +260,10 @@ internal fun Shell(
             if (name == "agent:task") {
                 taskTimer?.cancel()
                 taskTimer = launch { delay(250); loadTaskBadge() }
+            }
+            if (name in setOf("approval:pending", "approval:resolved", "decision:pending", "decision:answered")) {
+                activityTimer?.cancel()
+                activityTimer = launch { delay(250); loadActivityBadge() }
             }
             if (name == "android:update") {
                 OtaUpdater.onServerUpdate(context, event)
@@ -365,7 +376,7 @@ internal fun Shell(
                     }
                 }
             }
-            OtaUpdateBanner(api, context, scope)
+            if (BuildConfig.OTA_ENABLED) OtaUpdateBanner(api, context, scope, focused)
             actionError?.let { message ->
                 AlertDialog(onDismissRequest = { actionError = null }, text = { Text(message) },
                     confirmButton = { QuietButton({ actionError = null }) { Text("Close") } })
@@ -520,8 +531,13 @@ private fun ShortcutsDialog(close: () -> Unit) {
 }
 
 @Composable
-private fun OtaUpdateBanner(api: Api, context: android.content.Context, scope: kotlinx.coroutines.CoroutineScope) {
+private fun OtaUpdateBanner(api: Api, context: android.content.Context, scope: kotlinx.coroutines.CoroutineScope, focused: Boolean) {
     val st = OtaUpdater.state
+    LaunchedEffect(focused, st) {
+        if (focused && st is OtaState.NeedsPermission && context.packageManager.canRequestPackageInstalls()) {
+            OtaUpdater.downloadAndInstall(api, context, st.release)
+        }
+    }
     val release = when (st) {
         is OtaState.Available -> st.release
         is OtaState.NeedsPermission -> st.release

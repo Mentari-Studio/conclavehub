@@ -52,6 +52,13 @@ export function channelView({
   slashList,
   sendTyping,
 }) {
+  const autoLead =
+    channel === 'general' &&
+    !dm &&
+    !peer &&
+    !ch?.readOnly &&
+    Boolean(ws.lead) &&
+    (amAdmin || (!guest && ws.membersWakeAgents));
   return html`${CH_VIEWS.has(side?.kind)
     ? html`<div
         class=${'ch-view' + (side.kind === 'session' ? ' is-session' : '')}
@@ -103,7 +110,9 @@ export function channelView({
                   ? 'Work agents hand to each other shows up here, one thread per task.'
                   : ch?.readOnly
                     ? 'Only you post here. Agents can read it but never answer or write.'
-                    : `Write here to talk to the team. ${ws.lead ? '@Lead gives work to the team; ' : ''}@mention an agent to ask them directly. A message that names nobody wakes no agent.`}
+                    : autoLead
+                      ? 'Messages you send here go to @Lead automatically unless you switch to Note only or @mention another agent.'
+                      : `Write here to talk to the team. ${ws.lead ? '@Lead gives work to the team; ' : ''}@mention an agent to ask them directly. A message that names nobody wakes no agent.`}
           </p>
           ${!dm &&
           !ch?.archived &&
@@ -169,12 +178,15 @@ export function channelView({
             ? `Announce in #${chName(channel)} (agents read, never reply)`
             : !amAdmin && (guest || !ws.membersWakeAgents)
               ? `Message #${chName(channel)} (agents answer only admins here)`
-              : `Message #${chName(channel)}${ws.lead ? ', @Lead to give work' : ''}`}
+              : autoLead
+                ? `Message #${chName(channel)} (goes to @Lead automatically)`
+                : `Message #${chName(channel)}${ws.lead ? ', @Lead to give work' : ''}`}
         wsId=${id}
         agents=${peer ? NO_AGENTS : agents}
         key=${'c-' + channel}
         draftKey=${draftPrefix(id) + channel}
         lead=${!dm && !peer && !!ws.lead}
+        autoLead=${autoLead}
         crew=${!dm && !peer && !ch?.readOnly && !!ws.lead && ws.agents.length > 1}
         onEditLast=${() => {
           const last = [...msgs.messages]

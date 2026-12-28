@@ -51,8 +51,10 @@ export function WorkspaceAdvanced({ ws }) {
   const [wvUrl, setWvUrl] = useState('');
   const [activeFrame, setActiveFrame] = useState(null);
   const [designMode, setDesignMode] = useState(false);
+  const [designErr, setDesignErr] = useState('');
   const [pickedEl, setPickedEl] = useState(null);
   const [designNote, setDesignNote] = useState('');
+  const [showAllDiff, setShowAllDiff] = useState(false);
   const frameRef = useRef(null);
   const action = usePageAction();
 
@@ -60,6 +62,7 @@ export function WorkspaceAdvanced({ ws }) {
     if (!designMode || !activeFrame?.embedUrl) return;
     const iframe = frameRef.current;
     if (!iframe) return;
+    setDesignErr('');
     let cleanup = () => {};
     const bind = () => {
       try {
@@ -107,7 +110,10 @@ export function WorkspaceAdvanced({ ws }) {
           doc.removeEventListener('click', onClick, true);
         };
       } catch {
-        /* cross-origin frame cannot be inspected directly */
+        setDesignErr(
+          'This preview is on a different origin and blocks element picking. Use a local app URL proxied through ConclaveHub.'
+        );
+        setDesignMode(false);
       }
     };
     bind();
@@ -166,7 +172,9 @@ export function WorkspaceAdvanced({ ws }) {
         (a) => `- ${a.file ? `\`${a.file}\`` : `line ${a.idx}`} (\`${a.code.trim().slice(0, 80)}\`): ${a.comment}`
       );
       const leadMention = ws.lead ? `@${ws.lead} ` : '';
-      const text = `${leadMention}Review notes for worktree \`${diffView.name}\`:\n${lines.join('\n')}`;
+      const label = titleOf(diffView.name);
+      const ref = label === diffView.name ? `\`${diffView.name}\`` : `"${label}" (\`${diffView.name}\`)`;
+      const text = `${leadMention}Review notes for ${ref}:\n${lines.join('\n')}`;
       await actionRequest(
         `api/workspaces/${enc(ws.id)}/channels/general/messages`,
         { method: 'POST', body: { text } },
@@ -260,12 +268,18 @@ export function WorkspaceAdvanced({ ws }) {
     action.run('Loading changes…', async () => {
       const r = await api(`api/cases/${enc(ws.caseName)}/worktrees/${enc(wtName)}/diff`);
       if (!r.ok) throw new Error(errorText(r, 'Could not load worktree diff.'));
+      setShowAllDiff(false);
       setDiffView({ name: wtName, ...(unwrap(r) ?? {}) });
       return '';
     });
 
-  const mergeWorktree = (wtName) =>
-    action.run('Merging…', async () => {
+  const mergeWorktree = async (wtName) => {
+    const sure = await uiConfirm(
+      `Merge changes from "${titleOf(wtName)}" into your main project branch and remove this work copy?`,
+      { title: `Merge "${titleOf(wtName)}"?`, confirmText: 'Merge' }
+    );
+    if (!sure) return;
+    await action.run('Merging…', async () => {
       const endpoint = `api/cases/${enc(ws.caseName)}/worktrees/${enc(wtName)}/merge`;
       let r = await api(endpoint, { method: 'POST', body: { cleanup: true } });
       if (!r.ok) {
@@ -286,6 +300,7 @@ export function WorkspaceAdvanced({ ws }) {
       await reloadWt();
       return `Merged "${titleOf(wtName)}" into the project.`;
     });
+  };
 
   return html`<div class="stack">
     <${ActionStatus} action=${action} />
@@ -356,15 +371,16 @@ export function WorkspaceAdvanced({ ws }) {
       </form>`}
     <//>
     ${diffView &&
-    html`<${Sheet} title=${`Changes: ${titleOf(diffView.name)}`} wide onClose=${() => setDiffView(null)}>
-      <div class="stack">
-        <${ActionStatus} action=${action} />
-        ${diffView.stat && html`<pre class="mono ws-diff-stat">${diffView.stat}</pre>`}
-        <p class="hint">Press a line to write a note about it for the agent.</p>
-        <div class="ws-diff">
-          ${parseDiffLines(diffView.diff || 'No changes.')
-            .slice(0, 250)
-            .map(
+    (() => {
+      const diffLines = parseDiffLines(diffView.diff || 'No changes.');
+      const shownLines = showAllDiff ? diffLines : diffLines.slice(0, 250);
+      return html`<${Sheet} title=${`Changes: ${titleOf(diffView.name)}`} wide onClose=${() => setDiffView(null)}>
+        <div class="stack">
+          <${ActionStatus} action=${action} />
+          ${diffView.stat && html`<pre class="mono ws-diff-stat">${diffView.stat}</pre>`}
+          <p class="hint">Press a line to write a note about it for the agent.</p>
+          <div class="ws-diff">
+            ${shownLines.map(
               (ln) =>
                 html`<button
                   key=${ln.idx}
@@ -376,55 +392,63 @@ export function WorkspaceAdvanced({ ws }) {
                   ${String(ln.idx).padStart(3, ' ')} | ${ln.text}
                 </button>`
             )}
+          </div>
+          ${!showAllDiff &&
+          diffLines.length > 250 &&
+          html`<div class="pg-actions">
+            <button type="button" class="btn small" onClick=${() => setShowAllDiff(true)}>
+              Showing 250 of ${diffLines.length} lines — Show all
+            </button>
+          </div>`}
+          ${selectedLine &&
+          html`<form
+            class="pg-actions"
+            onSubmit=${(e) => {
+              e.preventDefault();
+              if (!noteDraft.trim()) return;
+              setAnnotations((prev) => [
+                ...prev,
+                { idx: selectedLine.idx, file: selectedLine.file, code: selectedLine.text, comment: noteDraft.trim() },
+              ]);
+              setNoteDraft('');
+              setSelectedLine(null);
+            }}
+          >
+            <input
+              class="grow"
+              aria-label="Your note"
+              placeholder=${`Comment on ${selectedLine.file || 'line ' + selectedLine.idx}…`}
+              value=${noteDraft}
+              onInput=${(e) => setNoteDraft(e.currentTarget.value)}
+            />
+            <button class="btn small primary" disabled=${!noteDraft.trim()}>Add note</button>
+          </form>`}
+          ${annotations.length > 0 &&
+          html`<ul class="list">
+            ${annotations.map(
+              (a, i) =>
+                html`<li key=${i} class="panel pg-row-between">
+                  <span class="meta"><strong>${a.file || `L${a.idx}`}:</strong> ${a.comment}</span>
+                  <button
+                    type="button"
+                    class="btn small"
+                    aria-label="Remove this note"
+                    onClick=${() => setAnnotations((prev) => prev.filter((_, idx) => idx !== i))}
+                  >
+                    ×
+                  </button>
+                </li>`
+            )}
+          </ul>`}
+          ${annotations.length > 0 &&
+          html`<div class="pg-actions">
+            <button type="button" class="btn primary" disabled=${!!action.busy} onClick=${sendAnnotations}>
+              Send ${annotations.length === 1 ? '1 note' : `${annotations.length} notes`} to the agent
+            </button>
+          </div>`}
         </div>
-        ${selectedLine &&
-        html`<form
-          class="pg-actions"
-          onSubmit=${(e) => {
-            e.preventDefault();
-            if (!noteDraft.trim()) return;
-            setAnnotations((prev) => [
-              ...prev,
-              { idx: selectedLine.idx, file: selectedLine.file, code: selectedLine.text, comment: noteDraft.trim() },
-            ]);
-            setNoteDraft('');
-            setSelectedLine(null);
-          }}
-        >
-          <input
-            class="grow"
-            aria-label="Your note"
-            placeholder=${`Comment on ${selectedLine.file || 'line ' + selectedLine.idx}…`}
-            value=${noteDraft}
-            onInput=${(e) => setNoteDraft(e.currentTarget.value)}
-          />
-          <button class="btn small primary" disabled=${!noteDraft.trim()}>Add note</button>
-        </form>`}
-        ${annotations.length > 0 &&
-        html`<ul class="list">
-          ${annotations.map(
-            (a, i) =>
-              html`<li key=${i} class="panel pg-row-between">
-                <span class="meta"><strong>${a.file || `L${a.idx}`}:</strong> ${a.comment}</span>
-                <button
-                  type="button"
-                  class="btn small"
-                  aria-label="Remove this note"
-                  onClick=${() => setAnnotations((prev) => prev.filter((_, idx) => idx !== i))}
-                >
-                  ×
-                </button>
-              </li>`
-          )}
-        </ul>`}
-        ${annotations.length > 0 &&
-        html`<div class="pg-actions">
-          <button type="button" class="btn primary" disabled=${!!action.busy} onClick=${sendAnnotations}>
-            Send ${annotations.length === 1 ? '1 note' : `${annotations.length} notes`} to the agent
-          </button>
-        </div>`}
-      </div>
-    <//>`}
+      <//>`;
+    })()}
 
     <${SettingSection}
       title="Preview another web address"
@@ -469,12 +493,26 @@ export function WorkspaceAdvanced({ ws }) {
           type="button"
           class=${'btn small' + (designMode ? ' primary' : '')}
           aria-pressed=${designMode}
-          onClick=${() => setDesignMode((v) => !v)}
+          onClick=${() => {
+            setDesignErr('');
+            setDesignMode((v) => !v);
+          }}
         >
           ${designMode ? 'Now press something in the preview' : 'Choose an element to change'}
         </button>
-        <button type="button" class="btn small" onClick=${() => setActiveFrame(null)}>Close preview</button>
+        <button
+          type="button"
+          class="btn small"
+          onClick=${() => {
+            setDesignErr('');
+            setDesignMode(false);
+            setActiveFrame(null);
+          }}
+        >
+          Close preview
+        </button>
       </div>`}
+      ${designErr && html`<p class="error" role="alert">${designErr}</p>`}
       ${activeFrame &&
       html`<div class="stack">
         <iframe ref=${frameRef} title=${activeFrame.name} src=${activeFrame.embedUrl} class="ws-app-frame" />

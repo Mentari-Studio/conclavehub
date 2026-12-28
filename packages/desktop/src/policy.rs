@@ -645,6 +645,8 @@ pub enum ConnectCmd {
     },
     /// Put the install one-liner on the clipboard.
     CopyInstallCommand,
+    /// Scan the local network for ConclaveHub servers via mDNS.
+    DiscoverLan,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -715,6 +717,7 @@ enum RawConnect {
         target: String,
     },
     CopyInstallCommand,
+    DiscoverLan,
 }
 
 #[derive(Deserialize)]
@@ -807,6 +810,7 @@ pub fn parse_ipc(frame_url: &str, body: &str, phase: &Phase, is_main_window: boo
                 ConnectCmd::InstallRemote { target }
             }
             RawConnect::CopyInstallCommand => ConnectCmd::CopyInstallCommand,
+            RawConnect::DiscoverLan => ConnectCmd::DiscoverLan,
             _ => return None,
         };
         return Some(Ipc::Connect(cmd));

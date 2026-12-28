@@ -1,0 +1,148 @@
+:root {
+  --sl-font: 'DM Sans', system-ui, -apple-system, sans-serif;
+  --sl-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  --ch-gold: #f0b44c;
+  --ch-teal-dark: #095f69;
+  --ch-chrome: #0e2a30;
+}
+
+/* Dark theme (Starlight default) */
+:root,
+:root[data-theme='dark'] {
+  --sl-color-accent-low: #0d3238;
+  --sl-color-accent: #2bb5c0;
+  --sl-color-accent-high: #a6edf2;
+  --sl-color-white: #f2f9fa;
+  --sl-color-gray-1: #dbe8ea;
+  --sl-color-gray-2: #b4c8cc;
+  --sl-color-gray-3: #839ea3;
+  --sl-color-gray-4: #4d676c;
+  --sl-color-gray-5: #223b40;
+  --sl-color-gray-6: #10272c;
+  --sl-color-black: #081518;
+  --sl-color-bg: #081518;
+  --sl-color-bg-nav: #0b1c20;
+  --sl-color-bg-sidebar: #0b1c20;
+  --sl-color-hairline: #18363d;
+  --sl-color-hairline-light: #18363d;
+  --sl-color-hairline-shade: #061013;
+}
+
+/* Light theme */
+:root[data-theme='light'] {
+  --sl-color-accent-low: #dff3f5;
+  --sl-color-accent: #0b7480;
+  --sl-color-accent-high: #074750;
+  --sl-color-white: #0e2a30;
+  --sl-color-gray-1: #1e3b41;
+  --sl-color-gray-2: #39555c;
+  --sl-color-gray-3: #5c757b;
+  --sl-color-gray-4: #8ca1a6;
+  --sl-color-gray-5: #c9d9dc;
+  --sl-color-gray-6: #eef6f7;
+  --sl-color-gray-7: #f7fbfb;
+  --sl-color-black: #ffffff;
+  --sl-color-bg: #ffffff;
+  --sl-color-bg-nav: #f7fbfb;
+  --sl-color-bg-sidebar: #f7fbfb;
+  --sl-color-hairline: #d3e3e6;
+  --sl-color-hairline-light: #e2ecef;
+  --sl-color-hairline-shade: #d3e3e6;
+}
+
+h1,
+h2,
+h3,
+.hero h1,
+.site-title {
+  font-family: 'Bricolage Grotesque', var(--sl-font);
+  letter-spacing: -0.02em;
+}
+
+/* Subtle aurora teal hero aura */
+[data-has-hero] .page {
+  background-image:
+    radial-gradient(ellipse 75% 42% at 50% -6%, rgba(43, 181, 192, 0.22), transparent 68%),
+    radial-gradient(ellipse 40% 28% at 88% 4%, rgba(240, 180, 76, 0.12), transparent 70%);
+  background-repeat: no-repeat;
+}
+
+:root[data-theme='light'] [data-has-hero] .page {
+  background-image:
+    radial-gradient(ellipse 75% 42% at 50% -6%, rgba(11, 116, 128, 0.12), transparent 68%),
+    radial-gradient(ellipse 40% 28% at 88% 4%, rgba(240, 180, 76, 0.14), transparent 70%);
+}
+
+/* Hero image framing */
+.hero > img {
+  width: 100%;
+  max-width: 540px;
+  border-radius: 14px;
+  border: 1px solid var(--sl-color-hairline);
+  box-shadow: 0 22px 48px -20px rgba(0, 0, 0, 0.45);
+}
+
+:root[data-theme='light'] .hero > img {
+  box-shadow: 0 20px 44px -22px rgba(14, 42, 48, 0.28);
+}
+
+/* Primary hero CTA with subtle gold accent hover */
+.hero .action.primary {
+  transition: transform 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.hero .action.primary:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 20px -6px rgba(240, 180, 76, 0.45);
+}
+
+/* Consistent Aurora Teal icon badges on landing cards */
+.card-grid .card .icon {
+  background-color: var(--sl-color-accent-low);
+  border-color: var(--sl-color-hairline);
+  color: var(--sl-color-accent-high);
+}
+
+/* Slightly tighter hero vertical padding so top cards show cleanly */
+@media (min-width: 50rem) {
+  .hero {
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+    gap: 2.5rem;
+    padding-block: clamp(2rem, 4vw, 3.5rem);
+  }
+}
+
+/* Gold accent bar on tip callouts */
+.starlight-aside--tip {
+  border-inline-start-color: var(--ch-gold);
+}
+
+:root[data-theme='light'] .starlight-aside--tip {
+  background-color: #fff8eb;
+  border-color: #f3d79e;
+  border-inline-start-color: #c98a1c;
+}
+
+:root[data-theme='light'] .starlight-aside--tip .starlight-aside__title {
+  color: #7c5107;
+}
+
+:root[data-theme='dark'] .starlight-aside--tip .starlight-aside__title {
+  color: var(--ch-gold);
+}
+
+/* Crisp screenshot framing in docs content */
+.sl-markdown-content img {
+  border-radius: 10px;
+  border: 1px solid var(--sl-color-hairline);
+}
+
+/* Cleaner card hover */
+.card {
+  border-radius: 12px;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.card:hover {
+  border-color: var(--sl-color-accent);
+}

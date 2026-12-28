@@ -1,0 +1,27 @@
+---
+title: Automations & Worktrees
+description: Schedule recurring agent tasks with cron, isolate parallel runs in Git worktrees, use hybrid memory, skills, and local JS plugins.
+---
+
+## Scheduled tasks (Cron)
+
+Open **Settings → Automations** to run recurring agent workflows (nightly audits, triage digests, dependency checks):
+
+- The cron input shows a **live plain-English preview** of your schedule so you do not have to guess cron syntax.
+- Choose from the live list of ready coding CLIs discovered on your host (`api/clis?readiness=1`).
+- Combine scheduled runs with Slack/Telegram/Discord bridges or Pro daily briefs to receive summaries automatically.
+
+## Parallel Git worktrees
+
+When multiple agents edit the same repository concurrently, isolate each task in its own Git worktree so files never collide:
+
+- Share heavy dependencies (`node_modules`, caches) across worktrees using `conclavehub.yaml`.
+- Inspect diffs inline with a toggle to expand past the initial 250-line preview (**Show all**).
+- Merging a worktree always prompts for confirmation so partial work never lands on your main branch unexpectedly.
+- Send cropped UI screenshots and visual annotations straight from **Design Mode** into the active worktree thread. (Cross-origin iframe pages display an explicit banner if screenshot capture is blocked.)
+
+## Memory, skills & plugins
+
+- **Hybrid Memory:** Combines SQLite FTS5 keyword search with optional Ollama or OpenAI-compatible dense embeddings via Reciprocal Rank Fusion (RRF), plus a cross-session Entity & User-Modeling Graph (`memory_graph_query`) and 3-phase Dreaming consolidation.
+- **Skills:** Reusable how-to files agents create when they solve recurring problems. Every new or imported skill is scanned statically for prompt injection and leaked secrets before activation. Import community skills from `skills.sh` or copy from your own local CLI setup under **Skills → Import**.
+- **Local JS plugins:** Extend ConclaveHub with hash-pinned ECMAScript modules placed in `~/.conclavehub/plugins/*.mjs`.

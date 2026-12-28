@@ -24,6 +24,24 @@ pub const OVERVIEW_ROWS: usize = 4;
 /// How many closed tabs Reopen Closed Tab remembers.
 pub const MAX_CLOSED: usize = 10;
 
+/// Platform string sent to embedded web UIs.
+pub const PLATFORM: &str = if cfg!(target_os = "macos") {
+    "macos"
+} else if cfg!(target_os = "windows") {
+    "windows"
+} else {
+    "linux"
+};
+
+/// Human-friendly label for a loopback server tab on this OS.
+pub const LOCAL_MACHINE_NAME: &str = if cfg!(target_os = "macos") {
+    "This Mac"
+} else if cfg!(target_os = "windows") {
+    "This PC"
+} else {
+    "This computer"
+};
+
 /// The colours a new tab is given, in turn: violet, cyan, emerald, pink,
 /// amber, slate. None of them is the red, amber dot or blue of a status badge
 /// at the same lightness, so a stripe never reads as an alert.
@@ -55,7 +73,7 @@ pub fn next_color<'a>(used: impl IntoIterator<Item = &'a str>) -> String {
 /// one machine do not look alike.
 pub fn default_name(url: &Url) -> String {
     let base = match url.host() {
-        _ if crate::policy::is_loopback(url) => "This Mac".to_string(),
+        _ if crate::policy::is_loopback(url) => LOCAL_MACHINE_NAME.to_string(),
         Some(Host::Domain(name)) => name
             .split('.')
             .next()
@@ -285,6 +303,7 @@ pub fn strip_state(tabs: &[View<'_>], active: Option<usize>, overview: bool, ful
         "tabs": list,
         "overviewActive": overview,
         "fullscreen": fullscreen,
+        "platform": PLATFORM,
     })
 }
 
@@ -365,7 +384,7 @@ pub fn overview_state(tabs: &[View<'_>]) -> serde_json::Value {
         (urgency, *i)
     });
     let servers: Vec<Card<'_>> = cards.into_iter().map(|(_, c)| c).collect();
-    serde_json::json!({ "type": "state", "servers": servers })
+    serde_json::json!({ "type": "state", "servers": servers, "platform": PLATFORM })
 }
 
 /// The window title while a tab shows: the page's own title, else the tab's
@@ -421,9 +440,12 @@ mod tests {
 
     #[test]
     fn default_names() {
-        assert_eq!(default_name(&u("http://127.0.0.1:3155/")), "This Mac");
-        assert_eq!(default_name(&u("http://localhost:3155/")), "This Mac");
-        assert_eq!(default_name(&u("http://127.0.0.1:5000/")), "This Mac:5000");
+        assert_eq!(default_name(&u("http://127.0.0.1:3155/")), LOCAL_MACHINE_NAME);
+        assert_eq!(default_name(&u("http://localhost:3155/")), LOCAL_MACHINE_NAME);
+        assert_eq!(
+            default_name(&u("http://127.0.0.1:5000/")),
+            format!("{LOCAL_MACHINE_NAME}:5000")
+        );
         assert_eq!(default_name(&u("https://studio.example.ts.net/")), "studio");
         assert_eq!(default_name(&u("http://build-01.lan:3155/")), "build-01");
         assert_eq!(default_name(&u("http://192.168.1.40:3155/")), "192.168.1.40");

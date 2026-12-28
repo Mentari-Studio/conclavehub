@@ -5,14 +5,15 @@
  * budget/cheap models can fix errors deterministically.
  */
 import { execFile, spawn } from 'node:child_process';
-import { readdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { readMemory } from './memory-store.js';
 import type { Task } from './task-store.js';
 import { resolveCasePath } from '../web/routes/case-routes.js';
 import { readRepoConfig } from '../config/repo-config.js';
 import { recordImplicitSignal } from './answer-ratings.js';
+import { agentSkillExcludeLine, CLI_FILE_EXCLUDE_LINES, excludeAppendText } from '../git-worktrees.js';
 import { gitSpawnAllowed } from '../utils/git-availability.js';
 import { stripAnsi } from '../utils/regex-patterns.js';
 
@@ -236,6 +237,7 @@ export async function firstCommit(casePath: string): Promise<void> {
   if (!gitSpawnAllowed()) return;
   const has = await gitAsServer(casePath, 'rev-parse', '--verify', '--quiet', 'HEAD').catch(() => '');
   if (has) return;
+  await hideOurs(casePath);
   const files = (await gitAsServer(casePath, 'status', '--porcelain'))
     .split('\n')
     .filter((l) => l && !/ (\.claude\/|CLAUDE\.md)$/.test(l));
@@ -249,17 +251,37 @@ export async function firstCommit(casePath: string): Promise<void> {
   await gitAsServer(casePath, 'commit', '--no-verify', '-m', 'chore: initialize workspace');
 }
 
-/** Every new project gets these from ConclaveHub itself, and an empty src folder. */
-const OURS = new Set(['.claude', '.git', 'CLAUDE.md']);
+const HIDDEN = [...CLI_FILE_EXCLUDE_LINES, agentSkillExcludeLine('.agents/skills')!];
+/** Every new project gets these from ConclaveHub and the CLIs it starts there (OpenCode adds packages), and an empty src folder. */
+const OURS = new Set([
+  ...['.claude', '.git', 'CLAUDE.md'],
+  ...HIDDEN.map((line) => line.replace(/^\/|\/$/g, '')),
+  ...['node_modules', 'package.json', 'package-lock.json', 'bun.lock', '.gitignore'].map((f) => `.opencode/${f}`),
+]);
+
+/** Keeps them out of `git status`, so that nobody takes them for work. */
+async function hideOurs(casePath: string): Promise<void> {
+  const info = resolve(casePath, await gitAsServer(casePath, 'rev-parse', '--git-common-dir'), 'info');
+  const file = join(info, 'exclude');
+  const { text } = excludeAppendText(await readFile(file, 'utf-8').catch(() => ''), HIDDEN);
+  if (!text) return;
+  await mkdir(info, { recursive: true });
+  await writeFile(file, text, { flag: 'a' });
+}
+
+/** Is there a file in the folder that somebody else put there? */
+async function hasWork(root: string, below = ''): Promise<boolean> {
+  for (const f of await readdir(join(root, below), { withFileTypes: true })) {
+    const path = below ? `${below}/${f.name}` : f.name;
+    if (!OURS.has(path) && (!f.isDirectory() || (await hasWork(root, path)))) return true;
+  }
+  return false;
+}
 
 /** An empty project folder becomes a git repository; one with files is the user's to put under git. */
 export async function startRepository(casePath: string): Promise<void> {
   if (!gitSpawnAllowed()) return;
-  const others = (await readdir(casePath, { withFileTypes: true })).filter((f) => !OURS.has(f.name));
-  const empty = await Promise.all(
-    others.map(async (f) => f.isDirectory() && !(await readdir(join(casePath, f.name))).length)
-  );
-  if (empty.includes(false)) throw new ProjectNotReady('This project folder has files but is not a git repository.');
+  if (await hasWork(casePath)) throw new ProjectNotReady('This project folder has files but is not a git repository.');
   await gitAsServer(casePath, 'init', '-b', 'main');
   await firstCommit(casePath);
 }

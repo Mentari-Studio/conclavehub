@@ -195,7 +195,7 @@ function AcceptInvite({ token, onDone }) {
         <${Brand} />
         <h1 id="iv-h" class="auth-title">Join ${inv.workspace}</h1>
         <p class="lead">
-          ${inv.invitedBy} invited ${inv.email}${inv.guest ? ' as a guest' : ''}. Choose how you will sign in.
+          ${inv.invitedBy} invited ${inv.email || 'you'}${inv.guest ? ' as a guest' : ''}. Choose how you will sign in.
         </p>
       </div>
       ${err && html`<p class="error" role="alert">${err}</p>`}
@@ -242,14 +242,93 @@ function AcceptInvite({ token, onDone }) {
   </div>`;
 }
 
+const SSO_ERRORS = {
+  cancelled: 'Sign-in was cancelled.',
+  state: 'Your sign-in session expired. Please try again.',
+  token: 'Could not finish sign-in with your identity provider.',
+  username: 'Your identity provider did not share a username.',
+  disabled: 'Your account is not enabled on this server. Ask your workspace admin.',
+  license: 'Single Sign-On requires an active ConclaveHub Pro license.',
+  unconfigured: 'Single Sign-On is not configured on this server.',
+};
+
+function ChangePassword({ me, onDone }) {
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function submit(e) {
+    e.preventDefault();
+    setErr('');
+    if (newPassword.length < 8) return setErr('New password must be at least 8 characters.');
+    if (newPassword !== confirm) return setErr('New passwords do not match.');
+    setBusy(true);
+    const r = await api('api/me/password', {
+      method: 'POST',
+      body: { currentPassword, newPassword },
+    });
+    setBusy(false);
+    if (!r.ok) return setErr(errorText(r, 'Could not change password.'));
+    onDone({ ...me, mustChangePassword: false });
+  }
+
+  return html`<div class="center">
+    <form class="card auth-card" onSubmit=${submit} aria-labelledby="cp-h">
+      <div class="auth-head">
+        <${Brand} />
+        <h1 id="cp-h" class="auth-title">Change your password</h1>
+        <p class="lead">Your account uses a temporary password. Choose a new one to continue.</p>
+      </div>
+      ${err && html`<p class="error" role="alert">${err}</p>`}
+      <label class="field"
+        >Current password
+        <input
+          type="password"
+          value=${currentPassword}
+          onInput=${(e) => setCurrentPassword(e.currentTarget.value)}
+          autocomplete="current-password"
+          required
+      /></label>
+      <label class="field"
+        >New password
+        <input
+          type="password"
+          minlength="8"
+          value=${newPassword}
+          onInput=${(e) => setNewPassword(e.currentTarget.value)}
+          autocomplete="new-password"
+          required
+      /></label>
+      <label class="field"
+        >Confirm new password
+        <input
+          type="password"
+          minlength="8"
+          value=${confirm}
+          onInput=${(e) => setConfirm(e.currentTarget.value)}
+          autocomplete="new-password"
+          required
+      /></label>
+      <button class="btn primary auth-submit" disabled=${busy}>${busy ? 'Saving…' : 'Save new password'}</button>
+    </form>
+  </div>`;
+}
+
 function Login({ onDone }) {
+  const query = new URLSearchParams(location.search);
+  const ssoErrorCode = query.get('sso_error');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [err, setErr] = useState('');
+  const [err, setErr] = useState(
+    ssoErrorCode
+      ? SSO_ERRORS[ssoErrorCode] || 'Single Sign-On failed. Try again or sign in with your password.'
+      : ''
+  );
   const [busy, setBusy] = useState(false);
   const [sso, setSso] = useState(null);
   const [canReset, setCanReset] = useState(false);
-  const query = new URLSearchParams(location.search);
   const created = query.get('created') === '1';
 
   useEffect(() => {
@@ -300,8 +379,9 @@ function Login({ onDone }) {
       <button class="btn primary auth-submit" disabled=${busy}>${busy ? 'Signing in…' : 'Sign in'}</button>
       ${sso?.enabled &&
       html`<a class="btn auth-submit" href="api/auth/sso/login">Sign in with ${sso.providerName || 'SSO'}</a>`}
-      ${canReset &&
-      html`<a class="auth-forgot" href=${BASE + 'forgot'} onClick=${link('/forgot')}>Forgot password?</a>`}
+      ${canReset
+        ? html`<a class="auth-forgot" href=${BASE + 'forgot'} onClick=${link('/forgot')}>Forgot password?</a>`
+        : html`<p class="meta">Forgot password? Ask your workspace admin to reset it.</p>`}
       <p class="auth-foot">Self-hosted · Private instance</p>
     </form>
   </div>`;
@@ -317,11 +397,12 @@ export function routeFor(path, { needsAdmin, me, setupDone, profile }) {
   // A reset link works signed in too: it signs every device out.
   if (path.startsWith('/reset/') || (path === '/forgot' && !me)) return null;
   if (!me) return path === '/login' ? null : '/login';
+  if (me.mustChangePassword) return path === '/change-password' ? null : '/change-password';
   const admin = me.role === 'admin';
   if (admin && !setupDone) return path === '/setup' ? null : '/setup';
   if (!profile) return path === '/setup/profile' ? null : '/setup/profile';
   if (admin && path === '/setup') return null;
-  if (path === '/' || path === '/login' || ['/setup', '/setup/admin', '/setup/profile'].includes(path)) return '/home';
+  if (path === '/' || path === '/login' || ['/setup', '/setup/admin', '/setup/profile', '/change-password'].includes(path)) return '/home';
   return null;
 }
 
@@ -369,7 +450,7 @@ function App() {
       const needsAdmin = !!st.json?.data?.needsAdmin;
       const me = needsAdmin ? null : await api('api/me');
       const signed = me && me.ok ? me.json.data : null;
-      const prof = signed ? await api('api/conclavehub/profile') : null;
+      const prof = signed && !signed.mustChangePassword ? await api('api/conclavehub/profile') : null;
       setBoot({
         needsAdmin,
         setupDone: !!st.json?.data?.setupDone,
@@ -411,13 +492,13 @@ function App() {
   // A fresh sign-in re-reads state and profile through the gate.
   const signedIn = async (me) => {
     const st = await api('api/conclavehub/state');
-    const prof = await api('api/conclavehub/profile');
+    const prof = me && !me.mustChangePassword ? await api('api/conclavehub/profile') : null;
     const nextBoot = {
       needsAdmin: false,
       setupDone: !!st.json?.data?.setupDone,
       multiUser: !!st.json?.data?.multiUser,
       me,
-      profile: prof.ok ? prof.json.data.profile : null,
+      profile: prof && prof.ok ? prof.json.data.profile : null,
     };
     setBoot(nextBoot);
     navigate(routeFor('/home', nextBoot) || back.current || '/home', true);
@@ -425,6 +506,7 @@ function App() {
   };
   if (path === '/setup/admin') return html`<${SetupAdmin} onDone=${signedIn} />`;
   if (path === '/login') return html`<${Login} onDone=${signedIn} />`;
+  if (path === '/change-password') return html`<${ChangePassword} me=${boot.me} onDone=${signedIn} />`;
   if (path === '/forgot') return html`<${ForgotPassword} />`;
   if (path.startsWith('/reset/')) return html`<${ResetPassword} token=${decodeURIComponent(path.slice(7))} />`;
   if (path.startsWith('/invite/'))
@@ -521,7 +603,7 @@ function App() {
         <${PageErrorBoundary} path=${path}>${page}<//>
       </div>
     </div>
-    ${!path.startsWith('/setup') && html`<${PhoneTabs} badges=${badges} />`}
+    ${!path.startsWith('/setup') && html`<${PhoneTabs} badges=${badges} admin=${boot.me?.role === 'admin'} />`}
     <${GlobalSearchPalette} />
   </div>`;
 }

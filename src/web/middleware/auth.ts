@@ -388,6 +388,7 @@ export function sendLostWebviewFramePage(reply: FastifyReply): FastifyReply {
 export const CONCLAVEHUB_PUBLIC_ROUTES: ReadonlySet<string> = new Set([
   'GET /',
   'GET /login',
+  'GET /change-password',
   'GET /setup',
   'GET /setup/admin',
   'GET /setup/profile',

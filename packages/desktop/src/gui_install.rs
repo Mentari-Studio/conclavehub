@@ -261,7 +261,8 @@ fn home() -> PathBuf {
 }
 
 fn download_installer(script: &Path) -> Result<(), String> {
-    let mut cmd = Command::new("/usr/bin/curl");
+    let curl = if cfg!(target_os = "macos") { "/usr/bin/curl" } else { "curl" };
+    let mut cmd = Command::new(curl);
     cmd.args(["-fsSL", "--connect-timeout", "15", "-o"])
         .arg(script)
         .arg(setup::INSTALLER_URL);
@@ -283,7 +284,8 @@ fn download_installer(script: &Path) -> Result<(), String> {
 }
 
 fn ask_installer(script: &Path, env: &[(String, String)]) -> Result<Preflight, String> {
-    let mut cmd = Command::new("/bin/bash");
+    let bash = if cfg!(target_os = "macos") { "/bin/bash" } else { "bash" };
+    let mut cmd = Command::new(bash);
     cmd.arg(script)
         .args(PREFLIGHT_ARGS)
         .envs(env.iter().map(|(k, v)| (k, v)))
@@ -378,7 +380,8 @@ fn spawn_run(run: Run, args: &[String], env: &[(String, String)]) -> Result<(), 
     CANCELLED.store(false, Ordering::SeqCst);
     #[cfg(unix)]
     let mut cmd = {
-        let mut c = Command::new("/bin/bash");
+        let bash = if cfg!(target_os = "macos") { "/bin/bash" } else { "bash" };
+        let mut c = Command::new(bash);
         c.arg(&script).args(args).process_group(0);
         c
     };
@@ -409,7 +412,8 @@ fn spawn_run(run: Run, args: &[String], env: &[(String, String)]) -> Result<(), 
 /// installer's subshells, which `ps` shows with the installer's own command
 /// line, so its pid is not always the group's.
 fn group_of(pid: u32) -> Option<u32> {
-    let out = Command::new("/bin/ps")
+    let ps = if cfg!(target_os = "macos") { "/bin/ps" } else { "ps" };
+    let out = Command::new(ps)
         .args(["-o", "pgid=", "-p", &pid.to_string()])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -423,7 +427,8 @@ fn group_of(pid: u32) -> Option<u32> {
 }
 
 fn signal_group(group: u32, signal: &str) {
-    let _ = Command::new("/bin/kill")
+    let kill = if cfg!(target_os = "macos") { "/bin/kill" } else { "kill" };
+    let _ = Command::new(kill)
         .arg(format!("-{signal}"))
         .arg("--")
         .arg(format!("-{group}"))

@@ -1,0 +1,123 @@
+---
+title: Self-Host & Docker
+description: Deploy ConclaveHub Community Edition or Self-Hosted Pro on a Linux/macOS server, VPS, or Docker Compose with systemd and reverse proxies.
+---
+
+import { Aside, TabItem, Tabs } from '@astrojs/starlight/components';
+
+Run ConclaveHub on a home server, office box, or cloud VPS so your workspace stays online 24/7.
+
+## Install the server
+
+<Tabs syncKey="self-host-method">
+  <TabItem label="Community Edition (1-Liner)">
+    ```bash
+    # macOS / Linux
+    curl -fsSL https://conclavehub.com/install.sh | bash
+    ```
+
+    ```powershell
+    # Windows PowerShell
+    irm https://conclavehub.com/install.ps1 | iex
+    ```
+
+    By default Community Edition listens on `127.0.0.1:3155`. To reach it from another device, see [Remote Access](/guides/remote-access/).
+  </TabItem>
+
+  <TabItem label="Self-Hosted Pro">
+    Use the Pro installer on a fresh Linux server (64-bit Ubuntu/Debian recommended with Docker installed):
+
+    ```bash
+    curl -fsSL https://conclavehub.com/install-pro.sh | bash
+    ```
+
+    When installation completes, the terminal prints your server address and initial setup credentials. The installer **never writes your admin password in plain text to `.env`**.
+
+    <Aside type="tip">
+      **Zero-terminal Relay pairing:** You can connect your server to the encrypted Zero-VPN Relay later from the web dashboard using a 1-time Pairing Code. For fully automated VPS setups, you can also pass `PAIR_CODE=<code-from-dashboard>` when running the installer.
+    </Aside>
+  </TabItem>
+
+  <TabItem label="Docker Compose">
+    Requires Docker and Compose v2 (2.27.2+). Your user must be able to run `docker` without `sudo` (`sudo usermod -aG docker $USER`, then log out and back in).
+
+    ```bash
+    git clone https://github.com/Mentari-Studio/conclavehub.git
+    cd conclavehub
+    bash docker/Start-ConclaveHub.sh
+    ```
+
+    Useful flags:
+
+    | Flag | Effect |
+    | --- | --- |
+    | `--yes`, `-y` | Accept all defaults without prompting (also automatic when non-interactive) |
+    | `--setup-only` | Generate `docker/.env` and stop so you can customize it before building |
+    | `--no-wait` | Start containers without waiting for the health check |
+
+    To perform a major rebuild without Docker layer cache (for example after a Node base image upgrade), run:
+
+    ```bash
+    bash docker/Update-ConclaveHub.sh
+    ```
+  </TabItem>
+
+  <TabItem label="From Source">
+    Install prerequisites first:
+
+    | Requirement | Debian / Ubuntu | macOS |
+    | --- | --- | --- |
+    | Node.js 22+ | [nodejs.org](https://nodejs.org) | `brew install node` |
+    | tmux, git | `sudo apt install tmux git` | `brew install tmux git` |
+    | Build tools | `sudo apt install build-essential python3` | `xcode-select --install` |
+
+    Then clone, build, and start:
+
+    ```bash
+    git clone https://github.com/Mentari-Studio/conclavehub.git
+    cd conclavehub
+    npm run setup
+    npm run web
+    ```
+  </TabItem>
+</Tabs>
+
+## Start automatically at boot
+
+Stop any foreground instance (`Ctrl+C`), then register the OS service (systemd user unit with lingering on Linux, LaunchAgent on macOS, Task Scheduler on Windows):
+
+```bash
+conclavehub service install
+conclavehub service status
+conclavehub service uninstall
+```
+
+Pass the same network flags you use with `web`, for example `--host 127.0.0.1` (behind Tailscale/proxy) or `--https`:
+
+```bash
+conclavehub service install --host 127.0.0.1 --port 3155
+```
+
+<Aside type="caution">
+  If you protect Community Edition with `CONCLAVEHUB_PASSWORD`, the CLI deliberately does **not** copy your password into the systemd unit file. Add it via `systemctl --user edit conclavehub-web`.
+</Aside>
+
+## Reverse proxy, sub-paths & custom TLS
+
+- **Sub-path mounting:** Set `CONCLAVEHUB_BASE_URL=/conclavehub` (or `--base-url /conclavehub`) when hosting behind Nginx, Caddy, or Traefik on a path prefix.
+- **Custom hostnames:** Set `CONCLAVEHUB_ALLOWED_HOSTS=agents.example.com` so Host header checks accept your domain.
+- **Custom certificates:** Place `server.crt` and `server.key` inside `~/.conclavehub/certs/` and restart the server.
+- **Docker user/socket IDs:** When running Compose directly without `Start-ConclaveHub.sh`, set `PUID`, `PGID`, and `DOCKER_SOCKET_GID` (`stat -c '%g' /var/run/docker.sock`) in `docker/.env`.
+
+## Updating & uninstalling
+
+- **One-click UI update:** Open **Settings → System Health / Updates** to check and apply new releases directly from the browser.
+- **Source checkout update:**
+  ```bash
+  conclavehub web --stop
+  git pull
+  npm ci --ignore-scripts && npm rebuild node-pty
+  npm run build
+  conclavehub web -d
+  ```
+- **Uninstall:** Stop the server, remove the `conclavehub` directory (or Docker stack), and delete `~/.conclavehub/` only if you want to erase all agents, chats, and memory.

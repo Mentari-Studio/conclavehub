@@ -162,8 +162,7 @@ internal fun AccountMenu(api: Api, nav: Nav, account: Account, connected: Boolea
                             text = { Text("Switch to ${acc.username} (${acc.url.removePrefix("https://").removePrefix("http://")})") },
                             onClick = {
                                 open = false
-                                api.switchAccount(acc)
-                                nav.signedOut()
+                                nav.switchAccount(acc)
                             },
                         )
                     }

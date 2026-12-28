@@ -1,0 +1,46 @@
+---
+title: Environment Variables
+description: Reference for CONCLAVEHUB_* server, network, auth, runtime, and Docker Compose environment variables.
+---
+
+Most options can be configured in the web UI. Use environment variables for headless servers, reverse proxies, containers, or CI automation.
+
+## Server & network
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `CONCLAVEHUB_HOST` | `127.0.0.1` (Pro: `0.0.0.0`) | Interface address to bind on |
+| `CONCLAVEHUB_PORT` | `3155` | HTTP/HTTPS port to listen on |
+| `CONCLAVEHUB_BASE_URL` | `/` | Sub-path prefix behind a reverse proxy (e.g. `/conclavehub`) |
+| `CONCLAVEHUB_ALLOWED_HOSTS` | *(loopback/auto)* | Additional hostnames permitted in `Host` header checks |
+| `CONCLAVEHUB_MDNS` | enabled | Set to `0` to disable `_conclavehub._tcp.local` LAN discovery |
+| `CONCLAVEHUB_API_URL` | `https://127.0.0.1:3155` | Target server URL used by CLI helpers (`status`, `attach`, `notify`, `mcp`, `acp`) |
+
+## Authentication & access
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `CONCLAVEHUB_PASSWORD` | *(empty)* | Password for Community Edition HTTP Basic auth; required for non-loopback binds |
+| `CONCLAVEHUB_USERNAME` | `admin` | Username paired with `CONCLAVEHUB_PASSWORD` |
+| `CONCLAVEHUB_MULTIUSER` | `1` on Pro, `0` on CE | Enable (`1`) or disable (`0`) named user accounts and login page |
+| `CONCLAVEHUB_ALLOW_UNAUTHENTICATED_TUNNEL` | unset | Dangerous override permitting Cloudflare Quick Tunnel without a password |
+
+## Storage & runtime
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `CONCLAVEHUB_INSTANCE` | *(empty)* | Run a separate isolated instance (data moves to `~/.conclavehub-<instance>/`) |
+| `CONCLAVEHUB_CASES_PATH` | `~/conclavehub-cases` | Directory where new project workspaces are created |
+| `CONCLAVEHUB_MUX` | `tmux` (or `pty` on Windows) | Terminal multiplexer backend (`pty` disables tmux requirement) |
+| `CONCLAVEHUB_SESSION_ID` | *(auto inside sessions)* | Default session ID read by `conclavehub notify` and `attach` |
+
+## Docker Compose (`docker/.env`)
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `CONCLAVEHUB_APPDATA_PATH` | `~/conclavehub-docker` | Host directory bind-mounted as container home and state |
+| `PUID` / `PGID` | `1000` (auto in script) | Numeric owner IDs dropped to before starting the server |
+| `DOCKER_SOCKET_GID` | *(auto in script)* | Group ID of `/var/run/docker.sock` for non-root Docker sandboxes |
+| `CONCLAVEHUB_RUNTIME_USER` | `conclavehub` | Unprivileged account inside the container |
+| `GIT_USER_NAME` / `GIT_USER_EMAIL` | *(empty)* | System Git commit identity baked into built images (set both together) |
+| `TZ` | host timezone | Container timezone |

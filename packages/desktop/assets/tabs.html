@@ -20,7 +20,7 @@
     position: relative; height: 38px; display: flex; align-items: flex-end; gap: 4px;
     padding: 0 8px 0 78px; overflow: hidden; background: #141519;
   }
-  #strip.fullscreen { padding-left: 10px; }
+  #strip.fullscreen, #strip.non-macos { padding-left: 10px; }
   /* The bottom line is drawn under the tabs, so the active tab covers it and
      joins the page below. */
   #strip::after {
@@ -41,11 +41,12 @@
   #fill { flex: 1 0 48px; align-self: stretch; }
 
   /* The tabs share the room evenly: 200px each, down to 72px; past that the
-     row is clipped, never wrapped or scrolled. */
+     row scrolls horizontally without wrapping or clipping tabs off-screen. */
   #tabs {
     display: flex; align-items: flex-end; gap: 2px; flex: 0 1 auto; min-width: 0;
-    height: 100%; overflow: hidden;
+    height: 100%; overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
   }
+  #tabs::-webkit-scrollbar { display: none; }
   .tab {
     --c: #94a3b8;
     /* width, not only flex-basis: the row's own width is worked out from
@@ -246,7 +247,8 @@
   }
 
   // ---- state ----
-  var state = { tabs: [], overviewActive: false, fullscreen: false };
+  var state = { tabs: [], overviewActive: false, fullscreen: false, platform: 'macos' };
+  var modKey = '⌘';
   var lastJson = '';
   var views = new Map(); // tab id -> the tab's elements and what they show
   var renaming = null; // { id, input, initial }
@@ -316,7 +318,7 @@
     v.hit.setAttribute('aria-label', [label].concat(words).join(', '));
     // The strip is too short for a hover card under it, so the native
     // tooltip carries the same lines.
-    var lines = [label + (t.key ? '  ⌘' + t.key : '')];
+    var lines = [label + (t.key ? '  ' + modKey + t.key : '')];
     if (t.url) lines.push(t.url);
     v.hit.title = lines.concat(words).join('\n');
   }
@@ -326,6 +328,10 @@
     pendingRender = false;
     rendering = true;
     strip.classList.toggle('fullscreen', state.fullscreen);
+    strip.classList.toggle('non-macos', state.platform !== 'macos');
+    modKey = state.platform === 'macos' ? '⌘' : 'Ctrl+';
+    overviewBtn.title = 'All servers (' + modKey + '0)';
+    newBtn.title = 'New server tab (' + modKey + 'T)';
     overviewBtn.classList.toggle('on', state.overviewActive);
     overviewBtn.setAttribute('aria-pressed', state.overviewActive ? 'true' : 'false');
     var seen = new Set();
@@ -356,7 +362,12 @@
       seen.add(t.id);
       tabs.push(t);
     });
-    var next = { tabs: tabs, overviewActive: msg.overviewActive === true, fullscreen: msg.fullscreen === true };
+    var next = {
+      tabs: tabs,
+      overviewActive: msg.overviewActive === true,
+      fullscreen: msg.fullscreen === true,
+      platform: typeof msg.platform === 'string' && msg.platform ? msg.platform : state.platform
+    };
     var json = JSON.stringify(next);
     if (json === lastJson && !pendingRender) return;
     lastJson = json;
@@ -539,6 +550,14 @@
     var id = inside(ev.target, 'input') ? null : tabOf(ev.target);
     if (id !== null) post({ cmd: 'menu', id: id });
   });
+
+  tabsEl.addEventListener('wheel', function (ev) {
+    if (tabsEl.scrollWidth <= tabsEl.clientWidth) return;
+    var delta = Math.abs(ev.deltaY) > Math.abs(ev.deltaX) ? ev.deltaY : ev.deltaX;
+    if (!delta) return;
+    tabsEl.scrollLeft += delta;
+    ev.preventDefault();
+  }, { passive: false });
 
   tabsEl.addEventListener('click', function (ev) {
     if (suppressClick) { suppressClick = false; return; }

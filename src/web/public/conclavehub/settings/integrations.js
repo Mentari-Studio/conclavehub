@@ -7,6 +7,12 @@ import { ActionStatus, LoadStatus, actionRequest, usePageAction } from '../page-
 import { SettingList, SettingRow, SettingSection, Sheet, Toggle } from '../settings-ui.js';
 import { CodeCopyBox, enc, useFetch } from './shared.js';
 
+const MCP_PRESETS = [
+  ['Linear', 'linear', 'https://mcp.linear.app/mcp'],
+  ['Notion', 'notion', 'https://mcp.notion.com/mcp'],
+  ['GitHub', 'github', 'https://api.githubcopilot.com/mcp/'],
+];
+
 export function McpIntegrationsSettings() {
   const [catalog, reloadCatalog] = useFetch('api/mcp-catalog');
   const [settings, reloadSettings] = useFetch('api/settings');
@@ -29,6 +35,19 @@ export function McpIntegrationsSettings() {
     });
 
   const servers = Array.isArray(catalog?.servers) ? catalog.servers : Array.isArray(catalog) ? catalog : [];
+  const mcpJsonSnippet = mcpInfo
+    ? JSON.stringify(
+        {
+          mcpServers: {
+            conclavehub: mcpInfo.endpoint
+              ? { url: mcpInfo.endpoint }
+              : { command: 'npx', args: ['-y', 'conclavehub', 'mcp'] },
+          },
+        },
+        null,
+        2
+      )
+    : '';
 
   const addRemote = (e) => {
     e.preventDefault();
@@ -143,6 +162,23 @@ export function McpIntegrationsSettings() {
       <p class="meta">
         The service gives you an address for MCP, often under “Integrations” or “MCP” in its help pages.
       </p>
+      <div class="pg-actions">
+        <span class="meta">Quick fill:</span>
+        ${MCP_PRESETS.map(
+          ([label, presetName, presetUrl]) =>
+            html`<button
+              key=${presetName}
+              type="button"
+              class="chip"
+              onClick=${() => {
+                setName(presetName);
+                setUrl(presetUrl);
+              }}
+            >
+              ${label}
+            </button>`
+        )}
+      </div>
       <form class="stack" onSubmit=${addRemote}>
         <div class="field">
           <label for="mcp-name">Name</label>
@@ -198,7 +234,8 @@ export function McpIntegrationsSettings() {
       ${mcpInfo &&
       html`<p>In the other app, add a new MCP server and paste one of these.</p>
         <${CodeCopyBox} label="If it asks for an address" value=${mcpInfo.endpoint} />
-        <${CodeCopyBox} label="If it asks for a command" value=${mcpInfo.stdioCommand} />`}
+        <${CodeCopyBox} label="If it asks for a command" value=${mcpInfo.stdioCommand} />
+        <${CodeCopyBox} label="Ready-to-paste mcp.json snippet" value=${mcpJsonSnippet} />`}
     <//>`}
     ${open === 'acp' &&
     html`<${Sheet} title="VS Code, Zed or JetBrains" onClose=${() => setOpen('')}>

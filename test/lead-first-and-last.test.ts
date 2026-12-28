@@ -203,6 +203,19 @@ it('asks the user, not the lead, when sending it back did not help or a step fai
   expect(prompts).toEqual([]);
 });
 
+it('says once that a step is stuck, however often it is tried again', async () => {
+  const p = await approved({
+    sendBack: async () => {
+      throw new Error('no repository');
+    },
+  });
+  const t = await report('step-1', { status: 'blocked', summary: 'no idea' });
+  const said = async () => (await p.texts()).filter((x) => x.includes('is stuck: no repository')).length;
+  expect(await said()).toBe(1);
+  await chat.taskChanged(t, 'review');
+  expect(await said()).toBe(1);
+});
+
 it('has a worker try a red final check before the lead is asked', async () => {
   const p = await approved();
   const red = {

@@ -254,7 +254,7 @@
     title.appendChild(el('span', 'name', name));
     if (s.url) title.appendChild(el('span', 'url', s.url));
     head.appendChild(title);
-    if (s.key) head.appendChild(el('span', 'key', '⌘' + s.key));
+    if (s.key) head.appendChild(el('span', 'key', modKey + s.key));
     head.addEventListener('click', function () { post({ cmd: 'open', tab: s.tab }); });
     c.appendChild(head);
 
@@ -315,12 +315,13 @@
     ico.appendChild(plusIcon(16));
     b.appendChild(ico);
     b.appendChild(el('span', 'add-label', 'Add a server'));
-    b.appendChild(el('span', 'add-key', '⌘T'));
+    b.appendChild(el('span', 'add-key', modKey + 'T'));
     b.addEventListener('click', function () { post({ cmd: 'new' }); });
     return b;
   }
 
   var lastJson = null;
+  var modKey = '⌘';
 
   function render(servers) {
     // A state arrives every few seconds: the button that had the keyboard
@@ -352,7 +353,10 @@
       seen.add(s.tab);
       servers.push(s);
     });
-    var json = JSON.stringify(servers);
+    if (typeof msg.platform === 'string' && msg.platform) {
+      modKey = msg.platform === 'macos' ? '⌘' : 'Ctrl+';
+    }
+    var json = JSON.stringify({ modKey: modKey, servers: servers });
     if (json === lastJson) return;
     lastJson = json;
     render(servers);

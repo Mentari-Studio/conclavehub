@@ -1590,7 +1590,7 @@ export function createChatService(deps: ChatDeps) {
     } catch (err) {
       console.warn('[chat] settle step:', err);
       if (task.origin && change === 'review')
-        await tellThread(ws, task.origin, {
+        await tellThreadOnce(ws, task.origin, {
           en: `"${task.title}" is stuck: ${(err as Error).message} Answer here what should happen, or decide on the Task board.`,
           id: `"${task.title}" macet: ${(err as Error).message} Jawab di sini mau diapakan, atau putuskan di Task board.`,
         });
@@ -1844,6 +1844,14 @@ export function createChatService(deps: ChatDeps) {
       text: ONE_LINE(text, MAX_MESSAGE_CHARS),
     }).catch(() => undefined);
     if (note) deps.broadcast(ws, note);
+  }
+
+  /** For what is tried again every minute: said once, and again only after the user wrote something. */
+  async function tellThreadOnce(ws: Workspace, o: { channel: string; thread: string }, said: Said): Promise<void> {
+    const msgs = await readThread(ws.id, o.channel, o.thread).catch(() => [] as ChatMessage[]);
+    const text = ONE_LINE(inWords(said, speaksIndonesian(msgs)), MAX_MESSAGE_CHARS);
+    const heard = Math.max(0, ...msgs.filter((m) => m.author.kind === 'human').map((m) => m.ts));
+    if (!msgs.some((m) => m.author.kind === 'system' && m.ts > heard && m.text === text)) await tellThread(ws, o, said);
   }
 
   const planCommand = async (ws: Workspace, wf: LeadWorkflow) =>

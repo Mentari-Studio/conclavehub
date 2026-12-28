@@ -1,0 +1,36 @@
+---
+title: Messaging & Mobile
+description: Connect two-way Telegram, Discord, Slack, WhatsApp, and Matrix bridges plus Android background alerts.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+Collaborate with your agents and approve blocking Decision Gates from the chat apps you already keep open.
+
+## Supported chat bridges
+
+Configure every bridge under **Settings → Channels**:
+
+| Platform | Capabilities | Notes |
+| --- | --- | --- |
+| **Telegram** | Two-way chat, threads, voice-note transcription, media attachments | Works via bot token + polling or webhook |
+| **Discord** | Two-way channel & thread syncing, decision buttons | Uses bot token and guild/channel mapping |
+| **Slack** | Events API two-way chat & approvals | Requires a public HTTPS webhook URL |
+| **WhatsApp** | Business Cloud API, 6-digit DM pairing, workspace selector | Assign each paired contact to a specific workspace |
+| **Matrix** | `/sync` bridge for federated self-hosted chat | Works over plain homeserver access tokens |
+
+<Aside type="tip">
+  **Webhook URL warning:** Services like Slack and WhatsApp cannot send webhooks to `http://localhost:3155`. In **Settings → Channels**, ConclaveHub detects when you are on localhost and highlights a shortcut to **Remote Access** so you can turn on your Pro Zero-VPN Relay, Cloudflare Quick Tunnel, or Tailscale URL first.
+</Aside>
+
+## Mobile notifications & push
+
+Pair your phone with the [Android App](/installation/android/) to receive Decision Gate and Approval alerts on a dedicated high-priority **Approvals & Decisions** channel:
+
+- **Foreground Background Sync** *(Community Edition & Pro)*: Opt-in **Keep connected in background** toggle maintains a live SSE connection on aggressive battery-saving devices.
+- **UnifiedPush / ntfy** *(Self-Hosted Pro)*: Delivers real-time push alerts directly over HTTPS with zero Google Play Services or Firebase dependency.
+
+## Voice input & Talk Mode
+
+- **Speech-to-text (STT):** Dictate prompts via Deepgram (when configured) or your browser/device's built-in Web Speech fallback.
+- **Text-to-speech (TTS):** Enable Talk Mode to have agent replies read aloud using `/api/voice/tts` or browser `SpeechSynthesis`.

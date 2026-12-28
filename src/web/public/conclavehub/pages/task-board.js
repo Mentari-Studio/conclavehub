@@ -227,7 +227,8 @@ function TaskSheet({ t, byId, agents, w, reload, onOpen, onFollowUp, onClose }) 
       }[verb];
     });
   const ref = t.threadId || t.messageId;
-  const path = w ? `/w/${enc(w.id)}/c/tasks${ref ? `?m=${enc(ref)}` : ''}` : '';
+  const ch = t.origin?.channel || 'agent-chat';
+  const path = w ? `/w/${enc(w.id)}/c/${enc(ch)}${ref ? `?m=${enc(ref)}` : ''}` : '';
   const waits = (t.dependsOn ?? []).map((id) => byId.get(id)).filter(Boolean);
   const evidence = t.result?.evidence ?? [];
   const busy = !!action.busy;

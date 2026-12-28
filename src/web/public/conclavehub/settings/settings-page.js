@@ -1,14 +1,14 @@
 /**
  * @fileoverview Settings page: the menu on the left and the tab that is open. Every tab is its own file in this folder.
  */
-import { html } from '../vendor/htm-preact-standalone-3.1.1.js';
-import { PageHead } from '../page-controls.js';
+import { html, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
+import { ActionStatus, actionRequest, PageHead, usePageAction } from '../page-controls.js';
 import { BASE, link } from '../router.js';
 import { AgentsStep } from '../wizard/agents-step.js';
 import { ComputersStep } from '../wizard/computers-step.js';
 import { ModelsStep } from '../wizard/models-step.js';
 import { ProfileStep } from '../wizard/profile-step.js';
-import { SettingList, SettingRow } from '../settings-ui.js';
+import { SettingList, SettingRow, SettingSection } from '../settings-ui.js';
 import { SafetySettings } from '../safety.js';
 import { AdminUsersSettings } from './users.js';
 import { ChannelsSettings } from './channels.js';
@@ -113,14 +113,88 @@ const SETTINGS_LEADS = {
   Setup: 'Go through the first setup again. Nothing is deleted; every step can be skipped.',
 };
 
+function ChangePasswordCard() {
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const action = usePageAction();
+
+  const submit = (e) => {
+    e.preventDefault();
+    action.run('Saving password…', async () => {
+      if (newPassword.length < 8) throw new Error('New password must be at least 8 characters.');
+      if (newPassword !== confirm) throw new Error('New passwords do not match.');
+      await actionRequest(
+        'api/me/password',
+        { method: 'POST', body: { currentPassword, newPassword } },
+        'Check your current password and try again.'
+      );
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirm('');
+      return 'Password changed. Other devices were signed out.';
+    });
+  };
+
+  return html`<${SettingSection}
+    title="Change password"
+    text="Updates your password and signs out your other devices."
+  >
+    <form class="pg-box stack" onSubmit=${submit}>
+      <div class="pg-form-grid">
+        <div class="field">
+          <label for="prof-cur-pw">Current password</label>
+          <input
+            id="prof-cur-pw"
+            type="password"
+            autocomplete="current-password"
+            required
+            value=${currentPassword}
+            onInput=${(e) => setCurrentPassword(e.currentTarget.value)}
+          />
+        </div>
+        <div class="field">
+          <label for="prof-new-pw">New password</label>
+          <input
+            id="prof-new-pw"
+            type="password"
+            autocomplete="new-password"
+            minlength="8"
+            required
+            value=${newPassword}
+            onInput=${(e) => setNewPassword(e.currentTarget.value)}
+          />
+        </div>
+        <div class="field">
+          <label for="prof-cnf-pw">Confirm new password</label>
+          <input
+            id="prof-cnf-pw"
+            type="password"
+            autocomplete="new-password"
+            minlength="8"
+            required
+            value=${confirm}
+            onInput=${(e) => setConfirm(e.currentTarget.value)}
+          />
+        </div>
+      </div>
+      <div class="pg-actions form-actions">
+        <button type="submit" class="btn primary" disabled=${!!action.busy}>Save password</button>
+      </div>
+      <${ActionStatus} action=${action} />
+    </form>
+  <//>`;
+}
+
 export function SettingsPage({ me, multiUser }) {
+  const [navFilter, setNavFilter] = useState('');
   const allGroups = [...SETTINGS_GROUPS, ...PRO_SETTINGS_GROUPS];
   const allSettings = allGroups.flatMap(([, items]) => items);
   const icons = { ...SETTINGS_ICONS, ...proPanels.PRO_SETTINGS_ICONS };
   const proTabSet = new Set(PRO_SETTINGS_TABS);
   // A non-admin (multi-user, Pro) only has their own settings; the rest are admin routes.
   const visible = allSettings.filter((t) =>
-    t === 'Audit log' || t === 'Users' || t === 'Groups' || t === 'Email server'
+    t === 'Audit log' || t === 'Users' || t === 'Groups' || t === 'Email server' || t === 'Announcement'
       ? multiUser && me.role === 'admin'
       : proTabSet.has(t)
         ? me.role === 'admin'
@@ -130,32 +204,54 @@ export function SettingsPage({ me, multiUser }) {
   const aliased = rawParam && SETTINGS_TAB_ALIASES[rawParam] ? SETTINGS_TAB_ALIASES[rawParam] : null;
   const [tab, setTab] = useQueryTab('tab', aliased || 'Your profile', visible);
   const visibleSet = new Set(visible);
+  const q = navFilter.trim().toLowerCase();
+  const filteredGroups = allGroups
+    .map(([heading, items]) => [
+      heading,
+      items.filter(
+        (t) =>
+          visibleSet.has(t) &&
+          (!q ||
+            t.toLowerCase().includes(q) ||
+            heading.toLowerCase().includes(q) ||
+            (SETTINGS_LEADS[t] ?? PRO_SETTINGS_LEADS[t] ?? '').toLowerCase().includes(q))
+      ),
+    ])
+    .filter(([, shown]) => shown.length > 0);
   return html`<div class="pg-two pg-settings-frame">
     <${SideNav} label="Settings sections" title="Settings">
-      ${allGroups.map(([heading, items]) => {
-        const shown = items.filter((t) => visibleSet.has(t));
-        if (!shown.length) return null;
-        return html`<div class="pg-nav-group" key=${heading}>
-          <div class="pg-nav-heading">${heading}</div>
-          <ul class="pg-nav-list plain-list plain">
-            ${shown.map(
-              (t) =>
-                html`<li key=${t}>
-                  <button
-                    class=${t === tab ? 'on' : ''}
-                    aria-current=${t === tab ? 'true' : undefined}
-                    onClick=${() => setTab(t)}
-                  >
-                    <svg class="pg-nav-ico" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                      <path d=${icons[t] ?? SETTINGS_ICON_FALLBACK} />
-                    </svg>
-                    ${t}
-                  </button>
-                </li>`
-            )}
-          </ul>
-        </div>`;
-      })}
+      <input
+        class="pg-nav-search"
+        type="search"
+        placeholder="Filter settings…"
+        aria-label="Filter settings"
+        value=${navFilter}
+        onInput=${(e) => setNavFilter(e.currentTarget.value)}
+      />
+      ${filteredGroups.length === 0 && q && html`<p class="meta st-nav-empty">No matching settings.</p>`}
+      ${filteredGroups.map(
+        ([heading, shown]) =>
+          html`<div class="pg-nav-group" key=${heading}>
+            <div class="pg-nav-heading">${heading}</div>
+            <ul class="pg-nav-list plain-list plain">
+              ${shown.map(
+                (t) =>
+                  html`<li key=${t}>
+                    <button
+                      class=${t === tab ? 'on' : ''}
+                      aria-current=${t === tab ? 'true' : undefined}
+                      onClick=${() => setTab(t)}
+                    >
+                      <svg class="pg-nav-ico" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                        <path d=${icons[t] ?? SETTINGS_ICON_FALLBACK} />
+                      </svg>
+                      ${t}
+                    </button>
+                  </li>`
+              )}
+            </ul>
+          </div>`
+      )}
     <//>
     <main class="pg-main pg-settings">
       <${PageHead} title=${tab} lead=${SETTINGS_LEADS[tab] ?? PRO_SETTINGS_LEADS[tab] ?? null}> <//>
@@ -173,15 +269,17 @@ export function SettingsPage({ me, multiUser }) {
           })}
         </select>
       </div>
-      ${tab === 'Your profile' && html`<${ProfileStep} me=${me} onSaved=${() => {}} /> <${Appearance} />`}
+      ${tab === 'Your profile' &&
+      html`<${ProfileStep} me=${me} onSaved=${() => {}} /> <${Appearance} /> ${multiUser && html`<${ChangePasswordCard} />`}`}
       ${tab === 'Coding CLIs' && html`<${AgentsStep} />`}
       ${tab === 'Model Providers' &&
       html`<div class="stack">
         <${CreditsBalance} />
         <${ModelsStep} />
+        <${LocalModelAdvisorPanel} />
         <details class="st-more">
-          <summary>Advanced: better memory search, models for this computer</summary>
-          <div class="stack"><${EmbeddingSettingsPanel} /> <${LocalModelAdvisorPanel} /></div>
+          <summary>Advanced: memory search embeddings</summary>
+          <div class="stack"><${EmbeddingSettingsPanel} /></div>
         </details>
       </div>`}
       ${tab === 'Model priority' && html`<${ModelPrioritySettings} />`}

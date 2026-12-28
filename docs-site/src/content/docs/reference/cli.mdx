@@ -1,0 +1,81 @@
+---
+title: CLI Reference
+description: Complete command reference for the conclavehub CLI — web server, background services, agents, sessions, tasks, MCP/ACP, users, and security audits.
+---
+
+Every command can be run as `conclavehub <command>` (global install) or `node dist/index.js <command>` (from a source checkout).
+
+## Web server & boot service
+
+```bash
+conclavehub web                    # Start in foreground (Ctrl+C stops)
+conclavehub web -d                 # Start in background (daemon mode)
+conclavehub web --status           # Check whether server is running
+conclavehub web --stop             # Stop background server
+conclavehub web --port 3100        # Listen on a custom port
+conclavehub web --host 0.0.0.0     # Bind all interfaces (requires CONCLAVEHUB_PASSWORD)
+conclavehub web --https            # Serve HTTPS with a self-signed certificate
+conclavehub web --base-url /app    # Mount under a reverse-proxy sub-path
+conclavehub web --no-multiuser     # Force single-user Basic auth mode on Pro
+```
+
+Manage startup services (systemd user unit on Linux, LaunchAgent on macOS, Task Scheduler on Windows):
+
+```bash
+conclavehub service install [options]   # Accepts same network options as `web`
+conclavehub service status
+conclavehub service uninstall
+```
+
+Diagnostics:
+
+```bash
+conclavehub status [--url <url>]   # Probe server health and active sessions
+conclavehub doctor                 # Verify dependencies, PATH, and runtime setup
+conclavehub usage                  # Inspect coding CLI quota/usage overview
+```
+
+## Agents, sessions & tasks
+
+Drive sessions from scripts or another agent:
+
+```bash
+conclavehub agent ls
+conclavehub agent spawn --json
+conclavehub agent send <id> <message>
+conclavehub agent wait <id>
+conclavehub agent read <id>
+conclavehub agent rm <id>
+```
+
+Manage lower-level sessions, tasks, and autonomous loops:
+
+| Command group | Subcommands | Purpose |
+| --- | --- | --- |
+| `conclavehub session` (alias `s`) | `start`, `stop <id>`, `list`, `logs <id>` | Start, inspect, or stop individual CLI sessions |
+| `conclavehub task` (alias `t`) | `add <prompt>`, `list`, `status <id>`, `remove <id>`, `clear` | Queue and track CLI tasks |
+| `conclavehub ralph` (alias `r`) | `start`, `stop`, `status` | Control autonomous Ralph loop execution |
+| `conclavehub tui` | — | Terminal UI (requires `tmux`; use `web` on native Windows) |
+
+## IDE bridges, skills & helpers
+
+```bash
+conclavehub mcp [--url <url>]                  # Start MCP stdio server for IDEs
+conclavehub acp [--url <url>]                  # Start ACP stdio server for IDEs
+conclavehub skill install [--mode <cli>] [--case <name>]
+conclavehub skill uninstall [--case <name>]
+conclavehub notify <message> [--urgent] [--file <path>]
+conclavehub attach <abs-path> [-s <session-id>]
+```
+
+## Users & security
+
+```bash
+conclavehub users add <name>
+conclavehub users passwd <name>
+conclavehub users list
+conclavehub users rm <name>
+
+conclavehub security audit        # Audit server auth, binding, and posture
+conclavehub security scan [dir]   # Scan skills/files for prompt injection & secrets
+```

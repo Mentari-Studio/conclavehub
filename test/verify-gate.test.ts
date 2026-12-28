@@ -51,7 +51,25 @@ describe('a project folder without git', () => {
       await fs.writeFile(join(dir, 'src/a.js'), 'mine');
       await expect(startRepository(dir)).rejects.toThrow('not a git repository');
       await fs.rm(join(dir, 'src/a.js'));
+      // Codex and OpenCode agents were there before the first plan.
+      for (const f of [
+        '.agents/skills/conclavehub/SKILL.md',
+        '.agents/hooks.json',
+        '.opencode/plugin/conclavehub-turn-end.js',
+        '.opencode/node_modules/x/i.js',
+      ]) {
+        await fs.mkdir(join(dir, f, '..'), { recursive: true });
+        await fs.writeFile(join(dir, f), 'x');
+      }
+      await fs.writeFile(join(dir, '.opencode/.gitignore'), 'node_modules\n.gitignore\n');
+      await fs.mkdir(join(dir, '.agents/skills/mine'));
+      await fs.writeFile(join(dir, '.agents/skills/mine/SKILL.md'), 'mine');
+      await expect(startRepository(dir)).rejects.toThrow('not a git repository');
+      await fs.rm(join(dir, '.agents/skills/mine'), { recursive: true });
       await startRepository(dir);
+      expect(
+        execFileSync('git', ['status', '--porcelain'], { cwd: dir, encoding: 'utf8' }).replace(/.*\.claude.*\n/, '')
+      ).toBe('');
       const kept = execFileSync('git', ['ls-files'], { cwd: dir, encoding: 'utf8' }).trim().split('\n');
       expect(kept).toEqual(['.gitignore', 'CLAUDE.md']);
     } finally {

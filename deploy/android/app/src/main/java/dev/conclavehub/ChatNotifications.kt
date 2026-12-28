@@ -47,8 +47,10 @@ internal fun notifyMessage(
 }
 
 internal const val OPEN_CHAT = "dev.conclavehub.OPEN_CHAT"
+internal const val OPEN_ACTIVITY = "dev.conclavehub.OPEN_ACTIVITY"
 private const val SOUND_CHANNEL = "conclavehub.chat"
 private const val QUIET_CHANNEL = "conclavehub.chat.quiet"
+private const val APPROVAL_CHANNEL = "conclavehub.approvals"
 
 internal data class ChatDestination(val server: String, val user: String, val workspace: String, val channel: String,
                                     val message: String, val thread: String?)
@@ -59,6 +61,7 @@ private fun channels(manager: NotificationManager) {
         NotificationChannel(QUIET_CHANNEL, "Messages without sound", NotificationManager.IMPORTANCE_DEFAULT).apply {
             setSound(null, null)
         },
+        NotificationChannel(APPROVAL_CHANNEL, "Approvals & Decisions", NotificationManager.IMPORTANCE_HIGH),
     ))
 }
 
@@ -70,6 +73,17 @@ internal fun ObserveChatNotifications(api: Api, account: Account, nav: Nav, live
     val mentionCount by rememberUpdatedState(mentions)
     var preferences by remember { mutableStateOf<JSONObject?>(null) }
     var prefsLoadedAt by remember { mutableLongStateOf(0L) }
+    val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            api.deviceInt("asked_notifications") == 0 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            api.saveDeviceInt("asked_notifications", 1)
+            askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     LaunchedEffect(api.notifyRevision, live.generation) {
         prefsLoadedAt = 0
@@ -81,7 +95,57 @@ internal fun ObserveChatNotifications(api: Api, account: Account, nav: Nav, live
     LaunchedEffect(manager) { channels(manager) }
     LaunchedEffect(live, account.username) {
         val seen = LinkedHashSet<String>()
+        fun notifyActivity(tag: String, title: String, body: String, sound: Boolean) {
+            if (hasFocus) {
+                if (sound) launch {
+                    val tone = runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 65) }.getOrNull() ?: return@launch
+                    try { tone.startTone(ToneGenerator.TONE_PROP_ACK, 270); delay(300) } finally { tone.release() }
+                }
+                return
+            }
+            if (!manager.areNotificationsEnabled() || (Build.VERSION.SDK_INT >= 33 &&
+                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)) return
+            val destination = Intent(context, MainActivity::class.java).setAction(OPEN_ACTIVITY)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            val pending = PendingIntent.getActivity(context, tag.hashCode(), destination, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val notification = Notification.Builder(context, APPROVAL_CHANNEL)
+                .setSmallIcon(R.drawable.ic_chat_notification).setContentTitle(title).setContentText(body)
+                .setStyle(Notification.BigTextStyle().bigText(body)).setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setAutoCancel(true).setContentIntent(pending).build()
+            manager.notify(tag, 2, notification)
+        }
         live.events.collect { (event, data) ->
+            if (event == "approval:resolved") {
+                val id = data.optString("id")
+                if (id.isNotEmpty()) manager.cancel("approval:$id", 2)
+                return@collect
+            }
+            if (event == "decision:answered") {
+                val id = data.optString("id")
+                if (id.isNotEmpty()) manager.cancel("decision:$id", 2)
+                return@collect
+            }
+            if (event == "approval:pending") {
+                val id = data.optString("id").ifBlank { return@collect }
+                if (!seen.add("approval:$id")) return@collect
+                if (seen.size > 500) seen.remove(seen.first())
+                val sound = preferences?.optJSONObject("notify")?.optBoolean("sound", true) ?: true
+                val who = data.optString("sessionName").ifBlank { "Agent" }
+                val summary = listOfNotNull(data.str("toolName"), data.str("toolSummary") ?: data.str("message"))
+                    .joinToString(": ").ifBlank { "Waiting for your approval" }
+                notifyActivity("approval:$id", "$who needs approval", summary.take(200), sound)
+                return@collect
+            }
+            if (event == "decision:pending") {
+                val id = data.optString("id").ifBlank { return@collect }
+                if (!seen.add("decision:$id")) return@collect
+                if (seen.size > 500) seen.remove(seen.first())
+                val sound = preferences?.optJSONObject("notify")?.optBoolean("sound", true) ?: true
+                val who = data.optString("agentName").ifBlank { data.optString("agentId", "Agent") }
+                val q = data.optString("question").ifBlank { "Waiting for your decision" }
+                notifyActivity("decision:$id", "$who asks a question", q.take(200), sound)
+                return@collect
+            }
             if (event == "chat:read" && data.optString("user") == account.username) {
                 val prefix = data.optString("workspace") + ":" + data.optString("channel") + ":"
                 manager.activeNotifications.filter { it.tag?.startsWith(prefix) == true }.forEach {
@@ -190,6 +254,43 @@ internal fun NotificationSettings(api: Api, nav: Nav, focused: Boolean) {
             QuietButton({
                 context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
             }) { Text("Device notification settings") }
+        }
+    }
+    val prefs = remember(context) { context.getSharedPreferences("conclavehub", Context.MODE_PRIVATE) }
+    var bgSync by remember { mutableStateOf(BackgroundSyncService.isEnabled(prefs)) }
+    val distributors = remember(context) { UnifiedPushManager.distributors(context) }
+    var upDistributor by remember { mutableStateOf(UnifiedPushManager.currentDistributor(prefs)) }
+    var upEndpoint by remember { mutableStateOf(UnifiedPushManager.currentEndpoint(prefs)) }
+    WorkBox {
+        Text("Background delivery", style = MaterialTheme.typography.titleLarge)
+        CheckLabel("Keep connected in background", bgSync) { next ->
+            bgSync = next
+            BackgroundSyncService.setEnabled(context, prefs, next)
+        }
+        Meta("Keeps a quiet status notification so approvals and decisions arrive when your screen is off. Works on Community and Pro.")
+        HorizontalDivider(color = Web.border)
+        Strong("UnifiedPush (Pro)")
+        if (distributors.isEmpty()) {
+            Meta("Install ntfy or another UnifiedPush app for zero-battery Pro push notifications.")
+        } else {
+            if (!upDistributor.isNullOrBlank()) {
+                Meta(if (upEndpoint != null) "Connected via $upDistributor." else "Waiting for endpoint from $upDistributor…", Web.ok)
+                QuietButton({
+                    UnifiedPushManager.unregister(context, prefs)
+                    upDistributor = null
+                    upEndpoint = null
+                }) { Text("Disconnect UnifiedPush") }
+            } else {
+                Meta("Pick a UnifiedPush distributor to receive alerts even when the app is closed.")
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    distributors.forEach { (pkg, label) ->
+                        QuietButton({
+                            UnifiedPushManager.register(context, prefs, pkg)
+                            upDistributor = pkg
+                        }) { Text("Enable $label") }
+                    }
+                }
+            }
         }
     }
     WorkBox {
