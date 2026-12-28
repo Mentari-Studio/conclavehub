@@ -2,7 +2,7 @@
  * @fileoverview The Task board: titles only, the rest in a pop-up. Three views of the same tasks: Board (what needs you
  * first), Calendar (press a day, see its tasks) and Plans (linked tasks as numbered steps).
  */
-import { html, useEffect, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
+import { html, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
 import { taskNeedsAction } from '../action-dot.js';
 import { agentAvatar } from '../avatar.js';
 import { preview } from '../chat/chat-text.js';

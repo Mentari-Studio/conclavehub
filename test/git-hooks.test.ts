@@ -337,8 +337,9 @@ describe('the installed hook on a real push (temp repos)', () => {
     const { ran, push, remote } = setup({ failing: 'lint' });
     const r = push(['origin', 'main']);
     expect(r.status).not.toBe(0);
-    expect(r.stdout + r.stderr).toContain('pre-push: FAILED  npm run lint');
-    expect(r.stdout + r.stderr).toContain('boom-lint');
+    expect(r.stderr).toContain('pre-push: FAILED  npm run lint');
+    expect(r.stderr).toContain('boom-lint');
+    expect(r.stderr).toContain('pre-push: blocked by:');
     expect(ran()).toEqual(expectedRuns);
     expect(spawnSync('git', ['rev-parse', '--verify', '-q', 'refs/heads/main'], { cwd: remote }).status).not.toBe(0);
   });

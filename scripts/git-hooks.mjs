@@ -152,9 +152,9 @@ trap 'rm -f "$log"' EXIT
 failed=''
 run_check() {
   if ! npm run --silent "$@" >"$log" 2>&1; then
-    echo ""
-    echo "pre-push: FAILED  npm run $*"
-    tail -n 25 "$log"
+    echo "" >&2
+    echo "pre-push: FAILED  npm run $*" >&2
+    tail -n 25 "$log" >&2
     failed="$failed $1"
   fi
 }
@@ -163,9 +163,9 @@ echo "pre-push: running static checks (~10-40s)..."
 ${runs}
 
 if [ -n "$failed" ]; then
-  echo ""
-  echo "pre-push: blocked by:$failed"
-  echo "Fix, or push anyway with:  CONCLAVEHUB_SKIP_PREPUSH=1 git push"
+  echo "" >&2
+  echo "pre-push: blocked by:$failed" >&2
+  echo "Run 'npm run fix' (or each failed check above), or bypass once: CONCLAVEHUB_SKIP_PREPUSH=1 git push" >&2
   exit 1
 fi
 

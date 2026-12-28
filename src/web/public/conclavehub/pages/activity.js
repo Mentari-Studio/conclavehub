@@ -141,7 +141,7 @@ export function ActivityPage() {
   const [, agents] = useAgents();
   const [appr, reloadAppr] = useApi('api/approvals');
   const [usageOverview, reloadUsageOverview] = useApi('api/agents/usage/overview');
-  const [tasks, reloadTasks] = useApi('api/tasks');
+  const [tasks] = useApi('api/tasks');
   const [learned] = useApi('api/agents/learned?limit=30');
   const [reminders, reloadReminders] = useApi('api/me/reminders');
   const [now, setNow] = useState(Date.now());

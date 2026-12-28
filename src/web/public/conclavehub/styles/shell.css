@@ -830,7 +830,7 @@ dialog.phone-menu::backdrop {
 }
 .announce.is-offline {
   padding: 8px 16px;
-  background: var(--ui-ink, #0e2a30);
+  background: var(--ui-chrome);
 }
 .announce.is-estop {
   padding: 8px 16px;

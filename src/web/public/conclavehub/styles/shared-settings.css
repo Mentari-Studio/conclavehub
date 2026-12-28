@@ -340,7 +340,7 @@ input.st-toggle:disabled {
 }
 /* Always black on white, also in the dark theme: cameras need the contrast. */
 .connect-qr {
-  background: #fff;
+  background: var(--ui-white);
   border: 1px solid var(--border);
   border-radius: 8px;
 }

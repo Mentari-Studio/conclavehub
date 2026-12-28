@@ -38,6 +38,7 @@
     "lint:fix": "eslint --config config/eslint.config.js 'src/**/*.ts' --fix",
     "format": "prettier --write '**/*.ts' 'src/web/public/**/*.{js,css,html,json}'",
     "format:check": "prettier --check '**/*.ts' 'src/web/public/**/*.{js,css,html,json}'",
+    "fix": "npm run format && npm run lint:fix && npm run check:frontend-syntax && npm run check:frontend-names && npm run check:frontend-dead && npm run check:css-tokens",
     "check:public-assets": "node scripts/check-public-assets.mjs",
     "check:css-tokens": "node scripts/check-css-tokens.mjs",
     "capture:subagents": "node scripts/capture-subagent-screenshots.mjs",
