@@ -7,7 +7,17 @@ import { subscribe } from './events.js';
 import { BASE, link } from './router.js';
 import { enc, useFetch } from './settings/shared.js';
 
-function DecisionGatesModal({ items, drafts, setDrafts, action, respond, dismiss, onClose, wsNameById, showWorkspace }) {
+function DecisionGatesModal({
+  items,
+  drafts,
+  setDrafts,
+  action,
+  respond,
+  dismiss,
+  onClose,
+  wsNameById,
+  showWorkspace,
+}) {
   const ref = useRef(null);
   useEffect(() => {
     ref.current?.showModal?.();

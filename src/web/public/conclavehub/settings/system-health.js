@@ -172,7 +172,10 @@ function UpdatesRow({ runtime }) {
 
   useEffect(() => {
     const running =
-      status && ['starting', 'running', 'restarting', 'in-flight', 'pending'].includes(String(status.state || status.status || ''));
+      status &&
+      ['starting', 'running', 'restarting', 'in-flight', 'pending'].includes(
+        String(status.state || status.status || '')
+      );
     if (!running) return;
     const timer = setInterval(async () => {
       const s = await loadStatus();
@@ -240,7 +243,12 @@ function UpdatesRow({ runtime }) {
         </button>
         ${avail &&
         info?.canSelfUpdate !== false &&
-        html`<button type="button" class="btn small primary" disabled=${!!action.busy || inProgress} onClick=${startUpdate}>
+        html`<button
+          type="button"
+          class="btn small primary"
+          disabled=${!!action.busy || inProgress}
+          onClick=${startUpdate}
+        >
           Update now
         </button>`}
       </div>

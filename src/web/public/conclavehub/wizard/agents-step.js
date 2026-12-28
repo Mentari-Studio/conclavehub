@@ -124,10 +124,10 @@ export function AgentsStep({ inWizard = false }) {
       setUpdatedAt(Date.now());
     });
   const installCli = async (c) => {
-    const ok = await uiConfirm(
-      `Install ${c.label} automatically on this computer?\n\nCommand: ${c.installCommand}`,
-      { title: `Install ${c.label}`, confirmText: 'Install now' }
-    );
+    const ok = await uiConfirm(`Install ${c.label} automatically on this computer?\n\nCommand: ${c.installCommand}`, {
+      title: `Install ${c.label}`,
+      confirmText: 'Install now',
+    });
     if (!ok) return;
     void action.run(`Installing ${c.label}…`, async () => {
       let r = await api(`api/clis/${encodeURIComponent(c.id)}/install`, { method: 'POST', body: {} });

@@ -322,9 +322,7 @@ function Login({ onDone }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [err, setErr] = useState(
-    ssoErrorCode
-      ? SSO_ERRORS[ssoErrorCode] || 'Single Sign-On failed. Try again or sign in with your password.'
-      : ''
+    ssoErrorCode ? SSO_ERRORS[ssoErrorCode] || 'Single Sign-On failed. Try again or sign in with your password.' : ''
   );
   const [busy, setBusy] = useState(false);
   const [sso, setSso] = useState(null);
@@ -402,7 +400,12 @@ export function routeFor(path, { needsAdmin, me, setupDone, profile }) {
   if (admin && !setupDone) return path === '/setup' ? null : '/setup';
   if (!profile) return path === '/setup/profile' ? null : '/setup/profile';
   if (admin && path === '/setup') return null;
-  if (path === '/' || path === '/login' || ['/setup', '/setup/admin', '/setup/profile', '/change-password'].includes(path)) return '/home';
+  if (
+    path === '/' ||
+    path === '/login' ||
+    ['/setup', '/setup/admin', '/setup/profile', '/change-password'].includes(path)
+  )
+    return '/home';
   return null;
 }
 

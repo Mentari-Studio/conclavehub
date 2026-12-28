@@ -1029,9 +1029,8 @@ export function ChatPage({ id, channel, me, shell, view }) {
 function StartMeetingModal({ initialTopic, ws, agents, base, channel, onClose, onStarted }) {
   const available = (ws.agents || []).filter((id) => agents.has(id));
   const defaultPicked = (() => {
-    const ordered = ws.lead && available.includes(ws.lead)
-      ? [ws.lead, ...available.filter((id) => id !== ws.lead)]
-      : available;
+    const ordered =
+      ws.lead && available.includes(ws.lead) ? [ws.lead, ...available.filter((id) => id !== ws.lead)] : available;
     return ordered.slice(0, 4);
   })();
   const [topic, setTopic] = useState(initialTopic || '');
@@ -1040,9 +1039,7 @@ function StartMeetingModal({ initialTopic, ws, agents, base, channel, onClose, o
   const action = usePageAction();
 
   const toggle = (aid) =>
-    setPicked((prev) =>
-      prev.includes(aid) ? prev.filter((x) => x !== aid) : prev.length < 6 ? [...prev, aid] : prev
-    );
+    setPicked((prev) => (prev.includes(aid) ? prev.filter((x) => x !== aid) : prev.length < 6 ? [...prev, aid] : prev));
 
   const submit = (e) => {
     e.preventDefault();
@@ -1108,11 +1105,7 @@ function StartMeetingModal({ initialTopic, ws, agents, base, channel, onClose, o
       <${ActionStatus} action=${action} />
       <div class="pg-actions">
         <button type="button" class="btn small" disabled=${!!action.busy} onClick=${onClose}>Cancel</button>
-        <button
-          type="submit"
-          class="btn small primary"
-          disabled=${!!action.busy || !topic.trim() || picked.length < 2}
-        >
+        <button type="submit" class="btn small primary" disabled=${!!action.busy || !topic.trim() || picked.length < 2}>
           ${action.busy || 'Start meeting'}
         </button>
       </div>

@@ -150,7 +150,11 @@ export function LocalModelAdvisorPanel() {
     const id = c.modelId;
     if (c.library) {
       void action.run(`Switching to ${c.modelLabel || id}…`, async () => {
-        await actionRequest('api/local-model/use', { method: 'POST', body: { modelId: id } }, 'Could not switch model.');
+        await actionRequest(
+          'api/local-model/use',
+          { method: 'POST', body: { modelId: id } },
+          'Could not switch model.'
+        );
         await reload();
         return `Now using ${c.modelLabel || id}.`;
       });
@@ -158,10 +162,10 @@ export function LocalModelAdvisorPanel() {
     }
     const bytes = Number(c.installBytes ?? c.downloadBytes ?? 0);
     const gbText = c.downloadGb ? `${c.downloadGb} GB` : 'several GB';
-    const ok = await uiConfirm(
-      `Download and install ${c.modelLabel || id} (${gbText}) with ${c.cliLabel || c.cli}?`,
-      { title: 'Install local model?', confirmText: 'Install model' }
-    );
+    const ok = await uiConfirm(`Download and install ${c.modelLabel || id} (${gbText}) with ${c.cliLabel || c.cli}?`, {
+      title: 'Install local model?',
+      confirmText: 'Install model',
+    });
     if (!ok) return;
     void action.run(`Starting install for ${c.modelLabel || id}…`, async () => {
       await actionRequest(
@@ -210,7 +214,13 @@ export function LocalModelAdvisorPanel() {
   };
 
   const deleteModel = async (modelId) => {
-    if (!(await uiConfirm(`Delete downloaded model ${modelId}?`, { title: 'Delete model?', tone: 'warn', confirmText: 'Delete' }))) {
+    if (
+      !(await uiConfirm(`Delete downloaded model ${modelId}?`, {
+        title: 'Delete model?',
+        tone: 'warn',
+        confirmText: 'Delete',
+      }))
+    ) {
       return;
     }
     void action.run(`Deleting ${modelId}…`, async () => {
@@ -261,7 +271,6 @@ export function LocalModelAdvisorPanel() {
           .join(' · ') || 'Downloading and preparing runtime…'}
       </p>
     </div>`}
-
     ${(install.state === 'paused' || install.state === 'failed') &&
     html`<div class="pg-box stack">
       <p class="error" role="alert">${install.error?.message || 'The previous local model install stopped.'}</p>
@@ -271,7 +280,6 @@ export function LocalModelAdvisorPanel() {
         </button>
       </div>
     </div>`}
-
     ${install.state === 'installed' &&
     html`<div class="pg-box stack">
       <div class="pg-row-between">
@@ -322,7 +330,6 @@ export function LocalModelAdvisorPanel() {
         )}
       </ul>`}
     </div>`}
-
     ${candidates.length > 0
       ? html`<ul class="list">
           ${candidates.slice(0, 6).map(

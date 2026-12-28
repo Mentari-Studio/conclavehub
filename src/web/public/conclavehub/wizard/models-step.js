@@ -290,7 +290,11 @@ export function ModelsStep({ inWizard = false }) {
     });
   const installOpenCode = () =>
     openCodeAction.run('Installing OpenCode CLI…', async () => {
-      const r = await fetch('api/clis/opencode/install', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      const r = await fetch('api/clis/opencode/install', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
       if (r.status === 403) {
         await actionRequest('api/settings', { method: 'PUT', body: { cliManagementEnabled: true } });
         await actionRequest('api/clis/opencode/install', { method: 'POST', body: {} });
@@ -302,7 +306,11 @@ export function ModelsStep({ inWizard = false }) {
       return 'OpenCode CLI installed. Free and local models are now ready.';
     });
   const removeEndpoint = async (id) => {
-    await actionRequest(`api/model-endpoints/${encodeURIComponent(id)}`, { method: 'DELETE' }, 'Could not disconnect provider.');
+    await actionRequest(
+      `api/model-endpoints/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+      'Could not disconnect provider.'
+    );
     await load();
   };
   const loadZen = () =>

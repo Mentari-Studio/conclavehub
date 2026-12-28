@@ -74,9 +74,7 @@ export function RemoteAccess() {
             ...(enabling && !t.loginConfigured ? { acknowledgeUnauthTunnel: true } : {}),
           },
         },
-        enabling
-          ? 'Make sure cloudflared is installed or try again.'
-          : 'Could not stop the tunnel. Try again.'
+        enabling ? 'Make sure cloudflared is installed or try again.' : 'Could not stop the tunnel. Try again.'
       );
       await loadStatus();
       return enabling ? 'Public tunnel started.' : 'Public tunnel stopped.';

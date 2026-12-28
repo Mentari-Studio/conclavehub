@@ -31,7 +31,10 @@ const DEFAULT_CLIS = [
 
 /** A 5-field cron expression preview in plain words. */
 function describeCronInput(expr) {
-  const parts = String(expr || '').trim().split(/\s+/).filter(Boolean);
+  const parts = String(expr || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
   if (parts.length !== 5) return 'Needs 5 fields: minute hour day month weekday (e.g. 0 9 * * 1-5)';
   const [m, h, dom, mon, dow] = parts;
   const hhmm = (hour, min) => `${hour.padStart(2, '0')}:${min.padStart(2, '0')}`;

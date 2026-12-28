@@ -38,10 +38,7 @@ export interface MdnsAnnouncementOptions {
 }
 
 export function encodeDnsName(name: string): Buffer {
-  const labels = name
-    .replace(/\.+$/, '')
-    .split('.')
-    .filter(Boolean);
+  const labels = name.replace(/\.+$/, '').split('.').filter(Boolean);
   const parts: Buffer[] = [];
   for (const label of labels) {
     const raw = Buffer.from(label, 'utf8');

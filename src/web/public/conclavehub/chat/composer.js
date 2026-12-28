@@ -399,8 +399,7 @@ export function Composer({
     setErr('');
     setNote('');
     setPop('');
-    const finalText =
-      autoLead && askLead && t && !t.startsWith('/') && !/(^|\s)@[\w-]+/i.test(t) ? `@Lead ${t}` : t;
+    const finalText = autoLead && askLead && t && !t.startsWith('/') && !/(^|\s)@[\w-]+/i.test(t) ? `@Lead ${t}` : t;
     const r = await onSend(
       finalText,
       ready.map((f) => f.name),

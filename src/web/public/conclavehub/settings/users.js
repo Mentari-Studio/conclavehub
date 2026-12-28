@@ -200,7 +200,9 @@ export function AdminUsersSettings() {
       title=${seatTitle}
       action=${html`<div class="pg-actions">
         ${workspaces.length > 0 &&
-        html`<button type="button" class="btn small" disabled=${atSeatLimit} onClick=${openInvite}>Invite link</button>`}
+        html`<button type="button" class="btn small" disabled=${atSeatLimit} onClick=${openInvite}>
+          Invite link
+        </button>`}
         <button
           type="button"
           class="btn small primary"

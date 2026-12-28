@@ -136,10 +136,7 @@ function ChangePasswordCard() {
     });
   };
 
-  return html`<${SettingSection}
-    title="Change password"
-    text="Updates your password and signs out your other devices."
-  >
+  return html`<${SettingSection} title="Change password" text="Updates your password and signs out your other devices.">
     <form class="pg-box stack" onSubmit=${submit}>
       <div class="pg-form-grid">
         <div class="field">
@@ -270,7 +267,8 @@ export function SettingsPage({ me, multiUser }) {
         </select>
       </div>
       ${tab === 'Your profile' &&
-      html`<${ProfileStep} me=${me} onSaved=${() => {}} /> <${Appearance} /> ${multiUser && html`<${ChangePasswordCard} />`}`}
+      html`<${ProfileStep} me=${me} onSaved=${() => {}} /> <${Appearance} /> ${multiUser &&
+        html`<${ChangePasswordCard} />`}`}
       ${tab === 'Coding CLIs' && html`<${AgentsStep} />`}
       ${tab === 'Model Providers' &&
       html`<div class="stack">
