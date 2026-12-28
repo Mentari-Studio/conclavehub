@@ -16,7 +16,7 @@ import { createChatService, NoModelNow, type ChatService } from '../chat-service
 import { readDaemonConfig, recordDaemonRun } from '../../agents/daemon-settings.js';
 import { type Task, type TaskOrigin } from '../../agents/task-store.js';
 import { repositoryOfCase } from '../../agents/final-gate.js';
-import { cancelTask, delegate, taskActivity } from '../../agents/delegation.js';
+import { acceptTask, BY_SERVER, cancelTask, delegate, rejectTask, taskActivity } from '../../agents/delegation.js';
 import { ORG_ROOT } from '../../agents/org-store.js';
 import { listWorkspaces, type Workspace } from '../../agents/workspace-store.js';
 import { peopleDmFiles, sweepOrphanChatFiles } from '../../agents/chat-files.js';
@@ -25,6 +25,8 @@ import { agentForSession, getAgent, type AgentProfile } from '../../agents/agent
 import { agentEffortPayload, agentLaunchPayload } from '../routes/agent-routes.js';
 import { recordFlightEvent } from '../../agents/flight-recorder.js';
 import type { WebServer } from '../server.js';
+import { answerApprovalItem } from '../routes/approval-routes.js';
+import { type SessionPort } from '../ports/index.js';
 import { isLocked, lockedIn, markLead } from '../chat/lead-lock.js';
 import { InjectJson } from './agent-team-routes.js';
 
@@ -197,6 +199,11 @@ export function createChat(
         throw new Error('the project folder is not a git repository');
       return (await delegate({ ...step, caseName: ws.caseName }, rt.deps)).task.id;
     },
+    sendBack: (id, reason, waitFor) => rejectTask(id, BY_SERVER, reason, rt.deps, false, waitFor),
+    accept: (id, note) => acceptTask(id, BY_SERVER, note, rt.deps),
+    mergeWorktree: async (task) => rt.deps.mergeWorktree?.(task),
+    denyPrompt: async (item) =>
+      (await answerApprovalItem(server as unknown as SessionPort, item, { action: 'deny' })).ok,
     broadcast: (ws, message) => server.broadcast(SseEvent.ChatMessage, { workspace: workspaceOfSpace(ws.id), message }),
     broadcastTyping: (event) =>
       server.broadcast(SseEvent.ChatTyping, { ...event, workspace: workspaceOfSpace(event.workspace) }),

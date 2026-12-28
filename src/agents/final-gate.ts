@@ -106,12 +106,14 @@ export async function runFinalIntegrationGate(opts: {
   listWorktreesFn?: (caseName: string) => Promise<Array<{ path: string; name?: string }>>;
   verifyMainFn?: (caseName: string, planCommand?: string, checks?: string[]) => Promise<VerifyRunResult | null>;
   checkDirtyMainFn?: (caseName: string) => Promise<string[]>;
+  /** Merges finished work that was left in its own folder: no agent can, the lead is locked and workers have no tool. */
+  mergeWorktree?: (task: Task) => Promise<void>;
   /** Files already changed when the work was approved (the user's own edits): not the Lead's doing. */
   dirtyBefore?: string[];
 }): Promise<FinalGateResult> {
   const { ws } = opts;
   // The task that wrote the tests proves nothing about the result.
-  const threadTasks = opts.threadTasks.filter((t) => !t.testsFor);
+  const threadTasks = opts.threadTasks.filter((t) => !t.testsFor && !t.judges);
 
   // 0. Strict coordinator mode: refuse direct uncommitted edits on main workspace
   // A worker without a worktree edits the main checkout itself, so changes there say nothing about the Lead.
@@ -143,6 +145,11 @@ export async function runFinalIntegrationGate(opts: {
     .map((t) => t.worktreePath)
     .filter((p): p is string => Boolean(p));
   if (ws.caseName && taskWorktrees.length > 0) {
+    let clash = '';
+    // Oldest first, as the work was made; `threadTasks` is newest first.
+    for (const t of [...threadTasks].reverse())
+      if (t.state === 'done' && t.worktreePath)
+        await opts.mergeWorktree?.(t).catch((err: Error) => void (clash ||= ` Git said: ${err.message}`));
     const active = await (opts.listWorktreesFn ?? defaultListWorktrees)(ws.caseName);
     const activePaths = new Set(active.map((w) => w.path));
     const unmerged = taskWorktrees.filter((p) => activePaths.has(p));
@@ -157,7 +164,7 @@ export async function runFinalIntegrationGate(opts: {
       return {
         ok: false,
         code: 'UNMERGED_WORKTREES',
-        reason: `[UNMERGED_WORKTREES] Unmerged worker worktree(s) remain (${unmerged.join(', ')}). Call worktree_merge before completing.`,
+        reason: `[UNMERGED_WORKTREES] Unmerged worker worktree(s) remain (${unmerged.join(', ')}).${clash || ' Call worktree_merge before completing.'}`,
       };
     }
   }

@@ -854,6 +854,23 @@ describe('Lead Delegation SOP — Phase A', () => {
     });
     expect(g1).toMatchObject({ ok: false, code: 'UNMERGED_WORKTREES' });
 
+    // The server merges finished work that was left behind; only a clash is reported.
+    let left = [{ path: '/tmp/wt-coder-1', name: 'wt-coder-1' }];
+    const gateWith = (mergeWorktree: () => Promise<void>) =>
+      runFinalIntegrationGate({
+        ws,
+        threadTasks: [coderWithWt],
+        listWorktreesFn: async () => left,
+        mergeWorktree,
+        checkDirtyMainFn: async () => [],
+        verifyMainFn: async () => null,
+      });
+    expect(await gateWith(() => Promise.reject(new Error('conflict in a.ts')))).toMatchObject({
+      code: 'UNMERGED_WORKTREES',
+      reason: expect.stringContaining('Git said: conflict in a.ts'),
+    });
+    expect(await gateWith(async () => void (left = []))).toEqual({ ok: true });
+
     // 2. Everything is merged, but main-branch verify fails
     const tQa = await delegate(
       {

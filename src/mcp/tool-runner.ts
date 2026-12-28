@@ -37,6 +37,8 @@ import { registryModes } from './tool-definitions.js';
 export interface ToolResult {
   text: string;
   structured?: Record<string, unknown>;
+  /** Shown to the model as a picture; as text its base64 would cost tens of thousands of tokens and say nothing. */
+  image?: { data: string; mimeType: string };
   isError?: boolean;
 }
 
@@ -907,24 +909,19 @@ export function createToolRunner(deps: ToolRunnerDeps) {
         ...(researchNotes.length ? { researchNotes } : {}),
         tasks,
       };
-      if (mid) {
-        return agentCall(
-          {
-            method: 'PATCH',
-            path: `/api/agents/self/messages/${encodeURIComponent(mid)}`,
-            body: { channel, text, leadWorkflow },
-          },
-          signal
-        );
-      }
-      return agentCall(
-        {
-          method: 'POST',
-          path: '/api/agents/self/post',
-          body: { channel, thread, text, leadWorkflow },
-        },
+      const res = await agentCall(
+        mid
+          ? {
+              method: 'PATCH',
+              path: `/api/agents/self/messages/${encodeURIComponent(mid)}`,
+              body: { channel, text, leadWorkflow },
+            }
+          : { method: 'POST', path: '/api/agents/self/post', body: { channel, thread, text, leadWorkflow } },
         signal
       );
+      // Its own plan sent back would be paid for a second time.
+      const { id, leadWorkflow: saved } = (res.structured ?? {}) as { id?: string; leadWorkflow?: { stage?: string } };
+      return structuredResult({ id, stage: saved?.stage, steps: steps.length });
     },
     async lead_start_team_planning(args, signal) {
       const channel = readString(args, 'channel', { required: true, max: 44 });
@@ -1300,7 +1297,9 @@ export function createToolRunner(deps: ToolRunnerDeps) {
         signal
       );
       ensureOk(res);
-      return structuredResult((res.json?.data ?? {}) as Record<string, unknown>);
+      const { base64, mime, ...about } = (res.json?.data ?? {}) as Record<string, unknown>;
+      // No structuredContent: Claude Code would show that instead of the picture.
+      return { text: JSON.stringify(about), image: { data: String(base64), mimeType: String(mime) } };
     },
     async browser_eval(args, signal) {
       const expression = readString(args, 'expression', { required: true, max: 2000 })!;

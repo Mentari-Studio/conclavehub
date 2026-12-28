@@ -24,7 +24,7 @@ import { buildSnapshot } from '../agents/snapshot.js';
 import { skillIndex } from '../agents/skill-store.js';
 import { workerPrompt, type CliChoice, type DelegationDeps } from '../agents/delegation.js';
 import type { TaskOrigin } from '../agents/task-store.js';
-import { startsFrom } from '../agents/step-tests.js';
+import { putTests, startsFrom } from '../agents/step-tests.js';
 
 import { createPickCli, chainOf, providerOf, sourceOf } from '../agents/auto-router.js';
 import { firstCommit, updateWorktree } from '../agents/verify-gate.js';
@@ -342,12 +342,10 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
     async (task, agent) => {
       const ws = (await listWorkspaces()).find((w) => w.caseName === task.caseName);
       const isLead =
-        // Everything after it is judged by the tests, so they come from the strongest models.
-        !!task.testsFor ||
-        !!task.oneAgent ||
-        ws?.lead === agent.id ||
-        agent.roleId === 'lead' ||
-        !!agent.permissions?.assistant;
+        // The strong models plan and judge the end; the tests the lead described are written by the cheap ones.
+        !task.testsFor &&
+        !task.judges &&
+        (!!task.oneAgent || ws?.lead === agent.id || agent.roleId === 'lead' || !!agent.permissions?.assistant);
       const allowFreeFallback = !ws?.sensitive && !ws?.noFreeCloudTiers;
       const endpoints = allowFreeFallback ? await readCustomModelHosts(getDataDir()).catch(() => []) : [];
       const discovered = allowFreeFallback ? await discoverAvailableFreeChoices(endpoints).catch(() => []) : [];
@@ -446,6 +444,7 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
         const tests = startsFrom(task);
         // Refused by git: the check puts the files in place before it runs.
         if (tests && worktreePath) await updateWorktree(worktreePath, await resolveCasePath(task.caseName), tests);
+        if (worktreePath) await putTests(task, worktreePath).catch(() => undefined);
       }
       const harnessKey = providerOf(choice);
       const lease = defaultHarnessLeases.tryAcquire(
@@ -605,17 +604,13 @@ export function createConclaveHubRuntime(app: FastifyInstance, ctx: Ctx): Concla
       ctx.broadcast(SseEvent.AgentTask, { task, change });
       // Event-driven parent wake: when a delegated child task finishes or needs review,
       // post to the parent session's inbox and wake it if idle so parent agents don't poll.
-      // A step the server handed out itself has no waiting parent: chat-service tells the Lead when it needs a decision.
-      const ownStep = (task.planStepId || task.testsFor) && !task.fromSessionId;
+      // A plan's steps are the server's own: the lead hears of them once, when all of it is finished (chat-service).
+      const ownStep = !!(task.planStepId || task.testsFor);
       if (task.from !== ORG_ROOT && !ownStep && (change === 'done' || change === 'failed' || change === 'review')) {
         const summary = task.result?.summary || task.reason || `status ${task.state}`;
         const note =
           `[ConclaveHub · Task ${task.state}] "${task.title}" (${task.id}) assigned to ${task.to}: ${summary.slice(0, 600)}` +
-          (task.state === 'review'
-            ? ' — Inspect with task_result and call accept_task or reject_task.'
-            : task.state === 'done' && task.planStepId
-              ? ' — After the last step the server runs all tests on the main branch itself and tells you the outcome: do not run them, and write to the user then, not now.'
-              : '');
+          (task.state === 'review' ? ' — Inspect with task_result and call accept_task or reject_task.' : '');
         const directParent = task.fromSessionId ? ctx.sessions.get(task.fromSessionId) : undefined;
         const fallbackId =
           (!directParent || directParent.paneExit) && task.origin?.workspace

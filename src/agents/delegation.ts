@@ -156,10 +156,17 @@ export interface DelegateInput {
   testsFor?: string;
   testSteps?: Record<string, string>;
   drills?: boolean;
+  /** Set by the server (see Task.judges). */
+  judges?: string;
   worktree?: boolean;
   deadlineMinutes?: number;
   budgetUsd?: number;
 }
+
+/** The lead judges the finished work this often: once, and once more after what it sent back. */
+export const FINAL_CHECKS = 2;
+/** The server itself sends a plan step back; no session can sign with this. */
+export const BY_SERVER = 'conclavehub';
 
 const now = (d: DelegationDeps) => (d.now ?? Date.now)();
 
@@ -249,7 +256,12 @@ export async function delegate(
     const threadMsgs = await readThread(origin.workspace, origin.channel, origin.thread).catch(() => []);
     const wf = [...threadMsgs].reverse().find((m) => !m.deleted && m.leadWorkflow)?.leadWorkflow;
     oneAgent = !!threadMsgs[0]?.oneAgent && !!input.planStepId;
-    planDone = !!wf?.tasks?.length && wf.tasks.every((s) => s.status === 'done');
+    planDone = !!wf?.finalChecks || (!!wf?.tasks?.length && wf.tasks.every((s) => s.status === 'done'));
+    if (wf?.stage === 'verifying' && (wf.finalChecks ?? 0) >= FINAL_CHECKS)
+      throw new AgentStoreError(
+        '[LAST_CHECK] The finished work was sent back once already. Tell the user now with post_message, and say plainly what is still not right.',
+        'conflict'
+      );
     if (wf && !prepares(input)) {
       if (!isToolAllowedInStage('delegate_task', wf.stage, wf.workflowMode)) {
         recordSopViolation({
@@ -381,6 +393,7 @@ export async function delegate(
       ...(input.testsFor ? { testsFor: input.testsFor } : {}),
       ...(input.testSteps ? { testSteps: input.testSteps } : {}),
       ...(input.drills ? { drills: true } : {}),
+      ...(input.judges ? { judges: input.judges } : {}),
       ...(oneAgent ? { oneAgent } : {}),
       initialState,
       ...(origin ? { origin: { workspace: origin.workspace, channel: origin.channel, thread: origin.thread } } : {}),
@@ -478,7 +491,9 @@ async function pumpOnce(deps: DelegationDeps): Promise<void> {
   const busy = all.filter((t) => t.state === 'running');
   for (const t of busy) deps.claimHarness?.(t);
   let running = busy.length;
-  for (const t of all.filter((x) => x.state === 'queued').reverse()) {
+  // Oldest first, but a look at a doubtful test goes before new work: a finished step and all behind it wait for that.
+  const queue = all.filter((x) => x.state === 'queued').reverse();
+  for (const t of [...queue.filter((x) => x.judges), ...queue.filter((x) => !x.judges)]) {
     if (running >= org.limits.maxConcurrentWorkers) {
       const reason = `waiting for a free place: ${running} tasks run already, the most that may run at once`;
       if (!t.reason && !t.waiting)
@@ -897,10 +912,6 @@ const toldInSession = new Set<string>();
 /** A CLI that stopped waiting for the checks never reads their answer: past this, the failure restarts the task. */
 const ANSWER_READ_MS = 45_000;
 const refusedTests = new Map<string, number>();
-const WRONG_TESTS =
-  'Its tests were written before the code and its maker cannot change them. If one asks for something ' +
-  'the plan does not promise, reject_task with tests_wrong: true and say which one: the maker may then correct it. A wrong test of a finished step goes to whoever wrote the tests: ' +
-  'delegate_task with the test files in scope';
 /** Sent back as often as the settings allow, and the user wants to decide then (else the lead goes on). */
 export function needsUser(t: Task): boolean {
   if (!t.revisions) return false;
@@ -929,7 +940,7 @@ async function settleReport(workerSessionId: string, raw: unknown, deps: Delegat
   const t = (await listTasks()).find((x) => x.workerSessionId === workerSessionId && x.state === 'running');
   if (!t) throw new AgentStoreError('This session is not working on a task', 'forbidden');
 
-  const step = !!t.planStepId && !prepares(t);
+  const step = !!t.planStepId && !prepares(t) && !t.judges;
   const fails = t.sentBack ?? 0;
   // Half-done work and merge clashes are no failed test: they have their own count.
   const mayHandOn = (t.handedOn ?? 0) < taskLimits().maxHandedOn;
@@ -952,6 +963,8 @@ async function settleReport(workerSessionId: string, raw: unknown, deps: Delegat
     return next;
   };
 
+  // It looked at the tests: whatever it calls that, a correction is taken and merged for the maker.
+  if (t.judges && result.status !== 'failed') result.status = 'done';
   if (t.testsFor && result.status !== 'failed') {
     // "partial" is no way around the check: tests are taken, or refused with the reason.
     result.status = 'done';
@@ -980,9 +993,11 @@ async function settleReport(workerSessionId: string, raw: unknown, deps: Delegat
   let check: Task['check'];
   /** Set = task revision: the lead writes what is wrong and how to solve it. */
   let reviewWhy: string | undefined;
-  // Red is not enough: a test can be red for a wrong reason. The lead reads them once, before the user does.
-  if (t.testsFor === 'plan' && result.status === 'done' && t.from !== t.to && t.from !== ORG_ROOT && !t.revisions)
-    reviewWhy = 'the lead reads the tests';
+  // A maker that says done is judged by its tests, whatever it remarks about others: the plan's tester looks at the whole.
+  if (step && result.needs_fix?.length && result.status === 'done' && testsOf(t)) {
+    result.evidence.push(...result.needs_fix.map((f) => `[remark] ${f}`));
+    result.needs_fix = undefined;
+  }
   if (step && result.needs_fix?.length)
     // It lists faults of finished steps: red tests are right then, and another model would only find them again.
     reviewWhy = `it found faults in finished work: ${result.needs_fix.map((f, i) => `(${i + 1}) ${f}`).join(' ')}`;
@@ -1045,7 +1060,6 @@ async function settleReport(workerSessionId: string, raw: unknown, deps: Delegat
       }
     }
   }
-  if (reviewWhy && !result.needs_fix?.length && testsOf(t)) reviewWhy += `\n${WRONG_TESTS}`;
 
   // Git knows what changed; a worker forgets files or names them by its worktree, which is gone after the merge.
   const changed = await (deps.changedFiles ?? changedInWorktree)(t);
@@ -1115,8 +1129,9 @@ async function settleReport(workerSessionId: string, raw: unknown, deps: Delegat
   await deps.stopSession(workerSessionId).catch(() => {});
   // Also while it waits for review: its session is closed, so the next agent may use this CLI.
   deps.releaseHarness?.(t);
-  // The tests live on as a commit; nothing of this worktree is merged by itself.
-  if (t.testsFor && t.caseName) await deps.cleanupWorktree?.(t.caseName, t.id).catch(() => {});
+  // The tests live on as a commit; nothing of this worktree is merged by itself. A corrected test reaches the main
+  // branch with the work it belongs to: alone it would be red there for everybody.
+  if ((t.testsFor || t.judges) && t.caseName) await deps.cleanupWorktree?.(t.caseName, t.id).catch(() => {});
   else if (next.state === 'done' && t.worktree && t.caseName && deps.cleanupWorktree) {
     const repoCfg = await readRepoConfig(join(getCasesDir(), t.caseName)).catch(() => null);
     if (repoCfg?.worktree?.autoCleanupOnDone) {
@@ -1128,7 +1143,7 @@ async function settleReport(workerSessionId: string, raw: unknown, deps: Delegat
 }
 
 async function assertReviewer(t: Task, by: string): Promise<void> {
-  if (by === ORG_ROOT) return;
+  if (by === ORG_ROOT || by === BY_SERVER) return;
   const ws = await workspaceForCase(t.caseName).catch(() => undefined);
   const isLead = !!ws?.lead && ws.lead === by;
   if (by === t.to || (by !== t.from && !isLead)) {
@@ -1141,7 +1156,7 @@ async function assertReviewer(t: Task, by: string): Promise<void> {
  * unmerged work would be missing there. Only a worktree on this machine.
  */
 const mergesOnDone = (t: Task, deps: DelegationDeps) =>
-  !!(deps.mergeWorktree && t.planStepId && t.worktree && t.worktreePath && t.caseName);
+  !!(deps.mergeWorktree && t.planStepId && !t.judges && t.worktree && t.worktreePath && t.caseName);
 
 /** Lead or user accepts a result in review, marking the task done. */
 export async function acceptTask(
@@ -1219,7 +1234,9 @@ export async function rejectTask(
   by: string,
   reason: string,
   deps: DelegationDeps,
-  testsWrong = false
+  testsWrong = false,
+  /** Unfinished tasks it cannot go on without. */
+  waitFor: string[] = []
 ): Promise<Task> {
   const t = await getTask(id);
   if (!t) throw new AgentStoreError(`Task ${id} not found`, 'not_found');
@@ -1239,7 +1256,8 @@ export async function rejectTask(
     t.result?.needs_fix?.length &&
     !fixes.length &&
     !testsWrong &&
-    by !== ORG_ROOT
+    by !== ORG_ROOT &&
+    by !== BY_SERVER
   )
     throw new AgentStoreError(
       '[FIX_FIRST] It found faults in finished steps. First give each fix to whoever did that step with delegate_task ' +
@@ -1253,8 +1271,8 @@ export async function rejectTask(
       type: 'requeue',
       revision: true,
       reason: `sent back: ${reason}`.slice(0, 500),
-      verifyFeedback: `${by === ORG_ROOT ? 'The user' : 'The lead'} sent it back: ${reason}`,
-      after: fixes.filter((f) => !TERMINAL.has(f.state)).map((f) => f.id),
+      verifyFeedback: `${by === ORG_ROOT ? 'The user' : by === BY_SERVER ? 'ConclaveHub' : 'The lead'} sent it back: ${reason}`,
+      after: [...new Set([...fixes.filter((f) => !TERMINAL.has(f.state)).map((f) => f.id), ...waitFor])],
       now: now(deps),
     });
     deps.notify(again, 'rerouted');
@@ -1302,7 +1320,7 @@ export function workerPrompt(t: Task, senderName: string): string {
     `ConclaveHub task ${t.id} from ${senderName}: ${t.title}`,
     '',
     t.brief,
-    testsNote(t) && `\n${testsNote(t)}`,
+    !t.judges && testsNote(t) && `\n${testsNote(t)}`,
     t.planStepId && checksNote(t.caseName, t.checks) ? `\n${checksNote(t.caseName, t.checks)}` : '',
     t.verifyFeedback
       ? `\n${
@@ -1330,7 +1348,7 @@ export function workerPrompt(t: Task, senderName: string): string {
     ...(t.planStepId
       ? [
           'If you found a fault in work that is already finished and it is not yours to fix, list it in `needs_fix` (one',
-          'line each: what is wrong, where, whose step). It is then fixed and you check again. Leave out wishes and ideas.',
+          'line each, starting with the number of the step: "1.2: what is wrong, where"). It is then fixed and you check again. Leave out wishes and ideas.',
         ]
       : []),
     t.deadlineMinutes ? `This should take about ${t.deadlineMinutes} minutes.` : '',

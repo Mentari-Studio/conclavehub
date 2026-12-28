@@ -466,10 +466,11 @@ describe('small tasks and closing', () => {
     return (await findMessage(ws.id, 'general', wf.id))!.leadWorkflow!;
   }
 
-  it('crosses off the step and closes the work without a lead call', async () => {
+  it('crosses off the step, and the lead judges it before it closes', async () => {
     const wf = await runQuick(chatService({ verifyFinalGate: async () => ({ ok: true }) }));
     expect(wf.tasks?.[0].status).toBe('done');
-    expect(wf.stage).toBe('completed');
+    expect(wf.stage).toBe('verifying');
+    expect(prompts).toMatchObject([{ to: 'lead', prompt: expect.stringContaining('Now judge the finished work') }]);
   });
 
   it('says on the closed card that a red check was accepted', async () => {
@@ -477,7 +478,8 @@ describe('small tasks and closing', () => {
     const wf = await runQuick(chatService({ verifyFinalGate: async () => ({ ok: true }) }), {
       verifyResult: async () => red,
     });
-    expect(wf).toMatchObject({ stage: 'completed', unproven: [expect.stringContaining('was red (npm test)')] });
+    expect(wf).toMatchObject({ stage: 'verifying', unproven: [expect.stringContaining('was red (npm test)')] });
+    expect(prompts[0].prompt).toContain('was red (npm test)');
   });
 
   it('wakes the lead with the reason when the final check fails', async () => {
@@ -656,8 +658,10 @@ describe('a step that needs the lead', () => {
   const step = { planStepId: 'step-2', worktree: true, caseName: 'enf-case', from: 'lead', to: 'coder', brief: 'B' };
   const origin = () => ({ workspace: ws.id, channel: 'general', thread: 'm-root0000001' });
 
-  it('stays open when a paid worker says it is blocked, and the lead is told once', async () => {
-    const chat = chatService();
+  it('goes to the lead only when the user set that in Settings', async () => {
+    await writeQuota({ ...(await readQuota()), afterRevisions: 'lead', maxRevisions: 1 });
+    const back: string[] = [];
+    const chat = chatService({ sendBack: async (_id, why) => void back.push(why) });
     const told: Promise<void>[] = [];
     const deps = workers({ notify: (t, change) => void told.push(chat.taskChanged(t, change)) });
     const { task } = await delegate({ ...step, title: 'Tests' }, deps);
@@ -670,13 +674,16 @@ describe('a step that needs the lead', () => {
     expect(stuck).toMatchObject({ state: 'review', reason: 'the worker is stuck' });
     await chat.taskChanged({ ...stuck, origin: origin() }, 'review');
     await settle();
+    expect(back).toEqual(['the worker is stuck']);
+    expect(prompts).toEqual([]);
+    await chat.taskChanged({ ...stuck, origin: origin(), revisions: 1 }, 'review');
+    await settle();
     const asked = prompts.filter((p) => p.prompt.includes('needs a task revision'));
     expect(asked).toHaveLength(1);
     expect(asked[0]).toMatchObject({ to: 'lead' });
     expect(asked[0].prompt).toContain('stats.js fails on big input');
 
-    // Its own session is told by the delegation layer, and a cascade failure is not news.
-    await chat.taskChanged({ ...stuck, origin: origin(), fromSessionId: 'sess-lead' }, 'review');
+    // A cascade failure is not news.
     await chat.taskChanged(
       { ...stuck, origin: origin(), state: 'failed', reason: 'upstream task t-1 failed' },
       'failed'
@@ -953,46 +960,34 @@ describe('an approved plan', () => {
     }
   });
 
-  it('has its tests read by the lead before the user; the user may decide without waiting', async () => {
+  it('has its tests written without the lead: the user reads them next', async () => {
     const dir = join(getCasesDir(), 'enf-case');
     await fs.mkdir(dir, { recursive: true });
     execFileSync('git', ['init', '-q', dir]);
     try {
-      const cancelled: string[] = [];
-      const p = await propose([{ title: 'API', worker: 'coder', tests: 'adds up' }], {}, undefined, {
-        cancelTask: async (id) => void cancelled.push(id),
-      });
-      const task = (over: object) =>
-        ({
-          id: 't-given0001',
-          caseName: 'enf-case',
-          title: 'Tests',
-          brief: '',
-          from: 'lead',
-          to: 'data',
-          testsFor: 'plan',
-          origin: { workspace: ws.id, channel: 'general', thread: p.thread },
-          result: {
-            status: 'done',
-            summary: 'ok',
-            files: [],
-            evidence: ['[red] 1: Cannot find module sum.js'],
-            test_files: [{ step: '1', files: ['test/sum.test.js'], expects: ['1 + 2 = 3'] }],
-          },
-          ...over,
-        }) as unknown as Task;
-      await p.chat.taskChanged(task({ state: 'review' }), 'review');
+      const p = await propose([{ title: 'API', worker: 'coder', tests: 'adds up' }]);
+      const task = {
+        id: 't-given0001',
+        caseName: 'enf-case',
+        title: 'Tests',
+        brief: '',
+        from: 'lead',
+        to: 'data',
+        testsFor: 'plan',
+        state: 'done',
+        origin: { workspace: ws.id, channel: 'general', thread: p.thread },
+        result: {
+          status: 'done',
+          summary: 'ok',
+          files: [],
+          evidence: [],
+          test_files: [{ step: '1', files: ['test/sum.test.js'], expects: ['1 + 2 = 3'] }],
+        },
+      } as unknown as Task;
+      await p.chat.taskChanged(task, 'done');
       await settle();
-      expect((await p.now()).testing).toMatchObject({ status: 'checking', tests: [{ expects: ['1 + 2 = 3'] }] });
-      expect(prompts).toHaveLength(1);
-      expect(prompts[0].prompt).toMatch(/1 \+ 2 = 3[^]*Cannot find module sum\.js[^]*accept_task/);
-      // Sent back: what comes next names only the corrected number.
-      await p.chat.taskChanged(task({ state: 'done' }), 'done');
-      expect((await p.now()).testing).toMatchObject({ status: 'ready' });
-      await p.chat.taskChanged(task({ state: 'review' }), 'review');
-      await p.approve();
-      expect((await p.now()).stage).toBe('goal');
-      expect(cancelled).toEqual(['t-given0001']);
+      expect((await p.now()).testing).toMatchObject({ status: 'ready', tests: [{ expects: ['1 + 2 = 3'] }] });
+      expect(prompts).toEqual([]);
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
@@ -1103,10 +1098,12 @@ describe('a plan step that is done', () => {
     expect(await recaps()).toHaveLength(0);
     const end = await reportResult(again.workerSessionId!, { status: 'done', summary: 'ok' }, deps);
     await chat.taskChanged(end, 'done');
-    expect(await recaps()).toHaveLength(1);
-    // The server closed the plan: the lead writes the closing message, the recap only says who did what.
+    // The lead judges the whole and tells the user: that closes it, and the recap says who did what.
     await settle();
-    expect(prompts.at(-1)!.prompt).toMatch(/"T" passed the final check and is closed[\s\S]*how to use it/);
+    expect(await recaps()).toHaveLength(0);
+    expect(prompts.at(-1)!.prompt).toMatch(/judge the finished work[\s\S]*how to use it/);
+    await chat.postAgent(ws, LEAD, { channel: 'general', thread: root.id, text: 'It is there.' });
+    expect(await recaps()).toHaveLength(1);
     expect((await recaps())[0].text).not.toContain('ok');
     expect((await recaps())[0].text).toMatch(/^\*\*Work finished\*\*.*3\/3 tasks done/);
   });

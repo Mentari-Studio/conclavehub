@@ -4,7 +4,7 @@ name: Desktop app
 # pushes that change it: formatting, clippy and the unit tests, on macOS. No
 # secret and a read-only token, because cargo runs the build script of every
 # crate in Cargo.lock. The release build, signing and notarization live in
-# desktop-dmg.yml.
+# desktop-release.yml.
 
 on:
   pull_request:
@@ -25,7 +25,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Keep in step with desktop-dmg.yml, which builds the release with it.
+  # Keep in step with desktop-release.yml, which builds the release with it.
   RUST_TOOLCHAIN: '1.99.1'
 
 jobs:

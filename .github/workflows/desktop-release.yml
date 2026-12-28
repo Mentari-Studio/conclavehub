@@ -1,0 +1,264 @@
+name: Desktop app release
+
+# Builds ConclaveHub Desktop installers for macOS (.dmg), Linux (.AppImage, .deb, .tar.gz),
+# and Windows preview (.zip). Cargo build jobs hold zero secrets; optional macOS signing
+# and notarization happen in a separate job after build-macos completes.
+
+on:
+  push:
+    tags:
+      - 'desktop-v*'
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Attach built artifacts to a GitHub Release'
+        type: boolean
+        default: false
+      release_tag:
+        description: 'Tag name when publish_release is true (for example desktop-v0.1.0)'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+env:
+  # Keep in step with desktop-ci.yml.
+  RUST_TOOLCHAIN: '1.99.1'
+
+jobs:
+  build-macos:
+    name: Build macOS universal (.app + .dmg)
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: packages/desktop
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+          rustc --version
+          cargo --version
+
+      - name: Build universal app bundle and DMG (ad-hoc signed)
+        run: |
+          unset CONCLAVEHUB_DESKTOP_INSTALLER_URL CONCLAVEHUB_DESKTOP_INSTALL_BRANCH
+          ./scripts/bundle-macos.sh --universal --dmg
+          cp dist/ConclaveHub-*.dmg dist/ConclaveHub.dmg
+          (cd dist && shasum -a 256 ConclaveHub.dmg > ConclaveHub.dmg.sha256)
+          ditto -c -k --keepParent dist/ConclaveHub.app dist/ConclaveHub.app.zip
+
+      - name: Upload unsigned macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-unsigned
+          path: |
+            packages/desktop/dist/ConclaveHub.app.zip
+            packages/desktop/dist/ConclaveHub.dmg
+            packages/desktop/dist/ConclaveHub.dmg.sha256
+
+  sign-macos:
+    name: Sign and notarize macOS (if secrets set)
+    needs: build-macos
+    runs-on: macos-26
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: packages/desktop
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Download unsigned macOS artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-unsigned
+          path: packages/desktop/unsigned
+
+      - name: Sign & notarize or keep ad-hoc DMG
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          mkdir -p signed-out
+          if [ -n "$MACOS_CERT_P12_BASE64" ] && [ -n "$MACOS_CERT_PASSWORD" ] && [ -n "$MACOS_SIGN_IDENTITY" ] && [ -n "$APPLE_ID" ] && [ -n "$APPLE_APP_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ]; then
+            KEYCHAIN="$RUNNER_TEMP/build.keychain-db"
+            KEYCHAIN_PASS="$(uuidgen)"
+            P12="$RUNNER_TEMP/cert.p12"
+            printf '%s' "$MACOS_CERT_P12_BASE64" | base64 -d > "$P12"
+            security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN"
+            security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN"
+            security import "$P12" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN"
+            security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+            mkdir -p unpacked
+            ditto -x -k unsigned/ConclaveHub.app.zip unpacked
+            SIGN_IDENTITY="$MACOS_SIGN_IDENTITY" ./scripts/sign-macos.sh unpacked/ConclaveHub.app signed-out
+          else
+            echo "Notice: macOS signing secrets are not all configured; publishing ad-hoc signed DMG."
+            cp unsigned/ConclaveHub.dmg signed-out/ConclaveHub.dmg
+            cp unsigned/ConclaveHub.dmg.sha256 signed-out/ConclaveHub.dmg.sha256
+          fi
+
+      - name: Remove temporary signing keychain
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/cert.p12"
+          security delete-keychain "$RUNNER_TEMP/build.keychain-db" 2>/dev/null || true
+
+      - name: Upload macOS release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-macos
+          path: packages/desktop/signed-out/*
+
+  build-linux:
+    name: Build Linux (.AppImage, .deb, .tar.gz)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: packages/desktop
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install Linux GTK / WebKitGTK & packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev dpkg-dev
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+          rustc --version
+          cargo --version
+
+      - name: Download appimagetool
+        run: |
+          curl -fsSL "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" -o "$RUNNER_TEMP/appimagetool"
+          chmod +x "$RUNNER_TEMP/appimagetool"
+
+      - name: Build and package Linux desktop artifacts
+        run: |
+          unset CONCLAVEHUB_DESKTOP_INSTALLER_URL CONCLAVEHUB_DESKTOP_INSTALL_BRANCH
+          APPIMAGETOOL="$RUNNER_TEMP/appimagetool" ./scripts/bundle-linux.sh --deb --appimage --tar
+
+      - name: Upload Linux release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-linux
+          path: packages/desktop/dist/conclavehub-desktop-linux-*
+
+  build-windows:
+    name: Build Windows preview (.zip)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    continue-on-error: true
+    defaults:
+      run:
+        working-directory: packages/desktop
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install "$env:RUST_TOOLCHAIN" --profile minimal
+          rustup default "$env:RUST_TOOLCHAIN"
+          rustc --version
+          cargo --version
+
+      - name: Build and package Windows preview zip
+        shell: pwsh
+        run: |
+          Remove-Item Env:CONCLAVEHUB_DESKTOP_INSTALLER_URL -ErrorAction SilentlyContinue
+          Remove-Item Env:CONCLAVEHUB_DESKTOP_INSTALL_BRANCH -ErrorAction SilentlyContinue
+          cargo build --locked --release
+          $stage = Join-Path $env:RUNNER_TEMP "conclavehub-desktop-windows-x64"
+          Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          Copy-Item "target\release\conclavehub-desktop.exe" (Join-Path $stage "conclavehub-desktop.exe")
+          Copy-Item "README.md" (Join-Path $stage "README.md")
+          New-Item -ItemType Directory -Force -Path "dist" | Out-Null
+          $zip = "dist\conclavehub-desktop-windows-x64.zip"
+          Compress-Archive -Path "$stage\*" -DestinationPath $zip -Force
+          $hash = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  conclavehub-desktop-windows-x64.zip" | Out-File -FilePath "$zip.sha256" -Encoding ascii -NoNewline
+
+      - name: Upload Windows preview artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-windows
+          path: packages/desktop/dist/conclavehub-desktop-windows-x64.zip*
+
+  release:
+    name: Publish GitHub Release
+    needs: [sign-macos, build-linux, build-windows]
+    if: always() && needs.sign-macos.result == 'success' && needs.build-linux.result == 'success' && (startsWith(github.ref, 'refs/tags/desktop-v') || inputs.publish_release == true)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download macOS artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: desktop-macos
+          path: release-assets
+
+      - name: Download Linux artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: desktop-linux
+          path: release-assets
+
+      - name: Download Windows preview artifact (if built)
+        if: needs.build-windows.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: desktop-windows
+          path: release-assets
+
+      - name: Combine checksums and publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          REF_NAME: ${{ github.ref_name }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/desktop-v') }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          if [ "$IS_TAG" = "true" ]; then
+            TAG="$REF_NAME"
+          else
+            TAG="$INPUT_TAG"
+          fi
+          if [ -z "$TAG" ]; then
+            echo "release_tag is required when publishing from workflow_dispatch" >&2
+            exit 1
+          fi
+          cd release-assets
+          cat *.sha256 > SHA256SUMS.txt
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" * --clobber
+          else
+            gh release create "$TAG" * --title "ConclaveHub Desktop $TAG" --generate-notes
+          fi

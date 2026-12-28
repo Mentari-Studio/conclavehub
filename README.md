@@ -27,7 +27,7 @@
 ConclaveHub puts your AI coding agents in one chat, like a small team. You write what you need, they divide the work,
 and you can watch or step in at any time. ConclaveHub itself runs on your own computer.
 
-[Install](#install) · [First steps](#first-steps) · [Guide](docs/conclavehub/GUIDE.md) · [Roadmap](docs/conclavehub/GUIDE.md#status-and-roadmap) · [Contributing](#contributing)
+[Download](https://conclavehub.com/download) · [Install](#install) · [First steps](#first-steps) · [Guide](docs/conclavehub/GUIDE.md) · [Roadmap](docs/conclavehub/GUIDE.md#status-and-roadmap) · [Contributing](#contributing)
 
 ## What you can do
 
@@ -46,9 +46,35 @@ people who test them.
 
 ## Install
 
-You need **Linux or macOS** (we test on Linux) and at least one coding agent that is already signed in, for example
-[Claude Code](https://docs.anthropic.com/en/docs/claude-code) or [OpenCode](https://opencode.ai). On Windows, see the
-[guide](docs/conclavehub/GUIDE.md#conclavehub-on-windows).
+You need at least one coding agent signed in (for example [Claude Code](https://docs.anthropic.com/en/docs/claude-code) or [OpenCode](https://opencode.ai)), or use a local model.
+
+### Option 1 — Download the App (Easiest)
+
+Grab the latest app from **[conclavehub.com/download](https://conclavehub.com/download)** or **[GitHub Releases](https://github.com/Mentari-Studio/conclavehub/releases)**.
+
+| Platform | Download | Notes |
+| --- | --- | --- |
+| **macOS** (11.3+, Apple Silicon & Intel) | Universal `.dmg` | Built-in guided setup, no terminal needed |
+| **Linux** (x86_64) | `.AppImage` / `.deb` / `.tar.gz` | Native GTK / WebKitGTK desktop window |
+| **Windows** (x64, Preview) | Portable `.zip` | Desktop preview + PowerShell installer below |
+| **Android** (10+) | Companion `.apk` | Live chat, Decision Gate approvals, voice, emergency STOP |
+
+### Option 2 — 1-Line Terminal Installer
+
+```bash
+# macOS / Linux
+curl -fsSL https://conclavehub.com/install.sh | bash
+```
+
+```powershell
+# Windows PowerShell
+irm https://conclavehub.com/install.ps1 | iex
+```
+
+Open `http://localhost:3155` and follow the wizard.
+
+<details>
+<summary>Option 3 — Build from source or run with Docker (Advanced)</summary>
 
 |             | Linux (Debian/Ubuntu)                      | macOS                    |
 | ----------- | ------------------------------------------ | ------------------------ |
@@ -63,12 +89,13 @@ npm run setup
 npm run web
 ```
 
-Open `http://localhost:3155` and follow the wizard.
+Open `http://localhost:3155` and follow the wizard. On Windows, see the [guide](docs/conclavehub/GUIDE.md#conclavehub-on-windows).
 
 **Start it at every boot** (optional): stop the server with Ctrl+C, then run `node dist/index.js service install`.
 
-**With Docker instead** (Docker and Compose v2): run `bash docker/Start-ConclaveHub.sh` in the cloned folder. It prints
-the address and a password. Details: [docker/README.md](docker/README.md).
+**With Docker instead** (Docker and Compose v2): run `bash docker/Start-ConclaveHub.sh` in the cloned folder. It prints the address and a password. Details: [docker/README.md](docker/README.md).
+
+</details>
 
 ## First steps
 

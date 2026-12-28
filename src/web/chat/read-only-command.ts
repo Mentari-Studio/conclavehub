@@ -111,3 +111,25 @@ export function isReadOnlyCommand(line: string): boolean {
     return !bad || !args.some((a) => bad.test(a));
   });
 }
+
+/**
+ * How many lines a command can show at most, told from its text: every part must end in `| head -N`, `head -N file` or
+ * `sed -n A,Bp file`. Undefined when one does not. shortcut: lines, not characters; count those when a lead reads minified files.
+ */
+export function linesShown(command: string): number | undefined {
+  const parts = command
+    .replace(/'[^']*'|"[^"]*"/g, (q) => q.slice(1, -1).replace(/[;|&\n]/g, '_') || '_')
+    .replace(/\d?>\s*(\/dev\/null|&\d)/g, '')
+    .split(/&&|\|\||[;\n]/)
+    .map((p) => p.trim())
+    .filter((p) => p && !/^cd(\s|$)/.test(p));
+  let sum = 0;
+  for (const p of parts) {
+    const head = /(?:^|\|)\s*head\s+(?:-n\s*|-)(\d+)(?:\s+[^\s|]+)?$/.exec(p);
+    const sed = /(?:^|\|)\s*sed\s+-n\s+(\d+),(\d+)p(?:\s+[^\s|]+)?$/.exec(p);
+    if (head) sum += Number(head[1]);
+    else if (sed) sum += Math.max(0, Number(sed[2]) - Number(sed[1]) + 1);
+    else return undefined;
+  }
+  return sum;
+}

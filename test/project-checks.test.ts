@@ -247,6 +247,29 @@ describe('the lead while its plan runs', () => {
     expect(await leadLock('L1', 'Write')).toContain('changes no file');
   });
 
+  it('reads only so many lines to judge the finished work, in whatever way', async () => {
+    const { ws, origin } = await team('done');
+    putDoc('chat-session', `${ws.id}:lead`, { id: 'L1', startedAt: 1 }, 1);
+    turnOrigins.set('L1', origin);
+    const stage = (finalChecks: number) =>
+      updateMessage(ws.id, 'general', origin.thread, (m) => ({
+        ...m,
+        leadWorkflow: { ...m.leadWorkflow!, stage: 'verifying', finalChecks },
+      }));
+    expect(await leadLock('L1', 'Read')).toBeUndefined();
+    await stage(1);
+    expect(await leadLock('L1', 'Read')).toContain('at most 400 more lines');
+    expect(await leadLock('L1', 'Bash', 'cat a.js b.js')).toContain('| head -N');
+    expect(await leadLock('L1', 'Bash', 'npm test | head -5')).toContain('only looks at things');
+    expect(await leadLock('L1', 'Bash', 'cd x && grep -n "a;b|c" a.js 2>/dev/null | head -n 300')).toBeUndefined();
+    expect(await leadLock('L1', 'Bash', "sed -n '1,120p' a.js")).toContain('at most 100 more lines');
+    expect(await leadLock('L1', 'Bash', "sed -n '1,60p' a.js; git log | head -40")).toBeUndefined();
+    expect(await leadLock('L1', 'Bash', 'ls | head -1')).toContain('Decide now');
+    await stage(2);
+    expect(await leadLock('L1', 'Bash', 'git diff main | head -150')).toBeUndefined();
+    expect(await leadLock('L1', 'Bash', 'ls | head -1')).toContain('Decide now');
+  });
+
   it('does not check the finished work again after the plan closed, until the user writes', async () => {
     const { ws, origin } = await team('done');
     putDoc('chat-session', `${ws.id}:lead`, { id: 'L1', startedAt: 1 }, 1);
@@ -289,5 +312,12 @@ describe('the lead while its plan runs', () => {
     expect(stopped).toEqual(['s-1']);
     expect(started[1]).toContain('Plan "Shop", stage goal:\n- [step-1] pending: Build');
     expect(started[1].endsWith('third')).toBe(true);
+    // After an hour the provider has forgotten it: a middling one is paid for in full again as well.
+    tokens = 40_000;
+    await chat.wakeAgent(ws.id, 'lead', 'fourth', origin);
+    expect(started).toHaveLength(2);
+    clock += 56 * 60_000;
+    await chat.wakeAgent(ws.id, 'lead', 'fifth', origin);
+    expect(started).toHaveLength(3);
   });
 });

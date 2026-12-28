@@ -80,6 +80,8 @@ export interface Task {
   testSteps?: Record<string, string>;
   /** Those tests must cover the drills too: it is the plan's last step with tests. */
   drills?: boolean;
+  /** The stuck task whose tests this one looks at: are they wrong, or is the work? */
+  judges?: string;
   /** The user chose one agent for the whole request: it runs on the Lead's model list. */
   oneAgent?: boolean;
   origin?: TaskOrigin;
@@ -401,6 +403,7 @@ export interface NewTask {
   testsFor?: string;
   testSteps?: Record<string, string>;
   drills?: boolean;
+  judges?: string;
   oneAgent?: boolean;
   initialState?: 'blocked' | 'queued';
   origin?: TaskOrigin;

@@ -4407,32 +4407,77 @@ print_done_screen() {
     fi
 
     echo ""
-    echo -e "${GREEN}${BOLD}============================================================${NC}"
+    local _ce_utf8=0 _ce_cols="${COLUMNS:-76}" _ce_inner _ce_tl _ce_tr _ce_bl _ce_br _ce_h _ce_v _ce_ml _ce_mr _ce_ok
+    case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
+        *UTF-8* | *utf8*) _ce_utf8=1 ;;
+    esac
+    if [[ -t 1 ]] && command -v tput >/dev/null 2>&1; then
+        _ce_cols="$(tput cols 2>/dev/null || printf '%s' "${COLUMNS:-76}")"
+    fi
+    [[ "$_ce_cols" =~ ^[0-9]+$ ]] || _ce_cols=76
+    _ce_inner=$((_ce_cols - 4))
+    [[ "$_ce_inner" -ge 54 ]] || _ce_inner=54
+    [[ "$_ce_inner" -le 74 ]] || _ce_inner=74
+    if [[ "$_ce_utf8" -eq 1 ]]; then
+        _ce_tl='╭'; _ce_tr='╮'; _ce_bl='╰'; _ce_br='╯'; _ce_h='─'; _ce_v='│'; _ce_ml='├'; _ce_mr='┤'; _ce_ok='✓'
+    else
+        _ce_tl='+'; _ce_tr='+'; _ce_bl='+'; _ce_br='+'; _ce_h='-'; _ce_v='|'; _ce_ml='+'; _ce_mr='+'; _ce_ok='*'
+    fi
+    local _ce_rule=""
+    while [[ "${#_ce_rule}" -lt "$_ce_inner" ]]; do _ce_rule="${_ce_rule}${_ce_h}"; done
+    _ce_border() { printf '%s%s%s%s%s\n' "$GREEN" "$1" "$_ce_rule" "$2" "$NC"; }
+    _ce_row() {
+        local plain="$1" styled="${2:-$1}"
+        if [[ "${#plain}" -gt "$_ce_inner" ]]; then
+            plain="${plain:0:$((_ce_inner - 3))}..."
+            styled="$plain"
+        fi
+        local pad=$((_ce_inner - ${#plain}))
+        printf '%s%s%s%s%*s%s%s%s\n' "$GREEN" "$_ce_v" "$NC" "$styled" "$pad" "" "$GREEN" "$_ce_v" "$NC"
+    }
+
+    local _ce_title_plain _ce_title_styled
     if [[ "$running" == "1" && -n "$this_run" && "$svc" == "launchd-daemon" ]]; then
         # This run built a new dist/ but left the daemon alone, so what answers
         # on the port is still the previous build.
-        echo -e "${GREEN}${BOLD}  ConclaveHub${version:+ $version} is built${NC} ${DIM}(the LaunchDaemon still runs the previous build until restarted)${NC}"
+        _ce_title_plain="  ${_ce_ok}  ConclaveHub${version:+ $version} is built (restart LaunchDaemon)"
+        _ce_title_styled="  ${GREEN}${BOLD}${_ce_ok}  ConclaveHub${version:+ $version} is built${NC} ${DIM}(restart LaunchDaemon)${NC}"
     elif [[ "$running" == "1" ]]; then
-        echo -e "${GREEN}${BOLD}  ConclaveHub${version:+ $version} is running${NC}"
+        _ce_title_plain="  ${_ce_ok}  ConclaveHub${version:+ $version} is running"
+        _ce_title_styled="  ${GREEN}${BOLD}${_ce_ok}  ConclaveHub${version:+ $version} is running${NC}"
     else
-        echo -e "${GREEN}${BOLD}  ConclaveHub${version:+ $version} is installed${NC} ${DIM}(not running yet)${NC}"
+        _ce_title_plain="  ${_ce_ok}  ConclaveHub${version:+ $version} is installed (not running yet)"
+        _ce_title_styled="  ${GREEN}${BOLD}${_ce_ok}  ConclaveHub${version:+ $version} is installed${NC} ${DIM}(not running yet)${NC}"
     fi
-    echo -e "${GREEN}${BOLD}============================================================${NC}"
-    echo ""
+
+    _ce_border "$_ce_tl" "$_ce_tr"
+    _ce_row "$_ce_title_plain" "$_ce_title_styled"
+    _ce_border "$_ce_ml" "$_ce_mr"
 
     local once="" qr_url=""
     [[ "$running" == "1" ]] || once=", once running"
     if [[ -n "$ts_url" ]]; then
-        echo -e "    ${BOLD}Your tailnet${NC}    $ts_url   ${DIM}(HTTPS, any of your devices$once)${NC}"
+        _ce_row "  Tailnet      $ts_url" "  ${DIM}Tailnet      ${NC}${CYAN}${ts_url}${NC}"
         qr_url="$ts_url"
     fi
     if [[ "$BIND_HOST" == "0.0.0.0" ]]; then
         local lan="http://$(detect_lan_ip):$port$base"
-        echo -e "    ${BOLD}Your network${NC}    $lan   ${DIM}(any device on your Wi-Fi$once)${NC}"
+        _ce_row "  Network      $lan" "  ${DIM}Network      ${NC}${CYAN}${lan}${NC}"
         [[ -n "$qr_url" ]] || qr_url="$lan"
     fi
-    echo -e "    ${BOLD}This machine${NC}    http://localhost:$port$base"
+    local local_url="http://localhost:$port$base"
+    _ce_row "  Local URL    $local_url" "  ${DIM}Local URL    ${NC}${CYAN}${BOLD}${local_url}${NC}"
+    _ce_row "  Terminal     conclavehub tui   (session dashboard over SSH)" "  ${DIM}Terminal     ${NC}conclavehub tui${DIM}   (session dashboard over SSH)${NC}"
+    if [[ -f "$INSTALL_DIR/$SOURCE_MARKER" && ! -d "$INSTALL_DIR/.git" ]]; then
+        _ce_row "  Update       Re-run the install line" "  ${DIM}Update       Re-run the install line${NC}"
+    else
+        _ce_row "  Update       Re-run install, or Settings -> System -> Updates" "  ${DIM}Update       Re-run install, or Settings -> System -> Updates${NC}"
+    fi
+    _ce_row "  Docs         https://conclavehub.com/docs" "  ${DIM}Docs         https://conclavehub.com/docs${NC}"
+    _ce_border "$_ce_bl" "$_ce_br"
+
     if [[ -n "$qr_url" ]]; then
+        echo ""
         print_qr "$qr_url"
     fi
     echo ""
@@ -4466,13 +4511,6 @@ print_done_screen() {
             echo -e "              ${DIM}(the same variables apply to: conclavehub web -d)${NC}"
         fi
     fi
-    if [[ -f "$INSTALL_DIR/$SOURCE_MARKER" && ! -d "$INSTALL_DIR/.git" ]]; then
-        echo -e "    ${BOLD}Update${NC}    re-run the install line ${DIM}(installed without git, so the in-app updater is off)${NC}"
-    else
-        echo -e "    ${BOLD}Update${NC}    re-run the install line, or App Settings -> System -> Updates"
-    fi
-    echo -e "    ${BOLD}Terminal${NC}  ${CYAN}conclavehub tui${NC}   ${DIM}(session dashboard over SSH, e.g. from Termius)${NC}"
-    echo -e "    ${BOLD}Docs${NC}      https://github.com/Mentari-Studio/conclavehub/blob/main/docs/conclavehub/GUIDE.md"
     if [[ -z "$ts_url" ]] && [[ "$BIND_HOST" != "0.0.0.0" ]]; then
         echo -e "    ${BOLD}Phone${NC}     ${CYAN}bash $INSTALL_DIR/install.sh tailscale${NC}   ${DIM}(HTTPS on your tailnet, recommended)${NC}"
     fi

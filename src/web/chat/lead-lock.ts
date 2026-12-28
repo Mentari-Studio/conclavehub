@@ -10,7 +10,7 @@ import { agentForSession } from '../../agents/agent-store.js';
 import { type ChatMessage, readThread } from '../../agents/chat-store.js';
 import { getDoc } from '../../agents/conclavehub-db.js';
 import { getWorkspace, listWorkspaces, type Workspace } from '../../agents/workspace-store.js';
-import { isReadOnlyCommand } from './read-only-command.js';
+import { isReadOnlyCommand, linesShown } from './read-only-command.js';
 import { chatTurnOrigin } from './turn-origin.js';
 
 /**
@@ -21,6 +21,31 @@ const EDIT_TOOLS =
   /^(edit|multiedit|write|patch|apply_patch|notebookedit|str_replace_editor|text_editor|file_(edit|write)|(multi_)?(write|edit|create|delete|remove|move|rename|replace|append|insert)_(\w+_)?(file|files|notebook|content))$/i;
 /** Those that run a command. */
 const RUN_TOOLS = /^(bash|shell|exec_command|write_stdin|monitor|run_command|send_command_input)$/i;
+
+/** Those that show a file without the terminal. */
+const READ_TOOLS =
+  /^(read|read_file|read_many_files|view|view_file|view_code_item|view_file_outline|grep|grep_search|codebase_search)$/i;
+
+/** So much a Lead may read to judge finished work, the first time and after repairs: all of it costs more than building it. */
+export const linesToJudge = (finalChecks = 1) => (finalChecks > 1 ? 150 : 400);
+/** Lines asked for so far, by plan and round; forgotten at a restart. */
+const linesRead = new Map<string, number>();
+
+/** Why this look at the finished work is refused; undefined when it fits in what is left. */
+function tooMuch(card: ChatMessage, command: string | undefined): string | undefined {
+  const round = card.leadWorkflow?.finalChecks ?? 1;
+  const key = `${card.id}:${round}`;
+  const left = linesToJudge(round) - (linesRead.get(key) ?? 0);
+  const lines = command === undefined ? undefined : linesShown(command);
+  if (lines !== undefined && lines <= left) {
+    linesRead.set(key, linesToJudge(round) - left + lines);
+    return undefined;
+  }
+  return left > 0
+    ? `Locked: to judge the finished work you read at most ${left} more lines, with the terminal. End every part of the command in ` +
+        '| head -N (or use sed -n A,Bp on one file); the Ns count. Look first with grep, then at that place.'
+    : 'Locked: you have read all you may for this judgement. Decide now from what you know, and tell the user what you did not look at.';
+}
 
 const endOf = (card: ChatMessage) => card.leadWorkflow?.editedAt ?? card.ts;
 
@@ -78,7 +103,8 @@ export function commandOf(data: Record<string, unknown> | null | undefined): str
 /** Why this session may not use the tool now; undefined when it may. */
 export async function leadLock(sessionId: string, tool: string, command?: string): Promise<string | undefined> {
   const edits = EDIT_TOOLS.test(tool);
-  if (!edits && !RUN_TOOLS.test(tool)) return undefined;
+  const reads = READ_TOOLS.test(tool);
+  if (!edits && !reads && !RUN_TOOLS.test(tool)) return undefined;
   const ws = await lockedIn(sessionId);
   if (!ws) return undefined;
   if (edits)
@@ -90,6 +116,8 @@ export async function leadLock(sessionId: string, tool: string, command?: string
   const msgs = at ? (await readThread(ws.id, at.channel, at.thread)).filter((m) => !m.deleted) : [];
   const card = [...msgs].reverse().find((m) => m.leadWorkflow);
   const wf = card?.leadWorkflow;
+  const judges = wf?.stage === 'verifying';
+  if (reads) return judges ? tooMuch(card!, undefined) : undefined;
   // Every step done but the plan still open: the final check failed, so the Lead may look for itself.
   const runs = wf?.stage === 'goal' && wf.tasks?.some((t) => t.status !== 'done');
   // Closed: all that is left is telling the user, until they write again.
@@ -100,7 +128,7 @@ export async function leadLock(sessionId: string, tool: string, command?: string
       'a decision. To look at a result use task_result or worktree_diff; to change something use delegate_task or ' +
       'reject_task. With nothing to decide, end your turn.'
     );
-  if (command !== undefined && isReadOnlyCommand(command)) return undefined;
+  if (command !== undefined && isReadOnlyCommand(command)) return judges ? tooMuch(card!, command) : undefined;
   return (
     "Locked: a Lead's terminal only looks at things: plain ls, cat, head, tail, grep, rg, find, wc, diff, sed -n 1,80p and git " +
     'log, show, diff, status, joined with | ; or &&. No scripts, copies, installs, merges or test runs: ConclaveHub runs the ' +

@@ -1,7 +1,7 @@
 /**
  * @fileoverview The texts chat hands to agents and people, and the checks around them.
  */
-import { type Task } from '../../agents/task-store.js';
+import { type Task, TERMINAL } from '../../agents/task-store.js';
 import { needsUser } from '../../agents/delegation.js';
 import { type ChatMessage, type LeadWorkflow, MAX_MESSAGE_CHARS } from '../../agents/chat-store.js';
 import { type Workspace } from '../../agents/workspace-store.js';
@@ -218,8 +218,7 @@ export function buildThreadGoalSummary(opts: {
 const LEAD_WORKFLOW_GUIDANCE =
   'Lead workflow, pick one: a question -> just answer it. One small change to what exists, with nothing left for you to decide -> lead_quick_task (one worker). Work with ' +
   'several steps, people or open choices (features, look, behaviour, data) -> lead_clarify, naming in `agents` everyone whose area it touches, then lead_propose_plan with a checklist of numbered sub-points. ' +
-  'Finished steps are crossed off for you. When notified that a worker CLI ' +
-  'is paused on a prompt, handle routine questions with answer_worker_prompt or set escalate_to_human=true for risky/ambiguous choices.';
+  'After the approval ConclaveHub runs the plan without you, repairs included; you are called once more to judge the finished work.';
 
 const ONE_AGENT_GUIDANCE =
   'The user chose one agent for this. A question -> just answer it. Work of any size -> lead_quick_task with the whole ' +
@@ -378,6 +377,12 @@ export function evaluateLeadWatchdog(opts: {
       };
     }
   }
+  if (workflow.stage === 'verifying' && !threadTasks.some((t) => !TERMINAL.has(t.state)))
+    return {
+      kind: 'execution_stall',
+      key: `${workflowMsgId}:final:${workflow.finalChecks ?? 1}`,
+      prompt: `[SOP Watchdog] "${workflow.title}" waits for your last look at the finished work. Good: tell the user with post_message in the thread, that closes it. Wrong: delegate_task with what to repair.`,
+    };
   if (workflow.stage === 'goal' && workflow.tasks?.length) {
     const nextPending = workflow.tasks.find((t) => t.status === 'pending');
     const hasProgress = threadTasks.some((t) => t.state === 'queued' || t.state === 'running' || t.state === 'review');

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { agentsRoot, createAgent, updateAgent } from '../src/agents/agent-store.js';
 import { putDoc, resetConclaveHubDbForTests } from '../src/agents/conclavehub-db.js';
 import {
+  BY_SERVER,
   cancelTask,
   delegate,
   rejectTask,
@@ -13,10 +14,11 @@ import {
   type DelegationDeps,
   workerPrompt,
 } from '../src/agents/delegation.js';
-import { LOSE_ANSWER, startsFrom, testsOf } from '../src/agents/step-tests.js';
-import { getTask, type Task } from '../src/agents/task-store.js';
+import { addFinalTests, LOSE_ANSWER, putTests, startsFrom, testsNote, testsOf } from '../src/agents/step-tests.js';
+import { getTask, listTasks, type Task } from '../src/agents/task-store.js';
 import { updateWorktree } from '../src/agents/verify-gate.js';
 import { createWorkspace } from '../src/agents/workspace-store.js';
+import { createChatService } from '../src/web/chat-service.js';
 import { getCasesDir } from '../src/config/cases-dir.js';
 
 const CASE = 'step-tests-case';
@@ -42,6 +44,7 @@ const deps: DelegationDeps = {
     if (!(await fs.stat(path).catch(() => null))) git(dir, 'worktree', 'add', '-q', '-b', `b-${t.id}`, path);
     const tests = startsFrom(t);
     if (tests) expect(await updateWorktree(path, dir, tests)).toBe(true);
+    await putTests(t, path);
     return { sessionId: `s-${++n}`, worktreePath: path };
   },
   hasRepository: async () => true,
@@ -211,7 +214,7 @@ it('keeps what the writer of the tests corrects in the files the Lead names, als
 it('lets the Lead unlock a wrong test, and nobody else', async () => {
   const { maker } = await started();
   await reportResult(maker.workerSessionId!, { status: 'blocked', summary: 'sum(1, 2) should be 4' }, deps);
-  expect(await live(maker)).toMatchObject({ state: 'review', reason: expect.stringContaining('tests_wrong: true') });
+  expect(await live(maker)).toMatchObject({ state: 'review', reason: 'the worker is stuck' });
   await rejectTask(maker.id, 'human', 'the test is wrong', deps, true);
   const again = await live(maker);
   expect(testsOf(again)).toBeUndefined();
@@ -345,24 +348,94 @@ it('takes the tests of a whole checklist; those of a number without code wait fo
   ]);
 });
 
-it('lets the lead read the tests of a checklist once, and send them back with what is wrong', async () => {
+it('takes the tests of a checklist without the lead reading them', async () => {
   await createAgent({ id: 'boss', name: 'boss', role: 'Lead' });
   await createWorkspace({ id: 'ws', name: 'W', caseName: CASE, agents: ['boss', 'rev', 'dev'], lead: 'boss' });
   const input = { to: 'rev', caseName: CASE, origin, worktree: true, title: 'T', brief: 'tests' };
   const { task } = await delegate({ ...input, from: 'boss', testsFor: 'plan', testSteps: { '1': 'step-1' } }, deps);
   await put((await live(task)).worktreePath!, { 'test/sum.test.js': TEST });
-  const groups = [{ step: '1', files: ['test/sum.test.js'], expects: ['adds'] }];
-  await report(task, { test_files: groups });
-  const read = await live(task);
-  expect(read).toMatchObject({ state: 'review', result: { test_files: groups } });
-  expect(read.result!.evidence.join()).toMatch(/\[red\] 1: [^]*sum/);
+  await report(task, { test_files: [{ step: '1', files: ['test/sum.test.js'], expects: ['adds'] }] });
+  const end = await live(task);
+  expect(end.state).toBe('done');
+  expect(end.result!.evidence.join()).toMatch(/\[red\] 1: [^]*sum/);
+});
 
-  await rejectTask(task.id, 'boss', 'sum.test.js: 1 + 2 with the example data is 4', deps);
-  const again = await live(task);
+it('asks no maker for tests that are there already', async () => {
+  const { maker } = await started();
+  // They reached the main branch by another way: the maker's own change holds no test then.
+  git(dir, 'merge', '-q', testsOf(maker)!.commit);
+  await put(maker.worktreePath!, { 'sum.js': 'module.exports = (a, b) => a + b;\n' });
+  await report(maker);
+  expect((await live(maker)).state).toBe('done');
+});
+
+it('lets whoever wrote the tests judge a stuck step, and correct a wrong test', async () => {
+  await createAgent({ id: 'boss', name: 'boss', role: 'Lead' });
+  await createWorkspace({ id: 'ws', name: 'W', caseName: CASE, agents: ['boss', 'rev', 'dev'], lead: 'boss' });
+  await updateAgent('rev', { role: 'QA' });
+  const { maker } = await started();
+  const lead: string[] = [];
+  const chat = createChatService({
+    start: async (_ws, agent) => (lead.push(agent.id), `c-${agent.id}`),
+    send: async (id) => void lead.push(id),
+    alive: () => true,
+    working: () => false,
+    broadcast: () => {},
+    persistSessions: false,
+    delegateStep: async (_ws, s) => (await delegate({ ...s, from: 'human', caseName: CASE }, deps)).task.id,
+    sendBack: (id, why) => rejectTask(id, BY_SERVER, why, deps),
+  });
+  const stuck = await reportResult(
+    maker.workerSessionId!,
+    { status: 'blocked', summary: 'should be 4', needs_fix: ['test/sum.test.js: should be 4'] },
+    deps
+  );
+  await chat.taskChanged(stuck, 'review');
+  const judge = (await listTasks()).find((t) => t.judges === maker.id)!;
+  expect(judge).toMatchObject({ to: 'rev', state: 'running', scope: 'test/sum.test.js' });
+  expect(workerPrompt(judge, 'x')).toContain('should be 4');
+  expect(workerPrompt(judge, 'x')).not.toContain('build what they ask for');
+  // Seen again meanwhile (a restart): nobody is asked twice.
+  await chat.taskChanged(await live(maker), 'review');
+  expect((await listTasks()).filter((t) => t.judges)).toHaveLength(1);
+
+  const fixed = TEST.replace('2), 3', '2), 4');
+  await put(judge.worktreePath!, { 'test/sum.test.js': fixed });
+  const said = await reportResult(
+    judge.workerSessionId!,
+    { status: 'blocked', summary: 'the test was wrong, it is 4; the code is not here' },
+    deps
+  );
+  expect(said.state).toBe('done');
+  await chat.taskChanged(said, 'done');
+  const again = await live(maker);
   expect(again).toMatchObject({ state: 'running', revisions: 1 });
-  expect(workerPrompt(again, 'boss')).toContain('SENT BACK');
-  // It goes on from what was written, and is not read a second time.
-  await put(again.worktreePath!, { 'test/sum.test.js': TEST.replace('3)', '4)') });
-  await report(task, { test_files: groups });
-  expect((await live(task)).state).toBe('done');
+  expect(again.verifyFeedback).toMatch(/^ConclaveHub sent it back: [^]*it is 4/);
+  // It reads the corrected test, not the old one. The main branch has none yet: red there, it would stop everybody.
+  expect(await fs.readFile(join(again.worktreePath!, 'test/sum.test.js'), 'utf8')).toBe(fixed);
+  await expect(fs.stat(join(dir, 'test/sum.test.js'))).rejects.toThrow('ENOENT');
+  await put(again.worktreePath!, { 'sum.js': 'module.exports = () => 4;\n' });
+  // A remark about others does not hold back work that passes its tests.
+  await report(again, { needs_fix: ['1: two commits look alike'] });
+  expect((await live(maker)).state).toBe('done');
+  expect(await fs.readFile(join(dir, 'test/sum.test.js'), 'utf8')).toBe(fixed);
+  expect(lead).toEqual([]);
+});
+
+it('keeps the test written before the work when a maker wrote one of the same name', async () => {
+  await put(dir, { 'test/end.test.js': '// before\n' });
+  git(dir, 'checkout', '-q', '-b', 'tests');
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'tests');
+  const commit = git(dir, 'rev-parse', 'HEAD').trim();
+  git(dir, 'checkout', '-q', '-');
+  await put(dir, { 'test/end.test.js': '// by the maker\n', 'app.js': '1;\n' });
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'work');
+  putDoc('step-tests', origin.thread, { final: { commit, files: ['test/end.test.js'], at: 1 } }, 1);
+  expect(testsNote({ planStepId: 'step-2', origin } as Task)).toContain('write no test files');
+  await addFinalTests(origin, CASE);
+  expect(await fs.readFile(join(dir, 'test/end.test.js'), 'utf8')).toBe('// before\n');
+  expect(await fs.readFile(join(dir, 'app.js'), 'utf8')).toBe('1;\n');
+  expect(git(dir, 'status', '--porcelain').trim()).toBe('');
 });

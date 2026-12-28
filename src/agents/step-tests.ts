@@ -107,6 +107,11 @@ export const testsOf = (task: Task): StepTests | undefined =>
 export const startsFrom = (task: Task): string | undefined =>
   task.testsFor ? locksOf(task)[task.testsFor]?.commit : testsOf(task)?.commit;
 
+/** Every test file written for this task's plan. */
+export const testFilesOf = (task: Task): string[] => [
+  ...new Set(Object.values(locksOf(task)).flatMap((l) => l.files.filter((f) => TEST_CODE.test(f)))),
+];
+
 /** Forgets the tests of a thread's plan. */
 export function clearTests(thread: string): void {
   putDoc('step-tests', thread, {}, Date.now());
@@ -162,7 +167,8 @@ const TEST_RULES =
   '- Where the plan leaves a name, address or format open, choose it, and say it in a comment at the top of the test ' +
   'file: the maker builds exactly that.\n' +
   '- A test sets up its own data and picks a free port. It fails now for one reason only: what must hold does not hold yet.\n' +
-  '- Change only tests, what they share (under test/support/), and the files that make them run (packages, test configuration). Packages that only tests need, a browser too, are always allowed. When the project cannot run tests yet, setting that up is part of this task, whoever the plan names for that file. Never skip a test. Build nothing of the step.\n';
+  '- Change only tests, what they share (under test/support/), and the files that make them run (packages, test configuration). Packages that only tests need, a browser too, are always allowed. When the project cannot run tests yet, setting that up is part of this task, whoever the plan names for that file. Never skip a test. Build nothing of the step.\n' +
+  '- No unused imports or variables: a linter reads the tests too.\n';
 const RED_NOTE =
   '\nRed is what they must be, so do not run them all to look at it: every button that is not there yet waits out its ' +
   'time limit. Let a browser test wait at most 2 seconds for an element, and run only a test you doubt. Work out every ' +
@@ -218,6 +224,22 @@ export function testsBrief(
         DRILL_NOTE
       : '') +
     RED_NOTE
+  );
+}
+
+/** The task text of the writer of the tests when a step stays red against them. */
+export function judgeBrief(task: Task, files: string[]): string {
+  return (
+    `The step "${task.title}" does not get through its tests, and its maker cannot change them. Say which side is wrong.\n\n` +
+    `The step:\n${task.brief.slice(0, 6000)}\n\nWhere it stands: ${task.reason ?? ''}\n` +
+    `${task.result?.summary ? `Its maker writes: ${task.result.summary.slice(0, 2000)}\n` : ''}` +
+    `${task.worktreePath ? `Its work so far (only read there): ${task.worktreePath}\n` : ''}\n` +
+    `The tests: ${files.slice(0, 40).join(', ')}\n` +
+    '- Go by what the step and the user ask for, not by what the code does. Work out every number yourself.\n' +
+    '- A test is wrong when it asks for something nobody promised, or its numbers do not add up. Correct exactly that test ' +
+    'in your worktree, and make it no weaker than what was promised.\n' +
+    '- The tests are right: change nothing. Write no code of the step.\n' +
+    'Report "done". The summary goes to the maker: which side was wrong, what you corrected, or what exactly the code must do.'
   );
 }
 
@@ -532,6 +554,13 @@ export async function addFinalTests(origin: TaskOrigin, caseName: string): Promi
   );
   if (there) return;
   await git(dir, 'merge', '--no-edit', '--no-verify', final.commit).catch(async (err: Error) => {
+    // A maker wrote a test of the same name: the one written before the work counts.
+    const clash = (await git(dir, 'diff', '--name-only', '--diff-filter=U')).split('\n').filter(Boolean);
+    if (clash.length && clash.every((f) => final.files.includes(f) && TEST_CODE.test(f))) {
+      await git(dir, 'checkout', final.commit, '--', ...clash);
+      await git(dir, 'commit', '--no-verify', '--no-edit');
+      return;
+    }
     await git(dir, 'merge', '--abort').catch(() => undefined);
     throw err;
   });
@@ -598,6 +627,11 @@ async function restore(dir: string, locked: Map<string, string>): Promise<string
   return touched;
 }
 
+/** The tests as they are now, corrected ones too, for a worker that starts or goes on. */
+export async function putTests(task: Task, dir: string): Promise<void> {
+  if (task.planStepId && task.caseName) await restore(dir, await lockedFiles(task));
+}
+
 /** The check of a finished task, with the step's tests put back first. */
 export async function checkStep(task: Task): Promise<VerifyRunResult | null> {
   const dir = task.worktreePath;
@@ -605,7 +639,8 @@ export async function checkStep(task: Task): Promise<VerifyRunResult | null> {
   const locked = await lockedFiles(task);
   const corrected = await takeCorrections(task, dir, locked);
   const touched = await restore(dir, locked);
-  const res = await verifyStep(task);
+  // Its tests are there already, on the main branch perhaps: the maker is not asked to write any.
+  const res = await verifyStep(testsOf(task) ? { ...task, testsExpected: undefined } : task);
   if (!res) return res;
   if (!res.ok) {
     // Corrected tests may wait for code that waits for them, like the tests written before any code.
@@ -640,7 +675,10 @@ export async function checkStep(task: Task): Promise<VerifyRunResult | null> {
 /** What a step's maker is told about tests that wait for it; empty when there are none. */
 export function testsNote(task: Task): string {
   const files = testsOf(task)?.files.filter((f) => TEST_CODE.test(f)) ?? [];
-  if (!files.length) return '';
+  if (!files.length)
+    return task.planStepId && Object.keys(locksOf(task)).length
+      ? 'The tests of this plan are written already and run when all is finished: write no test files.'
+      : '';
   return (
     `The tests of this step are already in your worktree, written before the work started: ${files.slice(0, 10).join(', ')}. Read them ` +
     'first and build what they ask for. ConclaveHub puts them back as they were before it checks your result. When one ' +

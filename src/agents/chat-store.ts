@@ -64,10 +64,11 @@ export const LeadWorkflowAnswerSchema = z
 export const LeadWorkflowStepSchema = z
   .object({
     title: z.string().min(1).max(240),
-    detail: z.string().max(500).optional(),
+    detail: z.string().max(1500).optional(),
     worker: z.string().max(80).optional(),
     /** What must be tested before this step counts as done. */
-    tests: z.string().max(500).optional(),
+    /** More than the tool asks for: refusing a plan for its length makes the lead write all of it again. */
+    tests: z.string().max(3000).optional(),
     /** Its number in the checklist: "1.2" is the second sub-point of point 1. */
     no: z
       .string()
@@ -159,6 +160,9 @@ export const LeadWorkflowSchema = z
     /** Agents the Lead picked for team planning, plus everyone consulted since; absent = the whole team. */
     involved: z.array(z.string().max(80)).max(50).optional(),
     autoApprove: z.boolean().optional(),
+    /** How often the lead has judged the finished work, and whether a worker had a try at a red final check first. */
+    finalChecks: z.number().int().min(0).max(100).optional(),
+    repaired: z.boolean().optional(),
     /** Set by the server when the work closes: what its checks do not prove (thread-recap.ts). */
     unproven: z.array(z.string().max(300)).max(10).optional(),
     editedAt: z.number().optional(),

@@ -20,7 +20,29 @@ import { spawn } from 'node:child_process';
 import { checkForUpdate, getInstallInfo, getUpdateStatusForApi, startUpdate } from '../../self-update.js';
 import { getRepositoryStatus } from '../../repo-status.js';
 import { getServerRuntimeInfo, triggerServerRestart } from '../../server-restart.js';
+import { networkInterfaces } from 'node:os';
 import { FastifyInstance } from 'fastify';
+
+function detectLanAddresses(): string[] {
+  const ifaces = networkInterfaces();
+  const preferred: string[] = [];
+  const other: string[] = [];
+  for (const entries of Object.values(ifaces)) {
+    for (const info of entries ?? []) {
+      if (info.family !== 'IPv4' || info.internal || !info.address) continue;
+      if (
+        info.address.startsWith('192.168.') ||
+        info.address.startsWith('10.') ||
+        /^172\.(1[6-9]|2\d|3[0-1])\./.test(info.address)
+      ) {
+        preferred.push(info.address);
+      } else {
+        other.push(info.address);
+      }
+    }
+  }
+  return [...new Set([...preferred, ...other])];
+}
 
 /**
  * Build the URL the spanning browser window should open, pinned to localhost.
@@ -52,6 +74,7 @@ export function registerSystemAccessRoutes(app: FastifyInstance, ctx: SystemRout
   app.get('/api/tunnel/status', async () => ({
     ...ctx.tunnelManager.getStatus(),
     loginConfigured: isLoginConfigured(),
+    lanIps: detectLanAddresses(),
   }));
 
   app.get('/api/tunnel/info', async (req) => {

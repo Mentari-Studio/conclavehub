@@ -516,7 +516,7 @@ describe('talking in a task thread', () => {
   it.each([
     ['on an approved plan step', { planStepId: 'step-1' }],
     ['writing the tests', { testsFor: 'plan' }],
-  ])('a worker %s wakes the lead with a question, not with its plan', async (_what, over) => {
+  ])('a worker %s never wakes the lead; a question is answered once by the server', async (_what, over) => {
     const chat = service();
     const t = await running(over);
     await chat.taskChanged(t, 'started');
@@ -525,8 +525,12 @@ describe('talking in a task thread', () => {
     await settle();
     expect(log.filter((l) => l.includes('s-mira'))).toHaveLength(0);
     await chat.postAgent(ws, coder, { channel: 'agent-chat', thread: t.id, text: 'Pakai SQLite atau file?' });
+    await chat.postAgent(ws, coder, { channel: 'agent-chat', thread: t.id, text: 'Halo?' });
     await settle();
-    expect(log.filter((l) => l.includes('s-mira'))).toHaveLength(1);
+    expect(log.filter((l) => l.includes('s-mira'))).toHaveLength(0);
+    expect(log.filter((l) => l.startsWith('send w-coder'))).toEqual([
+      'send w-coder [ConclaveHub] Nobody answers questions w',
+    ]);
   });
 
   it('a ping for a busy agent goes to its task session now and its chat session after the task', async () => {

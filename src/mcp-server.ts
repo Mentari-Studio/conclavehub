@@ -273,7 +273,10 @@ export function createMcpServer(options: McpServerOptions) {
             durationMs: Date.now() - startedAt,
           });
           const payload: Record<string, unknown> = {
-            content: [{ type: 'text', text: result.text }],
+            content: [
+              { type: 'text', text: result.text },
+              ...(result.image ? [{ type: 'image', ...result.image }] : []),
+            ],
             isError: Boolean(result.isError),
           };
           if (result.structured) payload.structuredContent = result.structured;

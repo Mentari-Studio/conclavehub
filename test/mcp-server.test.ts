@@ -79,6 +79,9 @@ function fakeConclaveHub(
         casePath: `/cases/${String(options.body?.caseName)}`,
       });
     }
+    if (key.endsWith('/self/post')) return ok({ id: 'm-1', ...(options.body as object) });
+    if (key.endsWith('/browser/screenshot'))
+      return ok({ base64: 'aGk=', bytes: 2, mime: 'image/png', url: 'http://localhost/' });
     if (key.endsWith('/wait-output')) return ok({ wait: { matched: true, match: options.query?.match } });
     if (key.endsWith('/input'))
       return ok({ delivered: true, wait: { signal: 'stop', until: ['stop', 'idle', 'exit'] } });
@@ -246,6 +249,26 @@ describe('protocol: both eras', () => {
     expect(modern.tools.map((t) => t.name)).toEqual(names);
     expect(legacy.resultType).toBeUndefined();
     expect(modern.resultType).toBe('complete');
+  });
+
+  it('hands a screenshot over as a picture, not as text', async () => {
+    const { out, send } = server();
+    await send({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'browser_screenshot', arguments: {} } });
+    await vi.waitFor(() => expect(out).toHaveLength(1));
+    expect(out[0].result).toEqual({
+      content: [
+        { type: 'text', text: '{"bytes":2,"url":"http://localhost/"}' },
+        { type: 'image', data: 'aGk=', mimeType: 'image/png' },
+      ],
+      isError: false,
+    });
+  });
+
+  it('does not send a plan back to the lead who wrote it', async () => {
+    const { tools } = runner(config({ selfId: MINE }));
+    const steps = [{ no: '1', title: 'Sum', worker: 'coder', tests: 'x'.repeat(900) }];
+    const res = await tools.run('lead_propose_plan', { channel: 'general', thread: 'm-0', title: 'Shop', steps });
+    expect(res.structured).toEqual({ id: 'm-1', stage: 'plan', steps: 1 });
   });
 
   it('puts the caching hints the modern revision requires on tools/list and server/discover', async () => {

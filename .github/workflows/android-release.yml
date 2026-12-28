@@ -6,6 +6,9 @@ on:
       - 'android-v*'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build-release:
     runs-on: ubuntu-latest
@@ -32,9 +35,47 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew bundleRelease assembleRelease
+      - name: Normalize release APK name and checksum
+        working-directory: deploy/android/app/build/outputs/apk/release
+        run: |
+          APK=$(find . -maxdepth 1 -name '*.apk' ! -name 'conclavehub-android.apk' | head -n 1)
+          if [ -z "$APK" ]; then
+            echo "No release APK found" >&2
+            exit 1
+          fi
+          cp "$APK" conclavehub-android.apk
+          sha256sum conclavehub-android.apk > conclavehub-android.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: conclavehub-android-release
           path: |
             deploy/android/app/build/outputs/bundle/release/*.aab
-            deploy/android/app/build/outputs/apk/release/*.apk
+            deploy/android/app/build/outputs/apk/release/conclavehub-android.apk
+            deploy/android/app/build/outputs/apk/release/conclavehub-android.apk.sha256
+
+  release:
+    name: Publish Android GitHub Release
+    needs: build-release
+    if: startsWith(github.ref, 'refs/tags/android-v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: conclavehub-android-release
+          path: release-assets
+      - name: Attach APK and AAB to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir -p flat
+          find release-assets -type f \( -name 'conclavehub-android.apk*' -o -name '*.aab' \) -exec cp {} flat/ \;
+          cd flat
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" * --clobber
+          else
+            gh release create "$TAG" * --title "ConclaveHub Android $TAG" --generate-notes
+          fi

@@ -88,7 +88,7 @@ export function workflowStatus(workflow) {
         return { chip: 'Done', tone: 'needs', text: 'All steps finished, but not everything is proven:' };
       return { chip: 'Done', tone: 'done', text: 'All steps finished and checked.' };
     case 'verifying':
-      return { chip: 'Working', tone: 'run', text: 'Running the final check.' };
+      return { chip: 'Working', tone: 'run', text: 'All tests pass. The lead is checking the finished work.' };
     default:
       return {
         chip: 'Working',

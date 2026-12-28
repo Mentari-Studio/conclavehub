@@ -2,6 +2,8 @@
  * @fileoverview Setup step: the coding agents on this computer, installing one and signing in.
  */
 import { html, useEffect, useRef, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
+import { api, errorText } from '../api.js';
+import { uiConfirm } from '../modal.js';
 import { ActionStatus, actionRequest, usePageAction } from '../page-controls.js';
 import { SettingList, SettingRow, SettingSection, Sheet, State, Steps } from '../settings-ui.js';
 import { InstallCommand } from './models-step.js';
@@ -121,6 +123,28 @@ export function AgentsStep({ inWizard = false }) {
       setClis(r.json.data.filter((c) => c.kind === 'agent' && c.enabled !== false));
       setUpdatedAt(Date.now());
     });
+  const installCli = async (c) => {
+    const ok = await uiConfirm(
+      `Install ${c.label} automatically on this computer?\n\nCommand: ${c.installCommand}`,
+      { title: `Install ${c.label}`, confirmText: 'Install now' }
+    );
+    if (!ok) return;
+    void action.run(`Installing ${c.label}…`, async () => {
+      let r = await api(`api/clis/${encodeURIComponent(c.id)}/install`, { method: 'POST', body: {} });
+      if (r.status === 403) {
+        const enable = await api('api/settings', { method: 'PUT', body: { cliManagementEnabled: true } });
+        if (!enable.ok) throw new Error(errorText(enable, 'Could not enable CLI installation in settings.'));
+        r = await api(`api/clis/${encodeURIComponent(c.id)}/install`, { method: 'POST', body: {} });
+      }
+      if (!r.ok || r.json?.success === false) {
+        throw new Error(errorText(r, `Could not install ${c.label}. Use the Terminal button to install manually.`));
+      }
+      const list = await actionRequest('api/clis?readiness=1', undefined, 'Select Check again to retry.');
+      setClis(list.json.data.filter((x) => x.kind === 'agent' && x.enabled !== false));
+      setUpdatedAt(Date.now());
+      return `${c.label} installed.`;
+    });
+  };
   useEffect(() => void load(), []);
   useLive('api/clis', load);
   const installed = (clis ?? []).filter((c) => c.installed);
@@ -131,7 +155,7 @@ export function AgentsStep({ inWizard = false }) {
       title="Installed"
       action=${html`<${RefreshButton} small busy=${!!action.busy} onClick=${load} updatedAt=${updatedAt} />`}
     >
-      <${ActionStatus} action=${{ busy: clis ? '' : action.busy, result: action.result }} />
+      <${ActionStatus} action=${action} />
       ${clis &&
       (installed.length
         ? html`<${SettingList}>
@@ -149,7 +173,17 @@ export function AgentsStep({ inWizard = false }) {
           (c) =>
             html`<${SettingRow} key=${c.id} title=${c.label}>
               ${c.installCommand
-                ? html`<button type="button" class="btn small" onClick=${() => setAdding(c)}>How to install</button>`
+                ? html`<div class="pg-actions">
+                    <button
+                      type="button"
+                      class="btn small primary"
+                      disabled=${!!action.busy}
+                      onClick=${() => void installCli(c)}
+                    >
+                      Install
+                    </button>
+                    <button type="button" class="btn small" onClick=${() => setAdding(c)}>Terminal</button>
+                  </div>`
                 : html`<span class="meta">Not installed</span>`}
             <//>`
         )}

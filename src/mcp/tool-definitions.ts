@@ -868,7 +868,7 @@ const AGENT_TOOL_DEFINITIONS: ToolDefinition[] = [
     name: 'lead_propose_plan',
     title: 'Propose an execution plan for user approval (Lead)',
     description:
-      'Present the checklist as a card in the thread. Split every point into sub-points small enough for one worker (1.1, 1.2, 2.1, ...); say for each what it waits for, its files, what must hold and which tools check it. ConclaveHub refuses a checklist that cannot run. The reviewer (or you, without one) then writes the tests, the user approves checklist and tests together, and ConclaveHub hands the work out itself. Work that passes its tests is merged without you. Call it again with message_id when the user wants the checklist changed. Pass message_id to update your existing lead_clarify message in place, or omit it to post a new plan message.',
+      'Present the checklist as a card in the thread. Split every point into sub-points small enough for one worker (1.1, 1.2, 2.1, ...); say for each what it waits for, its files, what must hold and which tools check it. ConclaveHub refuses a checklist that cannot run. Another agent then writes the tests from what you say in `tests`, the user approves checklist and tests together, and ConclaveHub hands the work out, sends back what fails and merges what passes. You hear of it again once, when all of it is finished: then you judge the whole. Call it again with message_id when the user wants the checklist changed. Pass message_id to update your existing lead_clarify message in place, or omit it to post a new plan message.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -896,9 +896,9 @@ const AGENT_TOOL_DEFINITIONS: ToolDefinition[] = [
               worker: { type: 'string', maxLength: 80, description: 'Agent id who does this step' },
               tests: {
                 type: 'string',
-                maxLength: 500,
+                maxLength: 1000,
                 description:
-                  'What must hold when it is done: normal cases, edge cases, errors, and how someone could get around a rule',
+                  'What must hold when it is done. All the writer of the tests gets from you, and nobody corrects it later: give examples with real values and the exact outcome ("2 x 25.000, tax 10%: 55.000"), then edge cases, errors, and how someone could get around a rule',
               },
               waits_for: {
                 type: 'array',
@@ -1462,7 +1462,7 @@ const AGENT_TOOL_DEFINITIONS: ToolDefinition[] = [
     name: 'browser_screenshot',
     title: 'Capture PNG screenshot in headless Chromium',
     description:
-      'Capture a viewport, full-page, or CSS-selector-cropped PNG screenshot (base64) from the active headless Chromium page, optionally navigating to a URL first.',
+      'Capture a viewport, full-page, or CSS-selector-cropped PNG screenshot from the active headless Chromium page, optionally navigating to a URL first.',
     inputSchema: {
       type: 'object',
       properties: {

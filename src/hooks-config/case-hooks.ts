@@ -196,7 +196,7 @@ export function generateHooksConfig(): { hooks: Record<string, unknown[]> } {
           ],
         },
         {
-          matcher: 'Bash|Monitor|Edit|MultiEdit|Write|NotebookEdit',
+          matcher: 'Bash|Monitor|Edit|MultiEdit|Write|NotebookEdit|Read|Grep',
           hooks: [{ type: 'command', command: agentToolHookCommand(), timeout: HOOK_TIMEOUT_SECONDS }],
         },
       ],

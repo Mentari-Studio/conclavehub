@@ -1,9 +1,10 @@
 /**
  * @fileoverview Settings, System health: checks, versions and restarting the server.
  */
-import { html, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
+import { html, useEffect, useState } from '../vendor/htm-preact-standalone-3.1.1.js';
 import { api, errorText } from '../api.js';
 import { uiAlert, uiConfirm, uiProgress } from '../modal.js';
+import { ActionStatus, actionRequest, usePageAction } from '../page-controls.js';
 import { MarkList, SettingList, SettingRow, SettingSection, State } from '../settings-ui.js';
 import { BASE } from '../router.js';
 import { CodeCopyBox, useFetch } from './shared.js';
@@ -150,6 +151,103 @@ export async function restartConclaveHubServer() {
   return false;
 }
 
+function UpdatesRow({ runtime }) {
+  const [info, setInfo] = useState(null);
+  const [status, setStatus] = useState(null);
+  const action = usePageAction();
+
+  const loadStatus = async () => {
+    const r = await api('api/system/update/status').catch(() => null);
+    if (r?.ok) {
+      const s = r.json?.data ?? r.json;
+      setStatus(s);
+      return s;
+    }
+    return null;
+  };
+
+  useEffect(() => {
+    void loadStatus();
+  }, []);
+
+  useEffect(() => {
+    const running =
+      status && ['starting', 'running', 'restarting', 'in-flight', 'pending'].includes(String(status.state || status.status || ''));
+    if (!running) return;
+    const timer = setInterval(async () => {
+      const s = await loadStatus();
+      const st = String(s?.state || s?.status || '');
+      if (st === 'completed' || st === 'succeeded') {
+        clearInterval(timer);
+        location.reload();
+      }
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [status?.state, status?.status]);
+
+  const checkUpdates = () =>
+    action.run('Checking for updates…', async () => {
+      const r = await actionRequest('api/system/update/check', undefined, 'Could not check for updates.');
+      const data = r.json?.data ?? r.json;
+      setInfo(data);
+      if (data.updateAvailable && data.latestVersion) {
+        return `Update available: v${data.latestVersion}.`;
+      }
+      if (data.canSelfUpdate === false && data.reason) return data.reason;
+      return 'You are on the latest version.';
+    });
+
+  const startUpdate = async () => {
+    const target = info?.latestTag || info?.latestVersion || 'the latest release';
+    const ok = await uiConfirm(
+      `Update ConclaveHub to ${target} and restart automatically? Running tmux sessions keep running.`,
+      { title: 'Update ConclaveHub?', confirmText: 'Update now' }
+    );
+    if (!ok) return;
+    void action.run('Starting update…', async () => {
+      const r = await actionRequest('api/system/update', { method: 'POST', body: {} }, 'Could not start the update.');
+      const d = r.json?.data ?? r.json;
+      setStatus({ status: 'running', message: `Updating to ${d?.toTag || target}…` });
+      return `Updating to ${d?.toTag || target}. This page reloads when done.`;
+    });
+  };
+
+  const stateStr = String(status?.state || status?.status || '');
+  const inProgress = ['starting', 'running', 'restarting', 'in-flight', 'pending'].includes(stateStr);
+  const avail = Boolean(info?.updateAvailable);
+  const text = inProgress
+    ? status?.message || status?.phase || 'Update in progress…'
+    : avail
+      ? `Version ${info.latestVersion || info.latestTag} is ready to install.`
+      : info?.canSelfUpdate === false
+        ? info.reason || 'Managed outside in-app updater (re-run installer or update container image).'
+        : `Running v${runtime?.version || info?.currentVersion || '—'}.`;
+
+  return html`<${SettingRow}
+      title="Updates"
+      state=${inProgress
+        ? html`<${State} tone="warn">Updating…<//>`
+        : avail
+          ? html`<${State} tone="good">Update ready<//>`
+          : info
+            ? html`<${State} tone="good">Up to date<//>`
+            : null}
+      text=${text}
+    >
+      <div class="pg-actions">
+        <button type="button" class="btn small" disabled=${!!action.busy || inProgress} onClick=${checkUpdates}>
+          Check for updates
+        </button>
+        ${avail &&
+        info?.canSelfUpdate !== false &&
+        html`<button type="button" class="btn small primary" disabled=${!!action.busy || inProgress} onClick=${startUpdate}>
+          Update now
+        </button>`}
+      </div>
+    <//>
+    <${ActionStatus} action=${action} />`;
+}
+
 export function DoctorSettings() {
   const [runtime, reloadRuntime, runtimeErr] = useFetch('api/system/runtime');
   const [report, reload, err] = useFetch('api/doctor');
@@ -229,6 +327,7 @@ export function DoctorSettings() {
     <//>`}
 
     <${SettingList}>
+      <${UpdatesRow} runtime=${runtime} />
       <${SettingRow}
         title="Restart ConclaveHub"
         text=${runtime?.canRestart === false

@@ -49,7 +49,7 @@ function report(sessionId) {
 }
 export const ConclaveHubTurnEnd = async () => ({
   "tool.execute.before": async ({ tool }, { args } = {}) => {
-    if (!process.env.CONCLAVEHUB_SESSION_ID || !/^(bash|edit|write|patch|apply_patch|multiedit)$/.test(tool)) return;
+    if (!process.env.CONCLAVEHUB_SESSION_ID || !/^(bash|edit|write|patch|apply_patch|multiedit|read|grep)$/.test(tool)) return;
     const r = spawnSync("sh", ["-c", TOOL], { input: JSON.stringify({ tool_name: tool, tool_input: { command: args?.command } }), encoding: "utf8", timeout: 6000 });
     let why;
     try { why = JSON.parse(r.stdout).hookSpecificOutput?.permissionDecisionReason; } catch {}
@@ -110,11 +110,14 @@ async function ensureAgyHook(workingDir: string): Promise<boolean> {
     agentToolHookCommand('pre_tool', `echo '{}'`),
     'run_command|send_command_input|write_to_file|replace_file_content|multi_replace_file_content'
   );
-  if (written && ![legacy, talks, before].some((old) => written === JSON.stringify(old))) return true;
+  const changes =
+    'run_command|send_command_input|.*(write|edit|create|delete|remove|move|rename|replace|append|insert|patch).*';
+  const noReads = asks(agentToolHookCommand('pre_tool', TOOL_UNANSWERED.agy), changes);
+  if (written && ![legacy, talks, before, noReads].some((old) => written === JSON.stringify(old))) return true;
   doc[AGY_HOOK_NAME] = asks(
     agentToolHookCommand('pre_tool', TOOL_UNANSWERED.agy),
-    // Wide on purpose, tools get new names; the server decides which of them change a file.
-    'run_command|send_command_input|.*(write|edit|create|delete|remove|move|rename|replace|append|insert|patch).*'
+    // Wide on purpose, tools get new names; the server decides which of them change or show a file.
+    `${changes}|view.*|read.*|.*search`
   );
   await fs.mkdir(join(workingDir, '.agents'), { recursive: true });
   await writeFileAtomic(file, JSON.stringify(doc, null, 2) + '\n');
